@@ -1,7 +1,7 @@
 {
   "live": {
     "887544477": {
-      "count": 2,
+      "count": 6,
       "name": "Potify-1.4.2-arm64.apk",
       "tag": "v1.4.2"
     },
@@ -31,7 +31,7 @@
       "tag": "nightly"
     },
     "888244122": {
-      "count": 0,
+      "count": 1,
       "name": "Potify-Debug-arm64.apk",
       "tag": "nightly"
     },
