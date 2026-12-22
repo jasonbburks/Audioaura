@@ -180,24 +180,24 @@
       "name": "Potify-1.5.2-arm64.apk",
       "tag": "v1.5.2"
     },
-    "918769776": {
-      "count": 0,
-      "name": "Potify-Debug-universal.apk",
-      "tag": "nightly"
-    },
-    "918769780": {
+    "918833851": {
       "count": 0,
       "name": "Potify-Debug-arm32.apk",
       "tag": "nightly"
     },
-    "918769782": {
-      "count": 0,
-      "name": "Potify-Debug-arm64.apk",
-      "tag": "nightly"
-    },
-    "918769787": {
+    "918833852": {
       "count": 0,
       "name": "Potify-Debug-TV.apk",
+      "tag": "nightly"
+    },
+    "918833853": {
+      "count": 0,
+      "name": "Potify-Debug-universal.apk",
+      "tag": "nightly"
+    },
+    "918833854": {
+      "count": 0,
+      "name": "Potify-Debug-arm64.apk",
       "tag": "nightly"
     }
   },
