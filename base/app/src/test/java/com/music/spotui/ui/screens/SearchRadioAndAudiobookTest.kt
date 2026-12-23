@@ -337,9 +337,9 @@ class SearchRadioAndAudiobookTest {
         rule.onNodeWithText("Local Audiobook • Andy Weir").assertIsDisplayed()
 
         // Tap Spotify audiobook -> ShowScreen audiobook route
-        rule.onAllNodesWithText("Dune")[0].performClick()
+        rule.onNodeWithText("Dune").performClick()
         rule.waitForIdle()
-        assertTrue(navigatedToShow.contains("ab123"))
+        assertEquals("spotify:audiobook:ab123", Uri.decode(navigatedToShow))
     }
 
     @Test fun audiobooksFilterChipShowsBothSpotifyAndLocalAudiobooksAndOpensLocalDetail() {

@@ -9,9 +9,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.music.spotui.radio.InnerTubeStationRepository
 import com.music.spotui.radio.RadioBrowserApi
 import com.music.spotui.radio.RadioStation
+import com.music.spotui.radio.YouTubeLiveStations
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.supervisorScope
 
 /**
  * What the Live Radio screen shows: the search typed, the genre picked, and the
@@ -71,18 +75,28 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
     }
 
     /**
-     * Asks the directory for what [query] and [genre] say, a little after the user stops typing
-     * (a newer ask cancels this one: its caller is keyed on both).
+     * Asks radio-browser.info and InnerTube in parallel inside [supervisorScope] so either source failing
+     * never blocks or hides the other's working results.
      */
     suspend fun load() {
-        val q = query; val g = genre; val yt = ytLiveMode
+        val q = query.trim(); val g = genre; val yt = ytLiveMode
         error = false
         if (yt) {
-            val effective = q.trim().ifBlank { "music 24/7 live station" }
+            val effective = q.ifBlank { "music 24/7 live station" }
             if (q.isNotBlank()) delay(400)
             loading = true
             results = try {
-                com.music.spotui.radio.YouTubeLiveStations.searchLiveStations(effective)
+                supervisorScope {
+                    val ytLiveJob = async {
+                        runCatching { YouTubeLiveStations.searchLiveStations(effective) }.getOrDefault(emptyList())
+                    }
+                    val innerTubeJob = async {
+                        runCatching { InnerTubeStationRepository.searchStations(effective).map { it.toRadioStation() } }.getOrDefault(emptyList())
+                    }
+                    val ytList = ytLiveJob.await()
+                    val itList = innerTubeJob.await()
+                    (ytList + itList).distinctBy { it.stationUuid }
+                }
             } catch (_: Throwable) {
                 error = true
                 emptyList()
@@ -93,9 +107,8 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
             showsRandom = false
             return
         }
+
         if (q.isBlank() && g.isBlank()) {
-            // A new random draw of the directory every time the screen opens or is pulled down. What
-            // showed before stays until the new one is there (and when it cannot be had, with the error said).
             if (!showsRandom) results = null
             loading = true
             try {
@@ -107,16 +120,40 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
             }
             return
         }
+
         if (q.isNotBlank()) delay(400)
         loading = true
-        // A station's uuid pasted from the directory's site is looked up as such, a name otherwise.
+
         val uuid = RadioBrowserApi.asStationUuid(q)
-        val found = uuid?.let { ask { RadioBrowserApi.byUuid(it) }?.takeIf { r -> r.stations.isNotEmpty() } }
-            ?: ask { RadioBrowserApi.search(query = q, tag = g) }
-        results = found?.stations
+        if (uuid != null) {
+            val found = ask { RadioBrowserApi.byUuid(uuid) }?.takeIf { r -> r.stations.isNotEmpty() }
+            results = found?.stations
+            showsRandom = false
+            loading = false
+            refreshing = false
+            return
+        }
+
+        results = try {
+            supervisorScope {
+                val rbJob = async {
+                    runCatching { RadioBrowserApi.search(query = q, tag = g).stations }.getOrDefault(emptyList())
+                }
+                val innerTubeJob = async {
+                    runCatching { InnerTubeStationRepository.searchStations(q).map { it.toRadioStation() } }.getOrDefault(emptyList())
+                }
+                val rbList = rbJob.await()
+                val itList = innerTubeJob.await()
+                (rbList + itList).distinctBy { it.stationUuid }
+            }
+        } catch (_: Throwable) {
+            error = true
+            emptyList()
+        } finally {
+            loading = false
+            refreshing = false
+        }
         showsRandom = false
-        loading = false
-        refreshing = false
     }
 
     /** [call]'s answer, or null with [error] set when the directory could not be reached. */

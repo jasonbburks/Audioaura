@@ -245,6 +245,10 @@ dependencies {
     // Installs the Baseline Profiles shipped by Compose & co. on sideloaded builds
     // (faster start, less jank; Play does this itself for store installs).
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+    // YouTube Music Live Stations & Mixes (innertubex)
+    implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
+    implementation("io.ktor:ktor-client-okhttp:3.0.3")
+
     // YouTube music videos (search + streams), as in Spotui / NewPipe.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
     implementation(libs.okhttp)

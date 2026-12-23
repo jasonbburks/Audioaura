@@ -159,11 +159,26 @@ object RadioPlayer {
 
     private fun startYouTubeLive(station: RadioStation, requestId: Int) {
         scope.launch {
-            val check = YouTubeLiveStations.resolveLive(
-                videoId = station.youtubeVideoId,
-                fresh = true,
-                existing = station,
-            )
+            val innerTubeAudioUrl = InnerTubeStationRepository.resolveAudioStreamUrl(station.youtubeVideoId)
+            val check = if (innerTubeAudioUrl != null) {
+                val resolved = YouTubeLiveStations.ResolvedLiveManifest(
+                    videoId = station.youtubeVideoId,
+                    url = innerTubeAudioUrl,
+                    mimeType = if (RadioBrowserApi.looksHls(innerTubeAudioUrl)) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else null,
+                    isHls = RadioBrowserApi.looksHls(innerTubeAudioUrl),
+                    isDash = false,
+                    title = station.name,
+                    channelName = station.channelName,
+                    thumbnailUrl = station.favicon,
+                )
+                YouTubeLiveStations.LiveCheckResult.Live(station = station.copy(hls = resolved.isHls), resolved = resolved)
+            } else {
+                YouTubeLiveStations.resolveLive(
+                    videoId = station.youtubeVideoId,
+                    fresh = true,
+                    existing = station,
+                )
+            }
             withContext(Dispatchers.Main) {
                 if (playRequest != requestId) return@withContext
                 when (check) {

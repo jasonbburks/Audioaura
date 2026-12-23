@@ -22,7 +22,11 @@ dependencyResolutionManagement {
         maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         maven("https://jitpack.io") {
-            content { includeGroupByRegex("com\\.github\\..*") }
+            content {
+                includeGroup("com.github.MetrolistGroup.innertubex")
+                includeGroup("com.github.MetrolistGroup.quackjs")
+                includeGroup("com.github.TeamNewPipe")
+            }
         }
     }
 }

@@ -411,15 +411,29 @@ fun MiniPlayer() {
                                 // Once per song then rests: the mini player is always on screen.
                                 modifier = Modifier.titleMarquee(iterations = 1),
                             )
-                            Text(
-                                text = m.singer,
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 13.sp,
-                                lineHeight = 15.sp,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.titleMarquee(iterations = 1),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = m.singer,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    fontSize = 13.sp,
+                                    lineHeight = 15.sp,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false).titleMarquee(iterations = 1),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                SourceBadgePill(
+                                    source = when {
+                                        com.music.spotui.radio.RadioPlayer.isActive() || np.uri.startsWith("radio:") -> SourceBadgeType.LIVE_RADIO
+                                        np.uri.contains("youtube") || np.uri.contains("yt") -> SourceBadgeType.YTM_STATION
+                                        np.uri.startsWith("local:") || np.uri.startsWith("file:") || np.uri.startsWith("content:") -> SourceBadgeType.LOCAL_FILE
+                                        else -> SourceBadgeType.SPOTIFY
+                                    },
+                                    fontSize = 8.sp,
+                                    paddingHorizontal = 4.dp,
+                                    paddingVertical = 1.dp,
+                                )
+                            }
                         } else {
                             // Playing on another device: "Title • Artist", then the device in green.
                             Text(
@@ -439,6 +453,18 @@ fun MiniPlayer() {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(androidx.compose.ui.res.painterResource(id = R.drawable.ic_volume), contentDescription = null, tint = com.music.spotui.ui.theme.AppAccent, modifier = Modifier.size(14.dp))
                                 Text(remote.name, color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                SourceBadgePill(
+                                    source = when {
+                                        com.music.spotui.radio.RadioPlayer.isActive() || np.uri.startsWith("radio:") -> SourceBadgeType.LIVE_RADIO
+                                        np.uri.contains("youtube") || np.uri.contains("yt") -> SourceBadgeType.YTM_STATION
+                                        np.uri.startsWith("local:") || np.uri.startsWith("file:") || np.uri.startsWith("content:") -> SourceBadgeType.LOCAL_FILE
+                                        else -> SourceBadgeType.SPOTIFY
+                                    },
+                                    fontSize = 8.sp,
+                                    paddingHorizontal = 4.dp,
+                                    paddingVertical = 1.dp,
+                                )
                             }
                         }
                     }
@@ -478,6 +504,14 @@ fun MiniPlayer() {
                     .wrapContentSize()
                     .size(26.dp)
                     
+            )
+            Icon(
+                imageVector = androidx.compose.material.icons.Icons.Default.SkipNext,
+                tint = Color.White,
+                contentDescription = stringResource(R.string.immersive_player_next),
+                modifier = Modifier.size(MINI_TOUCH).pressable(0.96f) { SongPlayer.swipeNext() }
+                    .wrapContentSize()
+                    .size(24.dp),
             )
         }
         // Thin progress line at the bottom of the card.
