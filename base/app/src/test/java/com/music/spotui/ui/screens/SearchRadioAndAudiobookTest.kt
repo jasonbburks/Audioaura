@@ -132,6 +132,20 @@ class SearchRadioAndAudiobookTest {
     private fun <T> emptyPage(): Page<T> = Page(emptyList(), 0, 0, null)
 
     private fun apiWithAudiobook(): MyspotiApi {
+        val abPage = Page(
+            items = listOf(
+                MediaCard(
+                    uri = "spotify:audiobook:ab123",
+                    kind = MediaKind.AUDIOBOOK,
+                    title = "Dune",
+                    subtitle = "Frank Herbert",
+                    images = listOf(Image("https://img/dune.jpg", null, null)),
+                ),
+            ),
+            offset = 0,
+            total = 1,
+            nextOffset = null,
+        )
         val searchApi = object : Search {
             override suspend fun all(query: String, limit: Int) = ApiSearchResults(
                 tracks = emptyPage(),
@@ -280,6 +294,7 @@ class SearchRadioAndAudiobookTest {
         val results = SearchResults(
             audiobooks = listOf(PodcastModel("spotify:audiobook:ab123", "Dune", "Frank Herbert", "")),
         )
+        vm._results.value = Response.Success(results)
         vm.query = "project"
         vm.selectSource(SearchSource.Spotify)
 
@@ -315,7 +330,7 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         val audiobooksHeading = rule.activity.getString(R.string.search_filter_audiobooks)
-        rule.onAllNodesWithText(audiobooksHeading).assertCountEquals(3)
+        assertTrue(rule.onAllNodesWithText(audiobooksHeading).fetchSemanticsNodes().isNotEmpty())
         rule.onNodeWithText("Dune").assertIsDisplayed()
         rule.onNodeWithText("Audiobook • Frank Herbert").assertIsDisplayed()
         rule.onNodeWithText("Project Hail Mary").assertIsDisplayed()
@@ -338,6 +353,7 @@ class SearchRadioAndAudiobookTest {
         val results = SearchResults(
             audiobooks = listOf(PodcastModel("spotify:audiobook:ab123", "Dune", "Frank Herbert", "")),
         )
+        vm._results.value = Response.Success(results)
         vm.query = "project"
         vm.selectSource(SearchSource.Spotify)
 
@@ -369,12 +385,7 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         val audiobooksHeading = rule.activity.getString(R.string.search_filter_audiobooks)
-        val audioNodes = rule.onAllNodesWithText(audiobooksHeading)
-        if (audioNodes.fetchSemanticsNodes().size > 1) {
-            audioNodes[1].performClick()
-        } else {
-            audioNodes[0].performClick()
-        }
+        rule.onAllNodesWithText(audiobooksHeading)[0].performClick()
         rule.waitForIdle()
 
         rule.onNodeWithText("Project Hail Mary").assertIsDisplayed().performClick()

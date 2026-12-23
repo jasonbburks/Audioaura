@@ -200,7 +200,7 @@ class SearchViewModel constructor(
     private val _songs: MutableStateFlow<Response<List<SongsModel>>> = MutableStateFlow(Response.Loading())
     val songs: StateFlow<Response<List<SongsModel>>> = _songs
 
-    private val _results: MutableStateFlow<Response<SearchResults>> = MutableStateFlow(Response.Success(SearchResults()))
+    internal val _results: MutableStateFlow<Response<SearchResults>> = MutableStateFlow(Response.Success(SearchResults()))
     val results: StateFlow<Response<SearchResults>> = _results
 
     private val _ytResults = MutableStateFlow(YouTubeSearchResults())
@@ -332,6 +332,12 @@ class SearchViewModel constructor(
         if (source == newSource) return
         source = newSource
         saveSource(newSource)
+        if (newSource != SearchSource.Radio) _radioResults.value = emptyList()
+        if (newSource != SearchSource.YouTube && newSource != SearchSource.Both) _ytResults.value = YouTubeSearchResults()
+        if (newSource != SearchSource.Spotify && newSource != SearchSource.Both) {
+            _results.value = Response.Success(SearchResults())
+            _songs.value = Response.Loading()
+        }
         filter = when {
             newSource == SearchSource.Spotify && filter == SearchFilter.Videos -> SearchFilter.Top
             newSource == SearchSource.YouTube && filter !in setOf(
