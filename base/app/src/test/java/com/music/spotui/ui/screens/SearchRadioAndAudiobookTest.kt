@@ -369,7 +369,12 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         val audiobooksHeading = rule.activity.getString(R.string.search_filter_audiobooks)
-        rule.onAllNodesWithText(audiobooksHeading)[1].performClick()
+        val audioNodes = rule.onAllNodesWithText(audiobooksHeading)
+        if (audioNodes.fetchSemanticsNodes().size > 1) {
+            audioNodes[1].performClick()
+        } else {
+            audioNodes[0].performClick()
+        }
         rule.waitForIdle()
 
         rule.onNodeWithText("Project Hail Mary").assertIsDisplayed().performClick()

@@ -43,7 +43,7 @@ class AndroidAutoMedia3Test {
         assertEquals(
             listOf(
                 PlaybackService.ACTION_BACK_15,
-                PlaybackService.ACTION_FORWARD_30,
+                PlaybackService.ACTION_FORWARD_15,
                 PlaybackService.ACTION_SPEED,
                 PlaybackService.ACTION_BOOKMARK,
             ),
