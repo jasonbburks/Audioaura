@@ -119,38 +119,3 @@ fun SourceBadgePill(
         paddingVertical = paddingVertical,
     )
 }
-
-/**
- * Compact "In Library" / "Saved" badge pill shown next to SourceBadgePill for items
- * present in the user's library, local files, or saved favorites.
- */
-@Composable
-fun InLibraryBadgePill(
-    modifier: Modifier = Modifier,
-    label: String = "In Library",
-    fontSize: TextUnit = 9.sp,
-    paddingHorizontal: Dp = 5.dp,
-    paddingVertical: Dp = 2.dp,
-) {
-    val bgFill = Color(0xFF10B981).copy(alpha = 0.18f)
-    val borderColor = Color(0xFF10B981).copy(alpha = 0.7f)
-    val fgColor = Color(0xFF34D399)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(bgFill)
-            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
-            .padding(horizontal = paddingHorizontal, vertical = paddingVertical),
-    ) {
-        Text(
-            text = "✓ ${label.uppercase()}",
-            color = fgColor,
-            fontSize = fontSize,
-            fontWeight = FontWeight.Bold,
-            lineHeight = fontSize,
-            maxLines = 1,
-        )
-    }
-}
-

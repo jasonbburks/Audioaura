@@ -340,7 +340,7 @@ fun SumUpSearchScreen(
                                         }
                                     },
                                     onRemove = {
-                                        com.music.spotui.data.preferences.removeRecentItem(context, item.key)
+                                        com.music.spotui.data.preferences.removeRecentItem(context, item)
                                         recents = com.music.spotui.data.preferences.getRecentItems(context)
                                     },
                                 )
@@ -2519,7 +2519,7 @@ fun QuickFilterRow(
             color = AppText,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 16.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -2570,7 +2570,7 @@ fun LiveTrendingCarousel(
             color = AppText,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 16.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
