@@ -14,9 +14,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 
-/**
- * YouTube Station & Live Stream Result representation.
- */
+// YouTube Station & Live Stream Result representation.
 data class YtStationResult(
     val id: String,
     val title: String,
@@ -74,11 +72,7 @@ object InnerTubeStationRepository {
         return matches.singleOrNull()?.takeIf { it.isNotBlank() }
     }
 
-    /**
-     * Parses pasted music.youtube.com/watch?v=..., youtube.com/live/..., youtu.be/..., and &list=... URLs,
-     * stripping tracking parameters like &si=, &drli=.
-     * Returns Pair(videoId, playlistId).
-     */
+    // Parses pasted YouTube URLs, stripping tracking parameters.
     fun extractIds(rawUrl: String): Pair<String?, String?> {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) return Pair(null, null)
@@ -150,20 +144,17 @@ object InnerTubeStationRepository {
         }.getOrDefault(Pair(null, null))
     }
 
-    /**
-     * Searches YouTube for live broadcasts (tagged YT LIVE) and continuous playlist/radio mixes (tagged YT STATION).
-     * Runs on Dispatchers.IO and deduplicates by videoId / playlistId.
-     */
-    suspend fun searchStations(query: String): List<YtStationResult> = withContext(Dispatchers.IO) {
+    // Searches YouTube for live broadcasts and mixes.
+    suspend fun searchStations(query: String): List<YtStationResult> {
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
-        val results = mutableListOf<YtStationResult>()
+        if (trimmed.isBlank()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            val results = mutableListOf<YtStationResult>()
 
-        try {
-            val generalPage = InnerTubeManager.client.searchPage(trimmed, filter = null)
-            generalPage.items.forEach { item ->
-                when (item) {
-                    is SongItem -> {
+            try {
+                val generalPage = InnerTubeManager.client.searchPage(trimmed, filter = null)
+                for (item in generalPage.items) {
+                    if (item is SongItem) {
                         val itemId = item.id.orEmpty()
                         if (itemId.isNotBlank()) {
                             val isLive = item.durationSeconds == null || item.durationSeconds == 0
@@ -180,9 +171,8 @@ object InnerTubeStationRepository {
                                 ),
                             )
                         }
-                    }
-                    is PlaylistItem -> {
-                        val pid = item.playlistId?.ifBlank { item.id.orEmpty() } ?: item.id.orEmpty()
+                    } else if (item is PlaylistItem) {
+                        val pid = item.id.orEmpty()
                         if (pid.isNotBlank()) {
                             val itemTitle = item.title?.ifBlank { pid } ?: pid
                             results.add(
@@ -198,56 +188,55 @@ object InnerTubeStationRepository {
                             )
                         }
                     }
-                    else -> {}
                 }
-            }
-        } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
 
-        try {
-            val playlistPage = InnerTubeManager.client.searchPage(trimmed, filter = SearchFilter.COMMUNITY_PLAYLISTS)
-            playlistPage.items.filterIsInstance<PlaylistItem>().forEach { item ->
-                val pid = item.playlistId?.ifBlank { item.id.orEmpty() } ?: item.id.orEmpty()
-                if (pid.isNotBlank()) {
-                    val itemTitle = item.title?.ifBlank { pid } ?: pid
-                    results.add(
-                        YtStationResult(
-                            id = pid,
-                            title = itemTitle,
-                            channelName = item.author?.name.orEmpty(),
-                            thumbnailUrl = item.thumbnail.orEmpty(),
-                            isLive = false,
-                            isStation = true,
-                            playlistId = pid,
-                        ),
-                    )
+            try {
+                val playlistPage = InnerTubeManager.client.searchPage(trimmed, filter = SearchFilter.COMMUNITY_PLAYLISTS)
+                for (item in playlistPage.items) {
+                    if (item is PlaylistItem) {
+                        val pid = item.id.orEmpty()
+                        if (pid.isNotBlank()) {
+                            val itemTitle = item.title?.ifBlank { pid } ?: pid
+                            results.add(
+                                YtStationResult(
+                                    id = pid,
+                                    title = itemTitle,
+                                    channelName = item.author?.name.orEmpty(),
+                                    thumbnailUrl = item.thumbnail.orEmpty(),
+                                    isLive = false,
+                                    isStation = true,
+                                    playlistId = pid,
+                                ),
+                            )
+                        }
+                    }
                 }
-            }
-        } catch (_: Throwable) {}
+            } catch (_: Throwable) {}
 
-        results.distinctBy { it.videoId ?: it.playlistId ?: it.id }
+            results.distinctBy { it.videoId ?: it.playlistId ?: it.id }
+        }
     }
 
-    /**
-     * Resolves a fresh audio-only stream URL for [videoId] using client.player(YouTubeClient.WEB, videoId = videoId).
-     * Selects the highest-bitrate audio/* adaptive format URL or falls back to hlsManifestUrl.
-     * Never logs signed URLs or cookies.
-     */
-    suspend fun resolveAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        if (!VIDEO_ID_REGEX.matches(videoId)) return@withContext null
-        try {
-            val httpResponse = InnerTubeManager.client.player(YouTubeClient.WEB, videoId = videoId)
-            val bodyText = httpResponse.bodyAsText()
-            val playerResponse = json.decodeFromString<PlayerResponse>(bodyText)
-            val streamingData = playerResponse.streamingData ?: return@withContext null
+    // Resolves fresh audio stream URL for videoId.
+    suspend fun resolveAudioStreamUrl(videoId: String): String? {
+        if (!VIDEO_ID_REGEX.matches(videoId)) return null
+        return withContext(Dispatchers.IO) {
+            try {
+                val httpResponse = InnerTubeManager.client.player(YouTubeClient.WEB, videoId = videoId)
+                val bodyText = httpResponse.bodyAsText()
+                val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
+                val streamingData = playerResponse.streamingData ?: return@withContext null
 
-            val bestAudio = streamingData.adaptiveFormats
-                ?.filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
-                ?.maxByOrNull { it.bitrate }
+                val bestAudio = streamingData.adaptiveFormats
+                    .filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
+                    .maxByOrNull { it.bitrate }
 
-            val url = bestAudio?.url ?: streamingData.hlsManifestUrl
-            url?.takeIf { it.startsWith("http", ignoreCase = true) }
-        } catch (_: Throwable) {
-            null
+                val url = bestAudio?.url ?: streamingData.hlsManifestUrl
+                url?.takeIf { it.startsWith("http", ignoreCase = true) }
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 }

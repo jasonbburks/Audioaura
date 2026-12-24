@@ -18,6 +18,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -147,14 +148,20 @@ fun SumUpSearchScreen(
     var menuSong by remember { mutableStateOf<SongsModel?>(null) }
     // Re-tapping the Search tab while already on it focuses the field (official behaviour)
     // and shows the recents again; no query is re-run. The field lives in the sticky bar,
+    // Re-tapping the Search tab while already on it focuses the field (official behaviour)
+    // and shows the recents again; no query is re-run. The field lives in the sticky bar,
     // so a focus requester is handed down to it.
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val searchFieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val dismissKeyboard = { keyboard?.hide(); focusManager.clearFocus() }
+
     LaunchedEffect(Unit) {
         com.music.spotui.ui.navigation.TabReselect.search.collect {
-            // Focus first: the keyboard should be up as soon as the tab is tapped.
-            // Not attached yet (screen being torn down): the tap is simply dropped.
+            searchFocused = true
             runCatching { searchFieldFocus.requestFocus() }
+            keyboard?.show()
             if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
                 listState.animateScrollToItem(0)
             }
@@ -171,10 +178,6 @@ fun SumUpSearchScreen(
         )
     }
 
-    // A tap on a result puts the keyboard away; the query and the list stay as they are.
-    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    val dismissKeyboard = { keyboard?.hide(); focusManager.clearFocus() }
     val recordRecent: (com.music.spotui.data.preferences.RecentItem) -> Unit = { item ->
         dismissKeyboard()
         com.music.spotui.data.preferences.addRecentItem(context, item)
@@ -220,20 +223,22 @@ fun SumUpSearchScreen(
             .filter { !it.equals(text.trim(), ignoreCase = true) }
     }
 
+    var showSourceSheet by remember { mutableStateOf(false) }
+    if (showSourceSheet) {
+        com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
+    }
+
     LazyColumn(
         state = listState,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
         modifier = Modifier
             .fillMaxSize()
-            // The field and the results capped at a readable width, centred, on wide windows
-            // (they ran 1800 dp long); the browse grid spreads over that width.
             .cappedPageWidth()
             .background(com.music.spotui.ui.theme.PageFill)
             .statusBarsPadding()
-
-    ){
-        item{
-            SearchTopBar()
+    ) {
+        item {
+            SearchTopBar(onOpenFilters = { showSourceSheet = true })
         }
         stickyHeader {
             Column(
@@ -276,10 +281,6 @@ fun SumUpSearchScreen(
                         searchViewModel.selectSource(availableSources.first())
                     }
                 }
-                var showSourceSheet by remember { mutableStateOf(false) }
-                if (showSourceSheet) {
-                    com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
-                }
                 SearchSourceBar(
                     selected = source,
                     sources = availableSources,
@@ -293,7 +294,79 @@ fun SumUpSearchScreen(
         }
 
         if (text.isBlank()) {
-            if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks) {
+            if (searchFocused && recents.isNotEmpty()) {
+                item(key = "idle-recents") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.search_recent_searches_title),
+                                color = AppText,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = stringResource(R.string.search_clear_recent_button),
+                                color = AppMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.clickable {
+                                    com.music.spotui.data.preferences.clearRecentItems(context)
+                                    recents = emptyList()
+                                },
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(recents.size, key = { i -> "rec:${recents[i].key}:$i" }) { i ->
+                                val item = recents[i]
+                                RecentItemRow(
+                                    item = item,
+                                    onClick = {
+                                        when (item.type) {
+                                            "artist" -> navController.navigate(artistRoute(item.name, item.key))
+                                            "album" -> navController.navigate(albumRoute(item.name, item.singer.orEmpty(), item.key))
+                                            "playlist" -> navController.navigate(playlistRoute(item.key, item.name))
+                                            "show" -> navController.navigate(showRoute(item.key, item.name))
+                                            else -> item.toSong()?.let { song ->
+                                                SongPlayer.playSong(song.url, context, songs = listOf(song), alone = true)
+                                            }
+                                        }
+                                    },
+                                    onRemove = {
+                                        com.music.spotui.data.preferences.removeRecentItem(context, item.key)
+                                        recents = com.music.spotui.data.preferences.getRecentItems(context)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (source == SearchSource.Both) {
+                item(key = "hub-source-cards") {
+                    SearchBySourceCards(onSelectSource = { searchViewModel.selectSource(it) })
+                }
+                item(key = "hub-quick-filters") {
+                    QuickFilterRow(onSelectQuery = { searchViewModel.onQueryTextChange(it) })
+                }
+                item(key = "hub-live-trending") {
+                    LiveTrendingCarousel(onPlayStation = { com.music.spotui.radio.RadioPlayer.play(it) })
+                }
+            } else if (source == SearchSource.Spotify) {
+                item {
+                    BrowseAllSection { genre, title ->
+                        if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
+                        else navController.navigate(categoryRoute(genre, title))
+                    }
+                }
+            } else {
                 if (ytSeeds.isNotEmpty()) {
                     item(key = "yt-station-seeds") {
                         YouTubeStationSeedsRow(
@@ -344,10 +417,8 @@ fun SumUpSearchScreen(
                         )
                     }
                 }
-            } else {
-                // ── Spotify-style "Browse all" category grid ──
-                item {
-                    // Real Spotify opens a genre *catalogue* (a page of curated
+            }
+        }
                     // playlists) rather than running a keyword song search.
                     BrowseAllSection { genre, title ->
                         if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
@@ -2331,3 +2402,253 @@ private fun clearSpotifyRecents() {
     val runtime = app.myspoti.host.android.MyspotiRuntime
     runtime.scope.launch { runCatching { runtime.api.search.clearRecent() } }
 }
+
+@Composable
+fun SearchBySourceCards(
+    onSelectSource: (SearchSource) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = "Search by Source",
+            color = AppText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SourceCard(
+                title = "Spotify",
+                subtitle = "Playlists, albums & tracks",
+                sourceType = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectSource(SearchSource.Spotify) },
+            )
+            SourceCard(
+                title = "YouTube",
+                subtitle = "Live stations, videos & mixes",
+                sourceType = com.music.spotui.ui.components.SourceBadgeType.YT_LIVE,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectSource(SearchSource.YouTube) },
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SourceCard(
+                title = "Radio",
+                subtitle = "FM, global & custom streams",
+                sourceType = com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectSource(SearchSource.Radio) },
+            )
+            SourceCard(
+                title = "Audiobooks",
+                subtitle = "Local, LibriVox & public domain",
+                sourceType = com.music.spotui.ui.components.SourceBadgeType.LOCAL_FILE,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelectSource(SearchSource.Audiobooks) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SourceCard(
+    title: String,
+    subtitle: String,
+    sourceType: com.music.spotui.ui.components.SourceBadgeType,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .pressable(0.96f) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = AppText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                com.music.spotui.ui.components.SourceBadgePill(sourceType)
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                color = AppMuted,
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+fun QuickFilterRow(
+    onSelectQuery: (String) -> Unit,
+) {
+    val quickFilters = listOf("Classic Rock", "Live Concerts", "Jazz", "Talk & News", "History")
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+    ) {
+        Text(
+            text = "Quick Filters",
+            color = AppText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, bottom = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(quickFilters.size) { i ->
+                val label = quickFilters[i]
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.09f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .pressable(0.95f) { onSelectQuery(label) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = AppText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+fun LiveTrendingCarousel(
+    onPlayStation: (com.music.spotui.radio.RadioStation) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val trendingStations by androidx.compose.runtime.produceState(initialValue = emptyList<com.music.spotui.radio.RadioStation>()) {
+        value = runCatching {
+            com.music.spotui.radio.RadioBrowserApi.search(limit = 10).stations
+        }.getOrDefault(emptyList())
+    }
+    if (trendingStations.isEmpty()) return
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+    ) {
+        Text(
+            text = "Live & Trending Now",
+            color = AppText,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 16.dp, bottom = 8.dp),
+        )
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(trendingStations.size, key = { i -> "tr:${trendingStations[i].stationUuid}:$i" }) { i ->
+                val station = trendingStations[i]
+                val isSaved = com.music.spotui.radio.RadioFavoritesStore.isFavorite(station.stationUuid)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .width(220.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
+                        .pressable(0.96f) { onPlayStation(station) }
+                        .padding(10.dp),
+                ) {
+                    GlideImage(
+                        model = station.favicon,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        failure = placeholder(R.drawable.live_radio_cover),
+                        loading = placeholder(R.drawable.live_radio_cover),
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = station.name,
+                            color = AppText,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            com.music.spotui.ui.components.SourceBadgePill(com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO, fontSize = 8.sp, paddingHorizontal = 4.dp, paddingVertical = 1.dp)
+                            if (isSaved) {
+                                com.music.spotui.ui.components.InLibraryBadgePill(label = "Saved", fontSize = 8.sp, paddingHorizontal = 4.dp, paddingVertical = 1.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionHeaderWithSeeAll(
+    title: String,
+    onSeeAll: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = title,
+            color = AppText,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "See all",
+            color = AppAccent,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable(onClick = onSeeAll),
+        )
+    }
+}
+

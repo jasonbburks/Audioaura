@@ -68,6 +68,9 @@ class SearchRadioAndAudiobookTest {
         app = RuntimeEnvironment.getApplication()
         Graph::class.java.getDeclaredField("app").apply { isAccessible = true }.set(null, app)
         app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("audioaura_filter_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        com.music.spotui.data.preferences.AudioauraFilterPrefs.init(app)
+        com.music.spotui.data.preferences.AudioauraFilterPrefs.resetSourceFilters(app)
         RadioFavoritesStore.init(app)
         MyspotiRuntime.useApi(stub(MyspotiApi::class.java))
         SearchViewModel.clearCachesForTest()
@@ -337,7 +340,7 @@ class SearchRadioAndAudiobookTest {
         rule.onNodeWithText("Local Audiobook • Andy Weir").assertIsDisplayed()
 
         // Tap Spotify audiobook -> ShowScreen audiobook route
-        rule.onNodeWithText("Dune").performClick()
+        rule.onAllNodesWithText("Dune").onLast().performClick()
         rule.waitForIdle()
         assertEquals("spotify:audiobook:ab123", Uri.decode(navigatedToShow))
     }

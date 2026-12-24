@@ -361,7 +361,7 @@ private fun HomeHeaderRow(
         else -> "Good evening"
     }
     val profileName = com.music.spotui.data.api.ProfileCache.name
-    val firstName = profileName.split(" ").firstOrNull()?.ifBlank { "Jason" } ?: "Jason"
+    val firstName = profileName?.split(" ")?.firstOrNull()?.ifBlank { "Jason" } ?: "Jason"
     val greetingText = "$timeGreeting, $firstName"
 
     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
@@ -615,10 +615,19 @@ private fun determineItemSource(item: HomeItem): String = when (item) {
 private fun ContinueListeningHeroSection(navController: NavController) {
     val context = LocalContext.current
     val np = SongPlayer.nowPlaying.value
-    val episode = remember(np) {
-        val cur = np.song
-        if (cur != null && (cur.isEpisode || cur.isChapter || cur.durationMs > 120_000)) cur
-        else com.music.spotui.data.preferences.PodcastPrefs.lastPlayedEpisode(context)
+    val playingState = com.music.spotui.di.Graph.currentSongState.playingState.value
+    val currentSongId = com.music.spotui.di.Graph.currentSongState.songId.value
+    val currentQueue = com.music.spotui.di.Graph.currentSongState.queue.value
+    val currentTrack = remember(currentSongId, currentQueue) {
+        currentQueue.firstOrNull { it.id == currentSongId }
+    }
+
+    val episode: com.music.spotui.data.entity.SongsModel = remember(currentTrack) {
+        if (currentTrack != null && (currentTrack.isEpisode || currentTrack.isChapter || currentTrack.durationMs > 120_000)) {
+            currentTrack
+        } else {
+            com.music.spotui.data.preferences.PodcastPrefs.lastPlayedEpisode()
+        }
     } ?: return
 
     val effectivePos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(episode)
@@ -631,8 +640,7 @@ private fun ContinueListeningHeroSection(navController: NavController) {
     val metaStr = listOf(chapterStr, remainingStr).filter { it.isNotBlank() }.joinToString(" • ")
 
     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
-    val playingState = com.music.spotui.di.Graph.currentSongState.playingState.value
-    val isThisPlaying = np.song?.url == episode.url && playingState
+    val isThisPlaying = (np.uri == episode.url || currentTrack?.url == episode.url) && playingState
 
     Column(
         modifier = Modifier

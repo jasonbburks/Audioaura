@@ -506,7 +506,7 @@ fun MiniPlayer() {
                     
             )
             Icon(
-                imageVector = androidx.compose.material.icons.Icons.Default.SkipNext,
+                painter = painterResource(id = app.myspoti.host.android.R.drawable.msp_ic_next),
                 tint = Color.White,
                 contentDescription = stringResource(R.string.immersive_player_next),
                 modifier = Modifier.size(MINI_TOUCH).pressable(0.96f) { SongPlayer.swipeNext() }
