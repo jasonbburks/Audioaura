@@ -418,14 +418,6 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-        }
-                    // playlists) rather than running a keyword song search.
-                    BrowseAllSection { genre, title ->
-                        if (genre == NEW_RELEASES_GENRE) navController.navigate(com.music.spotui.ui.navigation.Routes.NewReleases.route)
-                        else navController.navigate(categoryRoute(genre, title))
-                    }
-                }
-            }
         } else if (source == SearchSource.Audiobooks) {
             val offlineOnlyBooks = com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly
             val showSpotifyBooks = !offlineOnlyBooks && com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
@@ -2249,36 +2241,45 @@ private fun BrowseCategoryTile(
 }
 
 @Composable
-fun SearchTopBar() {
+fun SearchTopBar(onOpenFilters: () -> Unit = {}) {
     val ctx = LocalContext.current
     remember { com.music.spotui.data.api.ProfileCache.seed(ctx); true }
     androidx.compose.runtime.LaunchedEffect(Unit) { com.music.spotui.data.api.ProfileCache.ensure(ctx) }
     val sidebar = com.music.spotui.ui.components.LocalSidebarController.current
-    Row(horizontalArrangement = Arrangement.Start,
+    Row(
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
-        if (sidebar != null) {
-            Box(
-                modifier = Modifier
-                    .padding(end = 12.dp)
-                    .clickable(
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (sidebar != null) {
+                Box(
+                    modifier = Modifier.clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,
                     ) { sidebar.open() },
-            ) {
-                com.music.spotui.ui.components.ProfileAvatar(
-                    url = com.music.spotui.data.api.ProfileCache.imageUrl,
-                    name = com.music.spotui.data.api.ProfileCache.name,
-                    size = 34.dp,
-                )
+                ) {
+                    com.music.spotui.ui.components.ProfileAvatar(
+                        url = com.music.spotui.data.api.ProfileCache.imageUrl,
+                        name = com.music.spotui.data.api.ProfileCache.name,
+                        size = 34.dp,
+                    )
+                }
             }
+            Text(
+                text = stringResource(R.string.navigationbar_musicappitems_search_title),
+                color = AppText,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
-        Text(text = stringResource(R.string.navigationbar_musicappitems_search_title), color = AppText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
     }
-
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
