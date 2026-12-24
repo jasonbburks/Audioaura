@@ -241,8 +241,8 @@ object InnerTubeStationRepository {
             val streamingData = playerResponse.streamingData ?: return@withContext null
 
             val bestAudio = streamingData.adaptiveFormats
-                .filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
-                .maxByOrNull { it.bitrate }
+                ?.filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
+                ?.maxByOrNull { it.bitrate }
 
             val url = bestAudio?.url ?: streamingData.hlsManifestUrl
             url?.takeIf { it.startsWith("http", ignoreCase = true) }
