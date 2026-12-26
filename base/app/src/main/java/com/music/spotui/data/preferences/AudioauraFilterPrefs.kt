@@ -22,6 +22,8 @@ object AudioauraFilterPrefs {
     private const val K_VIEW_MODE = "library_view_mode"
     private const val K_LIVE_RADIO_TAB = "show_live_radio_tab"
     private const val K_HOME_FILTER = "home_filter"
+    private const val K_ALLOW_YT_FALLBACK = "allow_youtube_fallback"
+    private const val K_PREFER_MUSIC_VIDEO = "prefer_music_video"
 
     @Volatile
     private var appContext: Context? = null
@@ -45,6 +47,12 @@ object AudioauraFilterPrefs {
     var showLiveRadioTab by mutableStateOf(true)
         private set
     var homeFilter by mutableStateOf(HomeFilter.NONE)
+        private set
+    /** Strict source ownership: default OFF so Spotify never silently swaps to YouTube. */
+    var allowYouTubeFallback by mutableStateOf(false)
+        private set
+    /** Opt-in: prefer YouTube music video when Spotify lacks a video (default OFF). */
+    var preferMusicVideo by mutableStateOf(false)
         private set
 
     init {
@@ -70,6 +78,8 @@ object AudioauraFilterPrefs {
         homeFilter = p.getString(K_HOME_FILTER, null)?.let { raw ->
             runCatching { HomeFilter.valueOf(raw) }.getOrNull()
         } ?: HomeFilter.NONE
+        allowYouTubeFallback = p.getBoolean(K_ALLOW_YT_FALLBACK, false)
+        preferMusicVideo = p.getBoolean(K_PREFER_MUSIC_VIDEO, false)
         loaded = true
     }
 
@@ -172,6 +182,24 @@ object AudioauraFilterPrefs {
         homeFilter = value
         prefs(context)?.edit()?.putString(K_HOME_FILTER, value.name)?.apply()
     }
+
+    fun setAllowYouTubeFallback(context: Context, enabled: Boolean) {
+        ensureLoaded()
+        allowYouTubeFallback = enabled
+        prefs(context)?.edit()?.putBoolean(K_ALLOW_YT_FALLBACK, enabled)?.apply()
+    }
+
+    fun setPreferMusicVideo(context: Context, enabled: Boolean) {
+        ensureLoaded()
+        preferMusicVideo = enabled
+        prefs(context)?.edit()?.putBoolean(K_PREFER_MUSIC_VIDEO, enabled)?.apply()
+    }
+
+    /** Pure source-ownership guard: only substitute YouTube when the user explicitly opts in. */
+    fun shouldSubstituteYouTube(
+        sourceIsSpotify: Boolean,
+        fallbackEnabled: Boolean = allowYouTubeFallback,
+    ): Boolean = sourceIsSpotify && fallbackEnabled
 
     /** Pure filter helper for unit tests and Library / Search filtering. */
     fun allows(

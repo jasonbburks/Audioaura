@@ -19,6 +19,7 @@ import com.music.spotui.data.entity.SongsModel
 import com.music.spotui.data.local.LocalAudiobook
 import com.music.spotui.data.local.LocalLibrary
 import com.music.spotui.data.local.LocalMusic
+import com.music.spotui.data.local.LocalTrack
 import com.music.spotui.di.CurrentSongState
 import com.music.spotui.di.Graph
 import com.music.spotui.radio.RadioBrowserApi
@@ -227,6 +228,9 @@ class SearchViewModel constructor(
     private val _localAudiobooks = MutableStateFlow<List<LocalAudiobook>>(emptyList())
     val localAudiobooks: StateFlow<List<LocalAudiobook>> = _localAudiobooks
 
+    private val _localSongs = MutableStateFlow<List<LocalTrack>>(emptyList())
+    val localSongs: StateFlow<List<LocalTrack>> = _localSongs
+
     private val _audiobookCatalog = MutableStateFlow<List<PodcastModel>>(emptyList())
     val audiobookCatalog: StateFlow<List<PodcastModel>> = _audiobookCatalog
 
@@ -269,6 +273,10 @@ class SearchViewModel constructor(
         LocalLibrary.groupAudiobooks(tracks, ctx.getString(app.myspoti.engine.R.string.local_unknown_artist))
     }
 
+    internal var localSongsProvider: suspend () -> List<LocalTrack> = {
+        LocalMusic.tracks(Graph.app)
+    }
+
     internal var openAudiobooksProvider: suspend (String) -> List<OpenAudiobook> = { trimmed ->
         OpenAudiobookClient.searchAll(trimmed)
     }
@@ -306,6 +314,7 @@ class SearchViewModel constructor(
     private var radioSearchJob: Job? = null
     private var openAudiobooksJob: Job? = null
     private var localAudiobooksJob: Job? = null
+    private var localSongsJob: Job? = null
     private var audiobookCatalogJob: Job? = null
     private var audiobookLoadMoreJob: Job? = null
 
@@ -361,6 +370,7 @@ class SearchViewModel constructor(
             radioSearchJob?.cancel()
             openAudiobooksJob?.cancel()
             localAudiobooksJob?.cancel()
+            localSongsJob?.cancel()
             audiobookCatalogJob?.cancel()
             audiobookLoadMoreJob?.cancel()
 
@@ -374,6 +384,7 @@ class SearchViewModel constructor(
             _openAudiobooks.value = emptyList()
             _openAudiobooksLoading.value = false
             _localAudiobooks.value = emptyList()
+            _localSongs.value = emptyList()
             _audiobookCatalog.value = emptyList()
             _audiobookCatalogLoading.value = false
             _audiobookCatalogError.value = false
@@ -454,13 +465,34 @@ class SearchViewModel constructor(
         }
 
         if (source == SearchSource.Audiobooks) {
+            triggerLocalSongsSearch(q, gen)
             triggerAudiobooksSearch(q, immediate, gen)
             return
         }
 
+        triggerLocalSongsSearch(q, gen)
         triggerLocalAudiobooksSearch(q, gen)
+        triggerRadioSearch(q, immediate, gen)
         triggerSpotifySearch(q, immediate, gen)
         triggerYtSearch(q, immediate, gen)
+    }
+
+    private fun triggerLocalSongsSearch(q: String, gen: Long = searchGeneration.get()) {
+        localSongsJob?.cancel()
+        val tokens = q.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) {
+            _localSongs.value = emptyList()
+            return
+        }
+        localSongsJob = viewModelScope.launch(Dispatchers.IO) {
+            val all = runCatching { localSongsProvider() }.getOrDefault(emptyList())
+            if (searchGeneration.get() != gen) return@launch
+            val hits = all.filter { tr ->
+                val hay = "${tr.title} ${tr.artist} ${tr.album}".lowercase()
+                tokens.all { it in hay }
+            }
+            _localSongs.value = hits
+        }
     }
 
     private fun triggerRadioSearch(q: String, immediate: Boolean, gen: Long = searchGeneration.get()) {

@@ -74,15 +74,71 @@ object LocalPlayer {
     private val segueStages = java.util.WeakHashMap<ExoPlayer, com.music.spotui.automix.SegueProcessor>()
     private var lastSegueStage: com.music.spotui.automix.SegueProcessor? = null
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun liveAwareMediaSourceFactory(): androidx.media3.exoplayer.source.MediaSource.Factory {
+        val defaultFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+            com.music.spotui.data.offline.ExtStreamCache.Factory(Graph.app),
+        ).setLoadErrorHandlingPolicy(NoAudioNotRetried)
+        // Live HLS / DASH playlists bypass any disk/player cache so live segments never stall on stale manifests,
+        // and apply per-URL client headers from MusicVideoController.streamHeaders to prevent 403 responses.
+        val baseHttpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(12_000)
+            .setAllowCrossProtocolRedirects(true)
+        val plainHttpFactory = androidx.media3.datasource.ResolvingDataSource.Factory(baseHttpFactory) { spec ->
+            val headers = com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString())
+            if (headers.isEmpty()) spec
+            else spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
+        }
+        val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(plainHttpFactory)
+            .setAllowChunklessPreparation(true)
+            .setLoadErrorHandlingPolicy(NoAudioNotRetried)
+        val dashFactory = androidx.media3.exoplayer.dash.DashMediaSource.Factory(plainHttpFactory)
+            .setLoadErrorHandlingPolicy(NoAudioNotRetried)
+        return object : androidx.media3.exoplayer.source.MediaSource.Factory {
+            override fun setDrmSessionManagerProvider(
+                drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider,
+            ) = apply {
+                defaultFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                hlsFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                dashFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+            }
+
+            override fun setLoadErrorHandlingPolicy(
+                loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy,
+            ) = apply {
+                defaultFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                hlsFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                dashFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            }
+
+            override fun getSupportedTypes(): IntArray = defaultFactory.supportedTypes
+
+            override fun createMediaSource(mediaItem: MediaItem): androidx.media3.exoplayer.source.MediaSource {
+                val uri = mediaItem.localConfiguration?.uri
+                val mime = mediaItem.localConfiguration?.mimeType
+                val isHttp = uri?.scheme.equals("http", ignoreCase = true) || uri?.scheme.equals("https", ignoreCase = true)
+                val isHls = isHttp && (
+                    mime == androidx.media3.common.MimeTypes.APPLICATION_M3U8 ||
+                        com.music.spotui.radio.RadioBrowserApi.looksHls(uri.toString())
+                    )
+                val isDash = isHttp && mime == androidx.media3.common.MimeTypes.APPLICATION_MPD
+                return when {
+                    isHls -> hlsFactory.createMediaSource(mediaItem)
+                    isDash -> dashFactory.createMediaSource(mediaItem)
+                    else -> defaultFactory.createMediaSource(mediaItem)
+                }
+            }
+        }
+    }
+
     private fun build(main: Boolean, deck: Boolean = false): ExoPlayer = ExoPlayer.Builder(Graph.app, if (deck) DeckRenderers else Renderers)
         // The fading-out copy of a crossfade owns neither the audio focus nor the noisy-audio pause:
         // the main player has them and the fade follows its play state.
         .setAudioAttributes(audioAttributes, main && managesAudioFocus)
         .setHandleAudioBecomingNoisy(main)
-        // Downloaded songs are encrypted files: the player reads them through the decrypting source.
-        // An extension's songs go through the media cache (see ExtStreamCache).
-        .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-            com.music.spotui.data.offline.ExtStreamCache.Factory(Graph.app)).setLoadErrorHandlingPolicy(NoAudioNotRetried))
+        // Downloaded songs are encrypted files; extension streams use ExtStreamCache; live HLS/DASH bypasses cache.
+        .setMediaSourceFactory(liveAwareMediaSourceFactory())
         .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(12_000, 30_000, 350, 1_200)
             .build())
@@ -298,15 +354,20 @@ object LocalPlayer {
             if (CastPlayback.active && state != Player.STATE_IDLE) { p.stop(); return }
             if (state == Player.STATE_READY) {
                 audiobookSeekSettled = true
+                handler.removeCallbacks(radioBufferWatchdog)
                 checkLength(p)
                 if (current()?.isRadio == true) {
                     com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
                     com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = ""
                 }
-            } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true &&
-                com.music.spotui.radio.RadioPlayer.streamStatus.value == com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
-            ) {
-                com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.BUFFERING
+            } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true) {
+                if (com.music.spotui.radio.RadioPlayer.streamStatus.value == com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE) {
+                    com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.BUFFERING
+                }
+                handler.removeCallbacks(radioBufferWatchdog)
+                handler.postDelayed(radioBufferWatchdog, RADIO_BUFFER_TIMEOUT_MS)
+            } else if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
+                handler.removeCallbacks(radioBufferWatchdog)
             }
             // A station's server that closes the stream: for YT Live try one manifest re-resolve then ENDED; else reconnect.
             val station = current()?.takeIf { it.isRadio }
@@ -751,13 +812,18 @@ object LocalPlayer {
         // Timed (on the main thread, as Media3 wants): a long list's timeline is built here, the
         // hotspot of a 2.3.0 ANR (an audit asked for the measure before any change to it).
         val built = android.os.SystemClock.elapsedRealtime()
-        p.setMediaItems(order.map(::item), if (whole) 0 else start, startMs.coerceAtLeast(0L))
+        // For live radio / HLS broadcasts, C.TIME_UNSET starts at the live edge instead of 0:00 of a multi-day stream.
+        val initialPositionMs = if (isStation) C.TIME_UNSET else startMs.coerceAtLeast(0L)
+        p.setMediaItems(order.map(::item), if (whole) 0 else start, initialPositionMs)
         val took = android.os.SystemClock.elapsedRealtime() - built
         if (took >= 50) log("setMediaItems: ${order.size} songs in $took ms")
         tune(p)
         p.prepare()
         if (shuffle && !whole) setShuffle(true)
-        if (!paused) p.play()
+        if (!paused) {
+            p.playWhenReady = true
+            p.play()
+        }
         continueIfLast(p)
     }
 
@@ -766,6 +832,7 @@ object LocalPlayer {
         if (!active.value) return
         saveAudiobookProgress(force = true)
         handler.removeCallbacks(audiobookTick)
+        handler.removeCallbacks(radioBufferWatchdog)
         CastPlayback.stop(back = false)
         endFade()
         active.value = false
@@ -2354,9 +2421,42 @@ object LocalPlayer {
         SongPlayer.continueOnSpotify(t, spotifyId(t))
     }
 
-    private fun item(t: LocalTrack) = MediaItem.Builder().setUri(t.uri).setMediaId(t.id.toString()).setMimeType(t.mimeType)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(t.title).setArtist(t.artist).setAlbumTitle(t.album)
-            .setArtworkUri(android.net.Uri.parse(app.myspoti.host.android.Covers.large(t.artUri.toString()))).setDurationMs(t.durationMs.takeIf { it > 0 }).build()).build()
+    private fun item(t: LocalTrack): MediaItem {
+        val effectiveMime = t.mimeType ?: when {
+            t.isRadio && com.music.spotui.radio.RadioBrowserApi.looksHls(t.uri.toString()) ->
+                androidx.media3.common.MimeTypes.APPLICATION_M3U8
+            else -> null
+        }
+        val isLiveAdaptive = t.isRadio && (
+            effectiveMime == androidx.media3.common.MimeTypes.APPLICATION_M3U8 ||
+                effectiveMime == androidx.media3.common.MimeTypes.APPLICATION_MPD
+            )
+        val builder = MediaItem.Builder()
+            .setUri(t.uri)
+            .setMediaId(t.id.toString())
+            .setMimeType(effectiveMime)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(t.title)
+                    .setArtist(t.artist)
+                    .setAlbumTitle(t.album)
+                    .setArtworkUri(android.net.Uri.parse(app.myspoti.host.android.Covers.large(t.artUri.toString())))
+                    .setDurationMs(t.durationMs.takeIf { it > 0 })
+                    .build(),
+            )
+        if (isLiveAdaptive) {
+            builder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(5_000L)
+                    .setMinOffsetMs(2_000L)
+                    .setMaxOffsetMs(30_000L)
+                    .setMinPlaybackSpeed(0.97f)
+                    .setMaxPlaybackSpeed(1.03f)
+                    .build(),
+            )
+        }
+        return builder.build()
+    }
     /** SongPlayer.repeatMode as this player has it (0 off, 1 the queue, 2 the song for good, 3 the song once; see LocalRepeat). */
     private var repeat = LocalRepeat.OFF
 
@@ -2499,7 +2599,25 @@ object LocalPlayer {
     private var radioRetries = 0
     private const val RADIO_TRIES = 5
     private const val RADIO_STEADY_MS = 30_000L
+    private const val RADIO_BUFFER_TIMEOUT_MS = 15_000L
     private val radioSteady = Runnable { radioRetries = 0 }
+    private val radioBufferWatchdog = Runnable {
+        val p = exo ?: return@Runnable
+        val t = current()?.takeIf { it.isRadio } ?: return@Runnable
+        if (p.playbackState != Player.STATE_BUFFERING || !p.playWhenReady) return@Runnable
+        log("${t.title}: radio buffering timed out after ${RADIO_BUFFER_TIMEOUT_MS / 1000}s")
+        val ytStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive }
+        if (ytStation != null && com.music.spotui.radio.RadioPlayer.reResolveCurrent()) return@Runnable
+        if (ytStation != null) {
+            com.music.spotui.radio.RadioPlayer.markYouTubeLiveFailure(
+                com.music.spotui.radio.YouTubeLiveStations.ErrorKind.OFFLINE,
+                "Stream timed out while buffering. Tap Retry.",
+            )
+        } else {
+            com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR
+            com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = "Stream timed out while buffering. Tap Retry."
+        }
+    }
 
     /** Only a network failure is worth a reconnect; YT Live expired manifests re-resolve once automatically. */
     private fun radioError(p: ExoPlayer, t: LocalTrack, error: androidx.media3.common.PlaybackException) {
@@ -2585,8 +2703,38 @@ object LocalPlayer {
     fun audioFormat(): androidx.media3.common.Format? = if (CastPlayback.active) null else exo?.audioFormat
     /** The length the player knows of the audio itself (null: not known), never Spotify's. */
     fun knownLength(): Long? = if (CastPlayback.active) null else exo?.duration?.takeIf { it != C.TIME_UNSET && it > 0 }
+    /** Pure helper: calculates safe buffer-ahead ms without bogus multi-day DVR offsets on live streams. */
+    internal fun computeBufferedAheadMs(
+        isLive: Boolean,
+        currentPositionMs: Long,
+        bufferedPositionMs: Long,
+        totalBufferedDurationMs: Long,
+        durationMs: Long,
+    ): Long? {
+        if (isLive || durationMs == C.TIME_UNSET || durationMs <= 0L) {
+            return totalBufferedDurationMs.takeIf { it >= 0L }?.coerceAtMost(120_000L)
+        }
+        if (bufferedPositionMs == C.TIME_UNSET || currentPositionMs == C.TIME_UNSET) {
+            return totalBufferedDurationMs.takeIf { it >= 0L }?.coerceAtMost(durationMs)
+        }
+        val diff = bufferedPositionMs - currentPositionMs
+        if (diff < 0L || diff > maxOf(durationMs, 600_000L)) {
+            return totalBufferedDurationMs.takeIf { it >= 0L }?.coerceAtMost(600_000L)
+        }
+        return diff
+    }
+
     /** How far ahead of the position the song is loaded, ms (null: nothing playing here); read by "Stats for nerds" only. */
-    fun bufferedAheadMs(): Long? = if (CastPlayback.active) null else exo?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) }
+    fun bufferedAheadMs(): Long? = if (CastPlayback.active) null else exo?.let { p ->
+        val isLive = current()?.isRadio == true || p.isCurrentMediaItemLive
+        computeBufferedAheadMs(
+            isLive = isLive,
+            currentPositionMs = p.currentPosition,
+            bufferedPositionMs = p.bufferedPosition,
+            totalBufferedDurationMs = p.totalBufferedDuration,
+            durationMs = p.duration,
+        )
+    }
     /** The tracks of the item playing and the ones chosen (with the stream's own metadata), or null; read by "Stats for nerds" only. */
     fun currentTracks(): androidx.media3.common.Tracks? = if (CastPlayback.active) null else exo?.currentTracks
     /** The manifest of the item playing (an HLS playlist: HlsManifest), or null; read by "Stats for nerds" only. */

@@ -26,6 +26,7 @@ object LibraryOrder {
     private const val SEP = "\u001F"
 
     private val chipSorts = mutableStateMapOf<LibraryChip, Sort>()
+    private val keySorts = mutableStateMapOf<String, Sort>()
 
     /** Root / unfiltered sort (kept for existing folder callers). */
     val sort: Sort
@@ -53,6 +54,7 @@ object LibraryOrder {
         val p = prefs()
         val legacySort = p?.getString(LEGACY_KEY_SORT, null)?.let(::parseSort)
         chipSorts.clear()
+        keySorts.clear()
         for (chip in LibraryChip.entries) {
             val savedChip = p?.getString(CHIP_KEY_PREFIX + chip.name, null)?.let(::parseSort)
             val resolved = when {
@@ -61,6 +63,11 @@ object LibraryOrder {
                 else -> defaultSort(chip)
             }
             chipSorts[chip] = resolved
+        }
+        p?.all?.forEach { (k, v) ->
+            if (k.startsWith(CHIP_KEY_PREFIX) && v is String) {
+                parseSort(v)?.let { keySorts[k.removePrefix(CHIP_KEY_PREFIX)] = it }
+            }
         }
         version++
     }
@@ -102,6 +109,31 @@ object LibraryOrder {
         val effective = if (s in allowed) s else defaultSort(chip)
         chipSorts[chip] = effective
         prefs()?.edit()?.putString(CHIP_KEY_PREFIX + chip.name, effective.name)?.apply()
+        version++
+    }
+
+    /** Independent persisted sort order for any Library source hub or sub-tab key. */
+    fun sortForKey(
+        key: String,
+        default: Sort = Sort.RECENTS,
+        allowed: List<Sort> = Sort.entries,
+    ): Sort {
+        keySorts[key]?.takeIf { it in allowed }?.let { return it }
+        val saved = prefs()?.getString(CHIP_KEY_PREFIX + key, null)?.let(::parseSort)
+        val resolved = saved?.takeIf { it in allowed } ?: default
+        keySorts[key] = resolved
+        return resolved
+    }
+
+    fun chooseKey(
+        key: String,
+        s: Sort,
+        default: Sort = Sort.RECENTS,
+        allowed: List<Sort> = Sort.entries,
+    ) {
+        val effective = if (s in allowed) s else default
+        keySorts[key] = effective
+        prefs()?.edit()?.putString(CHIP_KEY_PREFIX + key, effective.name)?.apply()
         version++
     }
 

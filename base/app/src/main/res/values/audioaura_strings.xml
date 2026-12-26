@@ -284,4 +284,53 @@
     <!-- Search Screen -->
     <string name="search_recent_searches_title">Recent searches</string>
     <string name="search_clear_recent_button">Clear</string>
+
+    <!-- Multi-Page Liquid Glass Library -->
+    <string name="aa_lib_all">All</string>
+    <string name="aa_lib_audiobooks_local">Audiobooks &amp; Local</string>
+    <string name="aa_lib_show_all">Show All</string>
+    <string name="aa_lib_sort_prefix">Sort: %1$s</string>
+    <string name="aa_lib_view_all_sources">View: %1$s (All Sources)</string>
+    <string name="aa_lib_view_grid">Grid</string>
+    <string name="aa_lib_view_list">List</string>
+    <string name="aa_lib_view_compact_short">Compact</string>
+    <string name="aa_lib_sub_subs">Subs</string>
+    <string name="aa_lib_sub_downloads">Downloads</string>
+    <string name="aa_lib_sub_local">Local</string>
+    <string name="aa_lib_sub_in_progress">In Progress</string>
+    <string name="aa_lib_sub_finished">Finished</string>
+    <string name="aa_lib_radio_genre">Genre</string>
+    <string name="aa_lib_radio_genre_topic">Genre (Topic)</string>
+    <string name="aa_lib_radio_country">Country</string>
+    <string name="aa_lib_radio_language">Language</string>
+    <string name="aa_lib_radio_open_directory">Open Radio Directory</string>
+    <string name="aa_lib_radio_search_hint">Search stations or tags…</string>
+    <string name="aa_lib_radio_empty">No saved stations match. Tap a tag or open Radio Directory.</string>
+    <string name="aa_lib_yt_empty">No YouTube items saved yet. Save 24/7 live stations or search YouTube Music.</string>
+    <string name="aa_lib_yt_search_cta">Search YouTube</string>
+    <string name="aa_lib_source_search_hint">Filter %1$s…</string>
+    <string name="aa_lib_clear_tag">Clear</string>
+
+    <!-- Strict source ownership opt-in toggles -->
+    <string name="aa_allow_yt_fallback_title">Allow YouTube Fallback / Higher-Quality Match</string>
+    <string name="aa_allow_yt_fallback_detail">Off by default. When enabled, Spotify failures may substitute a matching YouTube Music stream and update the source badge.</string>
+    <string name="aa_prefer_music_video_title">Prefer Music Video (when Spotify lacks video)</string>
+    <string name="aa_prefer_music_video_detail">Off by default. When enabled, switch to a matching YouTube Music Video when Spotify has no video.</string>
+    <string name="aa_source_ownership_blocked">Playback unavailable on Spotify. Enable YouTube Fallback in Settings → Playback to try another source.</string>
+    <string name="aa_kw_fallback">youtube fallback source ownership strict music video higher quality</string>
+
+    <!-- Search Sources-Only & Section Headers -->
+    <string name="search_source_on_phone">On Phone</string>
+    <string name="search_source_live_radio">Live Radio</string>
+    <string name="search_section_top_result">Top Result</string>
+    <string name="search_section_stations">Stations</string>
+    <string name="search_section_albums">Albums</string>
+    <string name="search_section_songs">Songs</string>
+    <string name="search_section_playlists">Playlists</string>
+    <string name="search_section_videos_concerts">Videos &amp; Concerts</string>
+    <string name="search_see_all">See all</string>
+    <string name="search_see_all_count">See all (%1$d)</string>
+    <string name="search_show_less">Show less</string>
+    <string name="search_filtered_caption">FILTERED TO %1$s (DEDUPLICATED)</string>
+    <string name="search_in_library">In Library</string>
 </resources>

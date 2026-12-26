@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import app.myspoti.engine.R
@@ -147,20 +148,33 @@ fun HomeScreen(navController: NavController) {
                     modifier = Modifier.fillMaxSize().background(com.music.spotui.ui.theme.PageFill),
                 ) {
                     stickyHeader {
-                        Box(
+                        val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .zIndex(2f)
                                 .background(
-                                    Brush.verticalGradient(
+                                    if (glass) Brush.verticalGradient(
+                                        0f to Color(0xFF0A0D12).copy(alpha = 0.90f),
+                                        0.85f to Color(0xFF0A0D12).copy(alpha = 0.80f),
+                                        1f to Color.Transparent,
+                                    ) else Brush.verticalGradient(
                                         0f to Color(AppBackground.toArgb()),
                                         0.55f to Color(AppBackground.toArgb()).copy(alpha = 0.85f),
                                         1f to Color.Transparent,
                                     ),
                                 )
                                 .statusBarsPadding()
-                                .padding(bottom = 10.dp),
+                                .padding(bottom = 8.dp),
                         ) {
                             HomeHeaderRow(navController, homeViewModel.facet.value, onFacet = { homeViewModel.selectFacet(it) })
+                            if (glass) {
+                                androidx.compose.material3.HorizontalDivider(
+                                    thickness = 0.5.dp,
+                                    color = Color.White.copy(alpha = 0.10f),
+                                    modifier = Modifier.padding(top = 4.dp),
+                                )
+                            }
                         }
                     }
                     item(key = "offline_empty_state") {
@@ -265,21 +279,41 @@ fun HomeFeedContent(
             .onGloballyPositioned { feedBounds = it.boundsInWindow() },
     ) {
         stickyHeader {
-            Box(
+            val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+            val bgModifier: Modifier = if (glass) {
+                Modifier.background(
+                    Brush.verticalGradient(
+                        0f to Color(0xFF0A0C0F).copy(alpha = 0.88f),
+                        0.82f to Color(0xFF0A0C0F).copy(alpha = 0.80f),
+                        1f to Color.Transparent,
+                    ),
+                )
+            } else {
+                Modifier.background(
+                    Brush.verticalGradient(
+                        0f to Color(AppBackground.toArgb()),
+                        0.55f to Color(AppBackground.toArgb()).copy(alpha = 0.85f),
+                        1f to Color.Transparent,
+                    )
+                )
+            }
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .zIndex(2f)
                     .onGloballyPositioned { headerBottomPx = it.boundsInWindow().bottom }
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(AppBackground.toArgb()),
-                            0.55f to Color(AppBackground.toArgb()).copy(alpha = 0.85f),
-                            1f to Color.Transparent,
-                        ),
-                    )
+                    .then(bgModifier)
                     .statusBarsPadding()
-                    .padding(bottom = 6.dp),
+                    .padding(bottom = 4.dp),
             ) {
                 HomeHeaderRow(navController, facet, feed.facets, onFacet)
+                if (glass) {
+                    androidx.compose.material3.HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.10f),
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
         val showSpotifySource = com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
@@ -596,17 +630,17 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
 }
 
 private fun determineItemSource(item: HomeItem): String = when (item) {
-    is HomeItem.Song -> if (item.song.url.contains("youtube") || item.song.url.contains("yt")) "YTM STATION" else if (item.song.url.startsWith("local:") || item.song.url.startsWith("file:")) "LOCAL FILE" else "SPOTIFY"
-    is HomeItem.Album -> if (item.subtitle.contains("Local", ignoreCase = true)) "LOCAL FILE" else "SPOTIFY"
+    is HomeItem.Song -> if (item.song.url.contains("youtube") || item.song.url.contains("yt")) "YouTube Music" else if (item.song.url.startsWith("local:") || item.song.url.startsWith("file:")) "On Phone" else "Spotify"
+    is HomeItem.Album -> if (item.subtitle.contains("Local", ignoreCase = true)) "On Phone" else "Spotify"
     is HomeItem.Playlist -> when {
-        item.id == com.music.spotui.data.api.Api.LIKED_SONGS_ID || item.name.contains("Liked", ignoreCase = true) -> "SPOTIFY"
-        item.id.contains("radio") || item.subtitle.contains("Radio", ignoreCase = true) -> "LIVE RADIO"
-        item.id.contains("yt") || item.subtitle.contains("YouTube", ignoreCase = true) -> "YTM STATION"
-        item.id.contains("local") || item.subtitle.contains("Local", ignoreCase = true) -> "LOCAL FILE"
-        else -> "SPOTIFY"
+        item.id == com.music.spotui.data.api.Api.LIKED_SONGS_ID || item.name.contains("Liked", ignoreCase = true) -> "Spotify"
+        item.id.contains("radio") || item.subtitle.contains("Radio", ignoreCase = true) -> "Live Radio"
+        item.id.contains("yt") || item.subtitle.contains("YouTube", ignoreCase = true) -> "YouTube Music"
+        item.id.contains("local") || item.subtitle.contains("Local", ignoreCase = true) -> "On Phone"
+        else -> "Spotify"
     }
-    is HomeItem.Show -> if (item.subtitle.contains("Local", ignoreCase = true)) "LOCAL FILE" else "SPOTIFY"
-    is HomeItem.Artist -> "SPOTIFY"
+    is HomeItem.Show -> if (item.subtitle.contains("Local", ignoreCase = true)) "On Phone" else "Spotify"
+    is HomeItem.Artist -> "Spotify"
 }
 
 /** Continue Listening Hero Card showing the most recently paused audiobook, podcast, or episode. */
@@ -791,11 +825,11 @@ private fun QuickPicksCarousel(navController: NavController) {
 
     val picks = remember {
         listOf(
-            QuickPickItem("Lo-Fi Chill Radio", "24/7 Relaxing Beats", "YT LIVE", "https://i.ytimg.com/vi/5qap5aO4i9A/maxresdefault.jpg", "radio:lofi"),
-            QuickPickItem("Jazz Cafe Live", "Live Tokyo Stream", "LIVE RADIO", "https://images.unsplash.com/photo-1511192336575-5a79af67a629?w=500", "radio:jazz"),
-            QuickPickItem("Synthwave Night Drive", "Electronic Mix", "YTM STATION", "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500", "ytm:synth"),
-            QuickPickItem("Deep Focus Mix", "Instrumental Station", "SPOTIFY", "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500", "spotify:playlist:37i9dQZF1DWZEtxA0wc2n1"),
-            QuickPickItem("Classical Essentials", "Masterpiece Symphony", "SPOTIFY", "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=500", "spotify:playlist:37i9dQZF1DX0XUsUxW9vUZ"),
+            QuickPickItem("Lo-Fi Chill Radio", "24/7 Relaxing Beats", "● YouTube Live", "https://i.ytimg.com/vi/5qap5aO4i9A/maxresdefault.jpg", "radio:lofi"),
+            QuickPickItem("Jazz Cafe Live", "Live Tokyo Stream", "Live Radio", "https://images.unsplash.com/photo-1511192336575-5a79af67a629?w=500", "radio:jazz"),
+            QuickPickItem("Synthwave Night Drive", "Electronic Mix", "YouTube Music", "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500", "ytm:synth"),
+            QuickPickItem("Deep Focus Mix", "Instrumental Station", "Spotify", "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500", "spotify:playlist:37i9dQZF1DWZEtxA0wc2n1"),
+            QuickPickItem("Classical Essentials", "Masterpiece Symphony", "Spotify", "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=500", "spotify:playlist:37i9dQZF1DX0XUsUxW9vUZ"),
         )
     }
 
@@ -854,7 +888,7 @@ private fun QuickPicksCarousel(navController: NavController) {
                             failure = placeholder(R.drawable.placeholder),
                             modifier = Modifier.fillMaxSize(),
                         )
-                        if (pick.sourceType == "YT LIVE" || pick.sourceType == "LIVE RADIO") {
+                        if (pick.sourceType.contains("YouTube Live") || pick.sourceType.contains("Live Radio")) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
@@ -1430,6 +1464,7 @@ private fun SinglePlaylistSpotlightCard(
         }
     }
 
+    val glassSpotlight = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1441,8 +1476,14 @@ private fun SinglePlaylistSpotlightCard(
                     com.music.spotui.ui.components.HomePlaylistPreview.stopIfMatch(cardKey)
                 }
             }
-            .clip(RoundedCornerShape(12.dp))
-            .background(cardBg)
+            .then(
+                if (glassSpotlight) Modifier.liquidGlassChrome(
+                    shape = RoundedCornerShape(16.dp),
+                    baseTint = lerp(Color(0xFF0E1218), cardBg, 0.36f),
+                    minAlpha = 0.62f,
+                    enabled = true,
+                ) else Modifier.clip(RoundedCornerShape(12.dp)).background(cardBg),
+            )
             .clickable { onHomeItemClick(navController, item) }
             .padding(14.dp),
     ) {
@@ -1735,8 +1776,16 @@ private fun PodcastAudiobookSpotlightCard(
                     com.music.spotui.ui.components.HomePlaylistPreview.stopIfMatch(cardKey)
                 }
             }
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg)
+            .then(
+                if (com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive) {
+                    Modifier.liquidGlassChrome(
+                        shape = RoundedCornerShape(16.dp),
+                        baseTint = lerp(Color(0xFF0E1218), cardBg, 0.36f),
+                        minAlpha = 0.64f,
+                        enabled = true,
+                    )
+                } else Modifier.clip(RoundedCornerShape(14.dp)).background(cardBg),
+            )
             .clickable { onHomeItemClick(navController, item) }
             .padding(14.dp),
     ) {
@@ -1898,11 +1947,20 @@ internal fun HomeFeedCard(item: HomeItem, onClick: () -> Unit) {
         is HomeItem.Show -> item.subtitle
     }
     val hidePlaylistTitle = item is HomeItem.Playlist && playlistDescription.isNotBlank()
+    val glassCard = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
     Column(
         horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
         modifier = Modifier.pressable(0.96f, onPressHint = { prefetchHomeItem(item) }) { onClick() }
             .width(156.dp)
-            .padding(6.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .then(
+                if (glassCard) Modifier.liquidGlassChrome(
+                    shape = RoundedCornerShape(16.dp),
+                    baseTint = Color(0xFF10151C),
+                    minAlpha = 0.56f,
+                    enabled = true,
+                ).padding(8.dp) else Modifier.padding(2.dp),
+            ),
     ) {
         Box {
             GlideImage(

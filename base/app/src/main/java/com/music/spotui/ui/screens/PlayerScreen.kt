@@ -38,7 +38,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
@@ -66,7 +68,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -1976,11 +1980,11 @@ fun PlayerConnectRow(
                 val localTrack = com.music.spotui.di.LocalPlayer.current()
                 when {
                     activeRadio?.isYouTubeLive == true ||
-                        localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME -> "YT Live"
+                        localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME -> "● YouTube Live"
                     activeRadio != null || localTrack?.isRadio == true -> "Live Radio"
                     SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
-                        com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null -> "YouTube"
-                    com.music.spotui.di.LocalPlayer.active.value -> "Local"
+                        com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null -> "YouTube Music"
+                    com.music.spotui.di.LocalPlayer.active.value -> "On Phone"
                     else -> "Spotify"
                 }
             }
@@ -2010,22 +2014,89 @@ fun PlayerConnectRow(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp),
-                )
+                // Hide the switcher chevron on live radio / YT Live stations (single auto-selected stream).
+                if (!com.music.spotui.radio.RadioPlayer.isActive()) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val activeRadio = com.music.spotui.radio.RadioPlayer.current()
             val ytVideoId = SongPlayer.currentYouTubeVideoId.value
+            val activeYtStation = com.music.spotui.video.YouTubeStreamPlayback.currentStation()
+            val bookmarkableStation = when {
+                activeRadio != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = if (activeRadio.isYouTubeLive) {
+                        com.music.spotui.radio.YouTubeLiveStations.stationUuidFor(activeRadio.youtubeVideoId)
+                    } else {
+                        "radio:${activeRadio.stationUuid}"
+                    },
+                    title = activeRadio.name,
+                    artistOrChannel = activeRadio.channelName.ifBlank { activeRadio.country },
+                    streamUrl = activeRadio.streamUrl,
+                    watchUrl = activeRadio.canonicalShareUrl,
+                    coverUrl = activeRadio.favicon,
+                    sourceType = if (activeRadio.isYouTubeLive) "YT_LIVE" else "LIVE_RADIO",
+                    videoId = activeRadio.youtubeVideoId,
+                )
+                activeYtStation != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = activeYtStation.contextUri.ifBlank { "ytstation:${activeYtStation.seedVideoId}" },
+                    title = activeYtStation.seedTitle.ifBlank { activeYtStation.artistName.ifBlank { title } },
+                    artistOrChannel = activeYtStation.artistName.ifBlank { artist },
+                    streamUrl = activeYtStation.contextUri,
+                    watchUrl = activeYtStation.seedVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }.orEmpty(),
+                    coverUrl = coverUri,
+                    sourceType = "YTM_STATION",
+                    videoId = activeYtStation.seedVideoId,
+                    playlistId = activeYtStation.playlistId.orEmpty(),
+                )
+                else -> null
+            }
+            if (bookmarkableStation != null) {
+                var savedStation by remember(bookmarkableStation.stationKey) {
+                    mutableStateOf(
+                        com.music.spotui.data.local.ListenLedgerDb.isStationSaved(bookmarkableStation.stationKey) ||
+                            (activeRadio != null && com.music.spotui.radio.RadioFavoritesStore.favorites.containsKey(activeRadio.stationUuid)),
+                    )
+                }
+                Icon(
+                    imageVector = if (savedStation) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    tint = if (savedStation) com.music.spotui.ui.theme.AppAccent else Color.White,
+                    modifier = Modifier
+                        .size(com.music.spotui.ui.components.MinTouch)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            if (savedStation) {
+                                com.music.spotui.data.local.ListenLedgerDb.removeSavedStation(bookmarkableStation.stationKey)
+                                if (activeRadio != null) com.music.spotui.radio.RadioFavoritesStore.remove(activeRadio.stationUuid)
+                                savedStation = false
+                                android.widget.Toast.makeText(context, "Removed saved station", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                com.music.spotui.data.local.ListenLedgerDb.saveStation(bookmarkableStation)
+                                if (activeRadio != null) com.music.spotui.radio.RadioFavoritesStore.add(activeRadio)
+                                savedStation = true
+                                android.widget.Toast.makeText(context, "Station saved to Library", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .wrapContentSize()
+                        .size(22.dp),
+                    contentDescription = if (savedStation) "Remove saved station" else "Save station",
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             if (ytVideoId.isNotBlank() && !com.music.spotui.radio.RadioPlayer.isActive()) {
-                val activeStation = com.music.spotui.video.YouTubeStreamPlayback.currentStation()
+                val activeStation = activeYtStation
                 val isThisTrackStation = activeStation?.isTrackRadio == true && activeStation.seedVideoId == ytVideoId
                 Icon(
-                    imageVector = Icons.Outlined.Radio,
+                    imageVector = Icons.Rounded.Sensors,
                     tint = if (isThisTrackStation) com.music.spotui.ui.theme.AppAccent else Color.White,
                     modifier = Modifier
                         .size(com.music.spotui.ui.components.MinTouch)

@@ -199,6 +199,8 @@ object RadioPlayer {
         scope.launch { RadioBrowserApi.reportClick(station.stationUuid) }
     }
 
+    private const val RESOLVE_TIMEOUT_MS = 15_000L
+
     private fun startYouTubeLive(station: RadioStation, requestId: Int) {
         scope.launch {
             val freshCached = if (!ytLiveReResolved) {
@@ -216,42 +218,49 @@ object RadioPlayer {
                     resolved = freshCached,
                 )
             } else {
-                // Prefer NewPipeExtractor live resolution first (checks live vs VOD, selects HLS/DASH manifest, sets headers & cache).
-                val primary = YouTubeLiveStations.resolveLive(
-                    videoId = station.youtubeVideoId,
-                    fresh = true,
-                    existing = station,
-                )
-                if (primary is YouTubeLiveStations.LiveCheckResult.Failed) {
-                    val innerTubeAudioUrl = InnerTubeStationRepository.resolveAudioStreamUrl(station.youtubeVideoId)
-                    if (innerTubeAudioUrl != null) {
-                        val isHls = RadioBrowserApi.looksHls(innerTubeAudioUrl)
-                        val isDash = innerTubeAudioUrl.contains("mpd", ignoreCase = true) || innerTubeAudioUrl.contains("dash", ignoreCase = true)
-                        val resolved = YouTubeLiveStations.ResolvedLiveManifest(
-                            videoId = station.youtubeVideoId,
-                            url = innerTubeAudioUrl,
-                            mimeType = when {
-                                isHls -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
-                                isDash -> androidx.media3.common.MimeTypes.APPLICATION_MPD
-                                else -> null
-                            },
-                            isHls = isHls,
-                            isDash = isDash,
-                            title = station.name,
-                            channelName = station.channelName,
-                            thumbnailUrl = station.favicon,
-                            headers = com.music.spotui.video.MusicVideoController.streamHeaders(innerTubeAudioUrl),
-                        )
-                        YouTubeLiveStations.LiveCheckResult.Live(
-                            station = station.copy(hls = isHls, codec = if (isHls) "HLS" else if (isDash) "DASH" else "LIVE"),
-                            resolved = resolved,
-                        )
+                kotlinx.coroutines.withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                    // Prefer NewPipeExtractor live resolution first (checks live vs VOD, selects HLS/DASH manifest, sets headers & cache).
+                    val primary = YouTubeLiveStations.resolveLive(
+                        videoId = station.youtubeVideoId,
+                        fresh = true,
+                        existing = station,
+                    )
+                    if (primary is YouTubeLiveStations.LiveCheckResult.Failed) {
+                        val fallback = InnerTubeStationRepository.resolveLiveStream(station.youtubeVideoId)
+                        if (fallback != null) {
+                            val isHls = fallback.isHls || RadioBrowserApi.looksHls(fallback.url)
+                            val isDash = fallback.isDash ||
+                                fallback.url.contains("mpd", ignoreCase = true) ||
+                                fallback.url.contains("dash", ignoreCase = true)
+                            val resolved = YouTubeLiveStations.ResolvedLiveManifest(
+                                videoId = station.youtubeVideoId,
+                                url = fallback.url,
+                                mimeType = when {
+                                    isHls -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
+                                    isDash -> androidx.media3.common.MimeTypes.APPLICATION_MPD
+                                    else -> null
+                                },
+                                isHls = isHls,
+                                isDash = isDash,
+                                title = station.name,
+                                channelName = station.channelName,
+                                thumbnailUrl = station.favicon,
+                                headers = com.music.spotui.video.MusicVideoController.streamHeaders(fallback.url),
+                            )
+                            YouTubeLiveStations.LiveCheckResult.Live(
+                                station = station.copy(hls = isHls, codec = if (isHls) "HLS" else if (isDash) "DASH" else "LIVE"),
+                                resolved = resolved,
+                            )
+                        } else {
+                            primary
+                        }
                     } else {
                         primary
                     }
-                } else {
-                    primary
-                }
+                } ?: YouTubeLiveStations.LiveCheckResult.Failed(
+                    YouTubeLiveStations.ErrorKind.OFFLINE,
+                    "Timed out resolving live stream after ${RESOLVE_TIMEOUT_MS / 1000}s.",
+                )
             }
             withContext(Dispatchers.Main) {
                 if (playRequest != requestId) return@withContext
@@ -271,7 +280,7 @@ object RadioPlayer {
                         markYouTubeLiveFailure(YouTubeLiveStations.ErrorKind.VOD_NOT_LIVE)
                     }
                     is YouTubeLiveStations.LiveCheckResult.Failed -> {
-                        markYouTubeLiveFailure(check.kind)
+                        markYouTubeLiveFailure(check.kind, check.detail)
                     }
                 }
             }

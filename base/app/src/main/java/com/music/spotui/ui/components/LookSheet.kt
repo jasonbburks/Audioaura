@@ -21,7 +21,9 @@ fun LookSheet(
 ) = ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = sheetState,
-    containerColor = containerColor,
+    containerColor = if (com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive) {
+        Color(0xFF10141B).copy(alpha = 0.94f)
+    } else containerColor,
     dragHandle = dragHandle,
     content = content,
 )

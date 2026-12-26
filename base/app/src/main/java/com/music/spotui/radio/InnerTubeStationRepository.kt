@@ -218,27 +218,56 @@ object InnerTubeStationRepository {
         }
     }
 
-    // Resolves fresh audio stream URL for videoId.
-    suspend fun resolveAudioStreamUrl(videoId: String): String? {
+    // Resolves fresh audio stream URL for videoId using a SimpMusic-aligned client fallback chain.
+    data class ResolvedStream(
+        val url: String,
+        val isHls: Boolean,
+        val isDash: Boolean,
+        val isLive: Boolean,
+    )
+
+    private val PLAYER_CLIENTS = listOf(
+        YouTubeClient.IOS,
+        YouTubeClient.ANDROID,
+        YouTubeClient.TVHTML5_SIMPLY,
+        YouTubeClient.WEB_REMIX,
+        YouTubeClient.WEB,
+    )
+
+    suspend fun resolveLiveStream(videoId: String): ResolvedStream? {
         if (!VIDEO_ID_REGEX.matches(videoId)) return null
         return withContext(Dispatchers.IO) {
-            try {
-                val httpResponse = InnerTubeManager.client.player(YouTubeClient.WEB, videoId = videoId)
-                val bodyText = httpResponse.bodyAsText()
-                val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
-                val streamingData = playerResponse.streamingData ?: return@withContext null
+            for (client in PLAYER_CLIENTS) {
+                val resolved = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                    runCatching {
+                        val httpResponse = InnerTubeManager.client.player(client, videoId = videoId)
+                        val bodyText = httpResponse.bodyAsText()
+                        val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
+                        val isLive = playerResponse.videoDetails?.isLiveContent == true
+                        val streamingData = playerResponse.streamingData ?: return@runCatching null
 
-                val hlsUrl = streamingData.hlsManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
-                val bestAudio = streamingData.adaptiveFormats
-                    .filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
-                    .maxByOrNull { it.bitrate }
+                        val hlsUrl = streamingData.hlsManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+                        val dashUrl = streamingData.dashManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
+                        val bestAudio = streamingData.adaptiveFormats
+                            .filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
+                            .filter { !it.url.isNullOrBlank() && it.url!!.startsWith("http", ignoreCase = true) }
+                            .maxByOrNull { it.bitrate }
 
-                // Prefer HLS manifest for live broadcasts; fall back to highest-bitrate adaptive audio.
-                val url = hlsUrl ?: bestAudio?.url
-                url?.takeIf { it.startsWith("http", ignoreCase = true) }
-            } catch (_: Throwable) {
-                null
+                        when {
+                            hlsUrl != null -> ResolvedStream(hlsUrl, isHls = true, isDash = false, isLive = isLive)
+                            isLive && dashUrl != null -> ResolvedStream(dashUrl, isHls = false, isDash = true, isLive = true)
+                            bestAudio?.url != null -> ResolvedStream(bestAudio.url!!, isHls = false, isDash = false, isLive = isLive)
+                            dashUrl != null -> ResolvedStream(dashUrl, isHls = false, isDash = true, isLive = isLive)
+                            else -> null
+                        }
+                    }.getOrNull()
+                }
+                if (resolved != null) return@withContext resolved
             }
+            null
         }
     }
+
+    suspend fun resolveAudioStreamUrl(videoId: String): String? =
+        resolveLiveStream(videoId)?.url
 }

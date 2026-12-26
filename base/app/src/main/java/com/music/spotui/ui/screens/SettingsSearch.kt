@@ -21,6 +21,8 @@ internal object SettingsSearch {
         SettingsEntry(R.string.settings_native_audio_title, R.string.settings_native_audio_detail, "0"),
         SettingsEntry(R.string.music_during_calls_title, R.string.music_during_calls_detail, "0"),
         SettingsEntry(R.string.settings_headset_skip_title, R.string.settings_headset_skip_detail, "0"),
+        SettingsEntry(R.string.aa_allow_yt_fallback_title, R.string.aa_allow_yt_fallback_detail, "0", R.string.aa_kw_fallback),
+        SettingsEntry(R.string.aa_prefer_music_video_title, R.string.aa_prefer_music_video_detail, "0", R.string.aa_kw_fallback),
         SettingsEntry(R.string.aa_filter_sources_title, R.string.aa_settings_source_filters_detail, "0", R.string.aa_kw_sources),
         SettingsEntry(R.string.settings_connect_mirror_title, R.string.settings_connect_mirror_detail, "6"),
         SettingsEntry(R.string.pass_send, R.string.pass_send_detail, "6"),

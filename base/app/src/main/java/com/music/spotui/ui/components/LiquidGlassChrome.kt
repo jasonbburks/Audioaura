@@ -44,20 +44,22 @@ import com.music.spotui.ui.theme.AppBackground
 fun Modifier.liquidGlassChrome(
     shape: Shape = RoundedCornerShape(24.dp),
     baseTint: Color? = null,
+    minAlpha: Float = 0.35f,
     enabled: Boolean = AudioauraThemePref.isLiquidGlassActive,
 ): Modifier {
     if (!enabled) return this
     val energy by EnergySettings.state.collectAsState()
     val lowPower = energy.policy.lowPower
     val tint = if (lowPower) {
-        AudioauraThemePref.glassTint.coerceAtLeast(0.86f)
+        AudioauraThemePref.glassTint.coerceAtLeast(0.88f)
     } else {
         AudioauraThemePref.glassTint
     }
-    val darkBase = (baseTint ?: Color(0xFF0E1218)).copy(alpha = (tint * 0.90f).coerceIn(0.35f, 0.96f))
-    val topSheen = Color.White.copy(alpha = (tint * if (lowPower) 0.14f else 0.24f).coerceIn(0.05f, 0.30f))
-    val rimTop = Color.White.copy(alpha = if (lowPower) 0.14f else 0.22f)
-    val rimBottom = Color.White.copy(alpha = if (lowPower) 0.04f else 0.06f)
+    val effectiveMin = if (lowPower) 0.95f else minAlpha
+    val darkBase = (baseTint ?: Color(0xFF0E1218)).copy(alpha = (tint * 0.94f).coerceIn(effectiveMin, 0.97f))
+    val topSheen = Color.White.copy(alpha = (tint * if (lowPower) 0.14f else 0.22f).coerceIn(0.06f, 0.28f))
+    val rimTop = Color.White.copy(alpha = if (lowPower) 0.16f else 0.24f)
+    val rimBottom = Color.White.copy(alpha = if (lowPower) 0.05f else 0.07f)
     return this
         .clip(shape)
         .background(
@@ -113,7 +115,12 @@ fun Modifier.liquidGlassPill(
 object LiquidGlassNavHolder {
     @Composable
     fun Modifier.glassNavPill(enabled: Boolean): Modifier =
-        if (enabled) this.liquidGlassChrome(shape = RoundedCornerShape(30.dp), enabled = true) else this
+        if (enabled) this.liquidGlassChrome(
+            shape = RoundedCornerShape(30.dp),
+            baseTint = Color(0xFF0B0E14),
+            minAlpha = 0.90f,
+            enabled = true,
+        ) else this
 }
 
 /** Audioaura halo-wave emblem matching the HTML header mark (`#1DB954 → #38BDF8 → #A78BFA`). */
@@ -153,7 +160,9 @@ fun AudioauraHaloMark(
 }
 
 /**
- * Lightweight artwork-reactive mesh backdrop used when Liquid Glass mode is enabled.
+ * App-root ambient Liquid Glass backdrop pinned behind the NavHost.
+ * Renders a deep charcoal/AMOLED base with subtle teal, indigo, and soft-red radial mesh glow
+ * (lightly harmonized with current track artwork when available).
  * Falls back to a calm matte gradient when `Cool down when hot` or power saver triggers.
  */
 @Composable
@@ -162,19 +171,22 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
     val energy by EnergySettings.state.collectAsState()
     val context = LocalContext.current
     val coverUri by Graph.currentSongState.coverUri
-    var primary by remember { mutableStateOf(Palette.cachedFirst(coverUri) ?: Color(0xFF1A4B5C)) }
-    var secondary by remember { mutableStateOf(Palette.cachedSecond(coverUri) ?: Color(0xFF3B1D38)) }
+    var primary by remember { mutableStateOf(Palette.cachedFirst(coverUri) ?: Color(0xFF0E414C)) }
+    var secondary by remember { mutableStateOf(Palette.cachedSecond(coverUri) ?: Color(0xFF3E1522)) }
 
     LaunchedEffect(coverUri) {
         if (coverUri.isBlank()) {
-            primary = Color(0xFF1A4B5C)
-            secondary = Color(0xFF3B1D38)
+            primary = Color(0xFF0E414C)
+            secondary = Color(0xFF3E1522)
             return@LaunchedEffect
         }
         val (first, second) = Palette.warm(context, coverUri)
-        primary = lerp(first, Color(0xFF0A0C0F), 0.42f)
-        secondary = lerp(second ?: first, Color(0xFF0A0C0F), 0.62f)
+        primary = lerp(first, Color(0xFF0E414C), 0.58f)
+        secondary = lerp(second ?: first, Color(0xFF3E1522), 0.58f)
     }
+
+    val base = Color(0xFF07090D)
+    val indigo = Color(0xFF171E42)
 
     if (energy.policy.lowPower) {
         Box(
@@ -182,8 +194,8 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to lerp(primary, AppBackground, 0.55f),
-                        0.55f to AppBackground,
+                        0f to lerp(primary, base, 0.72f),
+                        0.50f to base,
                         1f to AppBackground,
                     ),
                 ),
@@ -192,24 +204,61 @@ fun LiquidGlassBackdrop(modifier: Modifier = Modifier) {
         val meshPalette = remember(primary, secondary) {
             MeshPalette(
                 colors = listOf(
-                    Color(0xFF0A0C0F),
+                    base,
                     primary,
+                    indigo,
                     secondary,
-                    lerp(primary, Color(0xFF0F2922), 0.50f),
                 ),
             )
         }
-        Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(base),
+        ) {
             MeshGradientBackground(
                 palette = meshPalette,
                 modifier = Modifier.fillMaxSize(),
                 trackKey = coverUri,
             )
+            // Subtle static radial ambient washes matching Liquid Glass smoked atmosphere
+            // (teal top-left/mid, soft crimson top-right/mid, deep indigo lower-left/right).
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF0F4C57).copy(alpha = 0.28f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.18f),
+                        radius = w * 0.85f,
+                    ),
+                    radius = w * 0.85f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.14f, h * 0.18f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF6B1829).copy(alpha = 0.24f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(w * 0.88f, h * 0.28f),
+                        radius = w * 0.78f,
+                    ),
+                    radius = w * 0.78f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.88f, h * 0.28f),
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF1F275C).copy(alpha = 0.26f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(w * 0.62f, h * 0.80f),
+                        radius = w * 0.90f,
+                    ),
+                    radius = w * 0.90f,
+                    center = androidx.compose.ui.geometry.Offset(w * 0.62f, h * 0.80f),
+                )
+            }
             // Keep strong legibility scrim so text and album covers stay sharp.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xFF0A0C0F).copy(alpha = 0.50f)),
+                    .background(base.copy(alpha = 0.44f)),
             )
         }
     }

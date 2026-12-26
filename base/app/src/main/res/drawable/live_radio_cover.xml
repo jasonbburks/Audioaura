@@ -1,11 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Live Radio" cover: a white radio set on blue/teal (Material "radio", Apache 2.0), matching
-     the style of local_files_cover.xml / downloads_cover.xml so the pinned folder row looks native. -->
+<!-- "Live Radio" cover: sleek white broadcast signal waves on deep cyan/teal gradient tile. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="64dp" android:height="64dp"
-    android:viewportWidth="64" android:viewportHeight="64">
-    <path android:fillColor="#FF1C6E7A" android:pathData="M0,0h64v64h-64z" />
-    <group android:translateX="12" android:translateY="12" android:scaleX="1.65" android:scaleY="1.65">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M3.24,6.15L13,2L14,4L5.6,7.59L3.24,6.15zM20,8H5L3,11.5V20c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2v-10c0,-1.1 -0.9,-2 -2,-2zM7,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM20,20H5v-7h15v7z" />
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="#FF0D4F5C"
+        android:pathData="M0,0h64v64h-64z" />
+    <path
+        android:fillColor="#FF127C8F"
+        android:pathData="M0,0h64v38C46,50 18,46 0,58z" />
+    <group
+        android:translateX="12"
+        android:translateY="12"
+        android:scaleX="1.67"
+        android:scaleY="1.67">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M12,9.6a2.4,2.4 0 1,0 0,4.8a2.4,2.4 0 1,0 0,-4.8z" />
+        <path
+            android:pathData="M8.6,8.6a4.8,4.8 0 0,0 0,6.8"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.1"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M15.4,8.6a4.8,4.8 0 0,1 0,6.8"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.1"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M5.75,5.75a8.84,8.84 0 0,0 0,12.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.1"
+            android:strokeLineCap="round" />
+        <path
+            android:pathData="M18.25,5.75a8.84,8.84 0 0,1 0,12.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.1"
+            android:strokeLineCap="round" />
     </group>
 </vector>

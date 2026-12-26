@@ -2,9 +2,15 @@ package com.music.spotui.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,32 +25,36 @@ import androidx.compose.ui.unit.sp
 import com.music.spotui.data.preferences.AudioauraFilterPrefs
 
 /**
- * Color-Coded Source Pills for Audioaura Glass Home, Mini-Player, Continue Listening, etc.
- * - SPOTIFY: Neon green (#1DB954)
- * - YT LIVE: Crimson/Red (#FF3333)
- * - YTM STATION: Muted coral/red-rose (#FF5252)
- * - LIVE RADIO: Cyan/Teal (#00E5FF)
- * - LOCAL FILE: Warm amber/gold (#FFC107)
+ * Spelled-out color-coded Source Pills shared across Search, Library, Home, Mini-Player, and Now Playing:
+ * - SPOTIFY: emerald green ("Spotify")
+ * - YTM_STATION: soft coral/red ("YouTube Music")
+ * - YT_LIVE: bright crimson with live dot ("● YouTube Live")
+ * - YT_VIDEO: dark slate glass with small play icon ("YouTube Video")
+ * - LIVE_RADIO: cyan/teal ("Live Radio")
+ * - LOCAL_FILE: warm amber ("On Phone"; compact "Local" for narrow 4-column grid tiles)
  */
 enum class SourceBadgeType(
     val label: String,
     val color: Color,
+    val compactLabel: String = label,
 ) {
-    SPOTIFY("SPOTIFY", Color(0xFF1DB954)),
-    YT_LIVE("YT LIVE", Color(0xFFFF3333)),
-    YTM_STATION("YTM STATION", Color(0xFFFF5252)),
-    LIVE_RADIO("LIVE RADIO", Color(0xFF00E5FF)),
-    LOCAL_FILE("LOCAL FILE", Color(0xFFFFC107));
+    SPOTIFY("Spotify", Color(0xFF1DB954)),
+    YT_LIVE("● YouTube Live", Color(0xFFFF3333)),
+    YTM_STATION("YouTube Music", Color(0xFFFF5252)),
+    YT_VIDEO("YouTube Video", Color(0xFF94A3B8)),
+    LIVE_RADIO("Live Radio", Color(0xFF00E5FF)),
+    LOCAL_FILE("On Phone", Color(0xFFFFC107), compactLabel = "Local");
 
     companion object {
         fun fromSourceString(raw: String?): SourceBadgeType {
             if (raw.isNullOrBlank()) return SPOTIFY
             val s = raw.uppercase()
             return when {
-                s.contains("YT LIVE") || s.contains("YOUTUBE_LIVE") || s.contains("YT_LIVE") || s.contains("LIVE_BROADCAST") -> YT_LIVE
+                s.contains("YT LIVE") || s.contains("YOUTUBE LIVE") || s.contains("YOUTUBE_LIVE") || s.contains("YT_LIVE") || s.contains("LIVE_BROADCAST") -> YT_LIVE
+                s.contains("YOUTUBE VIDEO") || s.contains("YT_VIDEO") || s.contains("YT VIDEO") -> YT_VIDEO
                 s.contains("YTM") || s.contains("YOUTUBE") || s.contains("STATION") || s.contains("YTM_STATION") -> YTM_STATION
                 s.contains("RADIO") || s.contains("LIVE RADIO") || s.contains("ICECAST") || s.contains("RADIO_BROWSER") -> LIVE_RADIO
-                s.contains("LOCAL") || s.contains("FILE") || s.contains("FOLDER") || s.contains("STORAGE") || s.contains("LOCAL_FILE") -> LOCAL_FILE
+                s.contains("ON PHONE") || s.contains("LOCAL") || s.contains("FILE") || s.contains("FOLDER") || s.contains("STORAGE") || s.contains("LOCAL_FILE") -> LOCAL_FILE
                 else -> SPOTIFY
             }
         }
@@ -56,6 +66,7 @@ enum class SourceBadgeType(
             isYouTubeLive: Boolean,
             isYouTubeStream: Boolean,
             isLocalActive: Boolean = false,
+            isYouTubeVideo: Boolean = false,
         ): SourceBadgeType = when {
             isYouTubeLive ||
                 npUri.startsWith("ytlive://", ignoreCase = true) ||
@@ -63,6 +74,7 @@ enum class SourceBadgeType(
             isRadioActive ||
                 npUri.startsWith("radio:", ignoreCase = true) ||
                 npUri.startsWith("audioaura:radio:", ignoreCase = true) -> LIVE_RADIO
+            isYouTubeVideo && (isYouTubeStream || npUri.startsWith("ytvideo:", ignoreCase = true)) -> YT_VIDEO
             isYouTubeStream ||
                 npUri.startsWith("ytstream:", ignoreCase = true) ||
                 npUri.startsWith("ytvideo:", ignoreCase = true) ||
@@ -82,24 +94,46 @@ fun SourceBadgePill(
     source: SourceBadgeType,
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 9.sp,
-    paddingHorizontal: Dp = 6.dp,
+    paddingHorizontal: Dp = 7.dp,
     paddingVertical: Dp = 2.dp,
+    overlayOnArt: Boolean = false,
+    compact: Boolean = false,
 ) {
-    val bgFill = source.color.copy(alpha = 0.16f)
-    val borderColor = source.color.copy(alpha = 0.65f)
-    Box(
-        contentAlignment = Alignment.Center,
+    val shape = RoundedCornerShape(50)
+    val bgFill = when {
+        overlayOnArt -> Color(0xFF0A0D10).copy(alpha = 0.80f)
+        source == SourceBadgeType.YT_VIDEO -> Color(0xFF1E293B).copy(alpha = 0.65f)
+        else -> source.color.copy(alpha = 0.14f)
+    }
+    val borderColor = when {
+        source == SourceBadgeType.YT_VIDEO -> Color(0xFF94A3B8).copy(alpha = if (overlayOnArt) 0.72f else 0.45f)
+        else -> source.color.copy(alpha = if (overlayOnArt) 0.85f else 0.72f)
+    }
+    val textColor = if (source == SourceBadgeType.YT_VIDEO) Color(0xFFE2E8F0) else source.color
+    val displayLabel = if (compact) source.compactLabel else source.label
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(shape)
             .background(bgFill)
-            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = paddingHorizontal, vertical = paddingVertical),
     ) {
+        if (source == SourceBadgeType.YT_VIDEO) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size((fontSize.value + 1.5f).dp),
+            )
+        }
         Text(
-            text = source.label,
-            color = source.color,
+            text = displayLabel,
+            color = textColor,
             fontSize = fontSize,
             fontWeight = FontWeight.Bold,
+            letterSpacing = 0.2.sp,
             lineHeight = fontSize,
             maxLines = 1,
         )
@@ -111,8 +145,10 @@ fun SourceBadgePill(
     mediaSource: AudioauraFilterPrefs.MediaSource,
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 9.sp,
-    paddingHorizontal: Dp = 6.dp,
+    paddingHorizontal: Dp = 7.dp,
     paddingVertical: Dp = 2.dp,
+    overlayOnArt: Boolean = false,
+    compact: Boolean = false,
 ) {
     val type = when (mediaSource) {
         AudioauraFilterPrefs.MediaSource.SPOTIFY -> SourceBadgeType.SPOTIFY
@@ -126,6 +162,8 @@ fun SourceBadgePill(
         fontSize = fontSize,
         paddingHorizontal = paddingHorizontal,
         paddingVertical = paddingVertical,
+        overlayOnArt = overlayOnArt,
+        compact = compact,
     )
 }
 
@@ -134,8 +172,10 @@ fun SourceBadgePill(
     sourceName: String,
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 9.sp,
-    paddingHorizontal: Dp = 6.dp,
+    paddingHorizontal: Dp = 7.dp,
     paddingVertical: Dp = 2.dp,
+    overlayOnArt: Boolean = false,
+    compact: Boolean = false,
 ) {
     SourceBadgePill(
         source = SourceBadgeType.fromSourceString(sourceName),
@@ -143,6 +183,8 @@ fun SourceBadgePill(
         fontSize = fontSize,
         paddingHorizontal = paddingHorizontal,
         paddingVertical = paddingVertical,
+        overlayOnArt = overlayOnArt,
+        compact = compact,
     )
 }
 
@@ -155,22 +197,23 @@ fun InLibraryBadgePill(
     modifier: Modifier = Modifier,
     label: String = "In Library",
     fontSize: TextUnit = 9.sp,
-    paddingHorizontal: Dp = 5.dp,
+    paddingHorizontal: Dp = 6.dp,
     paddingVertical: Dp = 2.dp,
 ) {
-    val bgFill = Color(0xFF10B981).copy(alpha = 0.18f)
-    val borderColor = Color(0xFF10B981).copy(alpha = 0.7f)
+    val shape = RoundedCornerShape(50)
+    val bgFill = Color(0xFF10B981).copy(alpha = 0.16f)
+    val borderColor = Color(0xFF10B981).copy(alpha = 0.72f)
     val fgColor = Color(0xFF34D399)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(shape)
             .background(bgFill)
-            .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = paddingHorizontal, vertical = paddingVertical),
     ) {
         Text(
-            text = "✓ ${label.uppercase()}",
+            text = "✓ $label",
             color = fgColor,
             fontSize = fontSize,
             fontWeight = FontWeight.Bold,

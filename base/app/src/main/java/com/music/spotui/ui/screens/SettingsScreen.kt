@@ -189,8 +189,14 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    if (com.music.spotui.data.preferences.WallpaperPref.active) tone(0xFF242424).copy(alpha = 0.90f)
+                    if (com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive) Color(0xFF0A0C0F).copy(alpha = 0.82f)
+                    else if (com.music.spotui.data.preferences.WallpaperPref.active) tone(0xFF242424).copy(alpha = 0.90f)
                     else tone(0xFF242424),
+                )
+                .then(
+                    if (com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive)
+                        Modifier.border(width = 0.5.dp, color = Color.White.copy(alpha = 0.10f))
+                    else Modifier
                 )
                 .statusBarsPadding()
                 .height(56.dp)
@@ -496,6 +502,20 @@ fun SettingsScreen(
                     detail = stringResource(R.string.myspoti_shuffle_detail),
                     checked = com.music.spotui.data.preferences.AppShufflePref.on,
                     onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_allow_yt_fallback_title),
+                    detail = stringResource(R.string.aa_allow_yt_fallback_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setAllowYouTubeFallback(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_prefer_music_video_title),
+                    detail = stringResource(R.string.aa_prefer_music_video_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.preferMusicVideo,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setPreferMusicVideo(ctx, it) },
                 )
             }
             // An extension above Spotify: its settings, and Spotify's quality (kept, still used for what Spotify plays) leaves.

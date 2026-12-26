@@ -310,4 +310,27 @@ class YouTubeLiveStationsTest {
 
         assertNull(YouTubeLiveStations.extractLiveSubtitleFromNextJson("{}"))
     }
+
+    @Test
+    fun savedStationsRoundTripInListenLedgerDbWalSqlite() {
+        val station = ListenLedgerDb.SavedStation(
+            stationKey = "ytlive-P937l93eUvs",
+            title = "Elton John TV | The Official Station",
+            artistOrChannel = "Elton John",
+            streamUrl = "ytlive://P937l93eUvs",
+            watchUrl = "https://www.youtube.com/watch?v=P937l93eUvs",
+            coverUrl = "https://i.ytimg.com/vi/P937l93eUvs/hqdefault.jpg",
+            sourceType = "YT_LIVE",
+            videoId = "P937l93eUvs",
+        )
+        assertFalse(ListenLedgerDb.isStationSaved(station.stationKey))
+        assertTrue(ListenLedgerDb.saveStation(station))
+        assertTrue(ListenLedgerDb.isStationSaved(station.stationKey))
+        val saved = ListenLedgerDb.listSavedStations()
+        assertEquals(1, saved.size)
+        assertEquals("Elton John TV | The Official Station", saved.single().title)
+        assertEquals("YT_LIVE", saved.single().sourceType)
+        ListenLedgerDb.removeSavedStation(station.stationKey)
+        assertFalse(ListenLedgerDb.isStationSaved(station.stationKey))
+    }
 }

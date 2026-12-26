@@ -37,7 +37,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Info
@@ -255,8 +255,57 @@ fun SongOptionsSheet(
                     onDismiss()
                 }
             }
-            if (ytVideoId != null && !hasId) {
-                MenuRow(Icons.Outlined.Radio, stringResource(R.string.youtube_start_station)) {
+            val activeRadioStation = if (nowPlaying) com.music.spotui.radio.RadioPlayer.current() else null
+            val activeYtStation = if (nowPlaying) com.music.spotui.video.YouTubeStreamPlayback.currentStation() else null
+            val saveEntry = when {
+                activeRadioStation != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = if (activeRadioStation.isYouTubeLive) {
+                        com.music.spotui.radio.YouTubeLiveStations.stationUuidFor(activeRadioStation.youtubeVideoId)
+                    } else {
+                        "radio:${activeRadioStation.stationUuid}"
+                    },
+                    title = activeRadioStation.name,
+                    artistOrChannel = activeRadioStation.channelName.ifBlank { activeRadioStation.country },
+                    streamUrl = activeRadioStation.streamUrl,
+                    watchUrl = activeRadioStation.canonicalShareUrl,
+                    coverUrl = activeRadioStation.favicon,
+                    sourceType = if (activeRadioStation.isYouTubeLive) "YT_LIVE" else "LIVE_RADIO",
+                    videoId = activeRadioStation.youtubeVideoId,
+                )
+                activeYtStation != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = activeYtStation.contextUri.ifBlank { "ytstation:${activeYtStation.seedVideoId}" },
+                    title = activeYtStation.seedTitle.ifBlank { activeYtStation.artistName.ifBlank { song.title } },
+                    artistOrChannel = activeYtStation.artistName.ifBlank { song.singer },
+                    streamUrl = activeYtStation.contextUri,
+                    watchUrl = activeYtStation.seedVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }.orEmpty(),
+                    coverUrl = song.coverUri,
+                    sourceType = "YTM_STATION",
+                    videoId = activeYtStation.seedVideoId,
+                    playlistId = activeYtStation.playlistId.orEmpty(),
+                )
+                else -> null
+            }
+            if (saveEntry != null) {
+                val isSaved = com.music.spotui.data.local.ListenLedgerDb.isStationSaved(saveEntry.stationKey) ||
+                    (activeRadioStation != null && com.music.spotui.radio.RadioFavoritesStore.favorites.containsKey(activeRadioStation.stationUuid))
+                MenuRow(
+                    icon = if (isSaved) Icons.Rounded.Sensors else Icons.Outlined.AddCircleOutline,
+                    label = if (isSaved) "Remove saved station" else "Save station to Library",
+                ) {
+                    if (isSaved) {
+                        com.music.spotui.data.local.ListenLedgerDb.removeSavedStation(saveEntry.stationKey)
+                        if (activeRadioStation != null) com.music.spotui.radio.RadioFavoritesStore.remove(activeRadioStation.stationUuid)
+                        toast("Removed saved station")
+                    } else {
+                        com.music.spotui.data.local.ListenLedgerDb.saveStation(saveEntry)
+                        if (activeRadioStation != null) com.music.spotui.radio.RadioFavoritesStore.add(activeRadioStation)
+                        toast("Station saved to Library")
+                    }
+                    onDismiss()
+                }
+            }
+            if (ytVideoId != null && !hasId && !isRadio) {
+                MenuRow(Icons.Rounded.Sensors, stringResource(R.string.youtube_start_station)) {
                     onDismiss()
                     com.music.spotui.video.YouTubeStreamPlayback.startTrackStation(
                         song = song,
@@ -265,7 +314,7 @@ fun SongOptionsSheet(
                     )
                 }
             } else {
-                MenuRow(Icons.Outlined.Radio, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
+                MenuRow(Icons.Rounded.Sensors, stringResource(R.string.context_menu_go_to_song_radio), enabled = hasId) {
                     onDismiss()
                     playerViewModel.goToSongRadio(song.spotifyTrackId, song.title,
                         navigate = { route -> navController.navigate(route) },

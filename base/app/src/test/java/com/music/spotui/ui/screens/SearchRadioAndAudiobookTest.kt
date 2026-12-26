@@ -13,8 +13,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -267,15 +269,22 @@ class SearchRadioAndAudiobookTest {
         val bothText = rule.activity.getString(R.string.search_source_both)
         val spotifyText = rule.activity.getString(R.string.search_source_spotify)
         val youtubeText = rule.activity.getString(R.string.search_source_youtube)
-        val radioText = rule.activity.getString(R.string.search_source_radio)
+        val radioText = rule.activity.getString(R.string.search_source_live_radio)
+        val onPhoneText = rule.activity.getString(R.string.search_source_on_phone)
 
-        rule.onNodeWithText(bothText).assertIsDisplayed()
-        rule.onNodeWithText(spotifyText).assertIsDisplayed()
-        rule.onNodeWithText(youtubeText).assertIsDisplayed()
-        rule.onNodeWithText(radioText).assertIsDisplayed()
+        rule.onNodeWithTag("src-chip-Both").assertIsDisplayed()
+        rule.onNodeWithTag("src-chip-Spotify").assertIsDisplayed()
+        rule.onNodeWithTag("src-chip-YouTube").assertIsDisplayed()
+        rule.onNodeWithTag("src-chip-Radio").assertIsDisplayed()
+        rule.onNodeWithTag("src-chip-Audiobooks").assertExists()
+        assertEquals("All", bothText)
+        assertEquals("Spotify", spotifyText)
+        assertEquals("YouTube", youtubeText)
+        assertEquals("Live Radio", radioText)
+        assertEquals("On Phone", onPhoneText)
 
         vm.query = "groove"
-        rule.onAllNodesWithText(radioText)[0].performClick()
+        rule.onNodeWithTag("src-chip-Radio").performScrollTo().performClick()
 
         val deadline = System.currentTimeMillis() + 2_000L
         while (vm.radioResults.value.isEmpty() && System.currentTimeMillis() < deadline) {

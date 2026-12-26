@@ -18,8 +18,22 @@ import java.util.Locale
  */
 object ListenLedgerDb {
     private const val DB_NAME = "audioaura_listen_ledger.db"
-    private const val DB_VERSION = 1
+    private const val DB_VERSION = 2
     private const val TABLE = "listens"
+    private const val TABLE_SAVED_STATIONS = "saved_stations"
+
+    data class SavedStation(
+        val stationKey: String,
+        val title: String,
+        val artistOrChannel: String,
+        val streamUrl: String,
+        val watchUrl: String,
+        val coverUrl: String,
+        val sourceType: String,
+        val videoId: String = "",
+        val playlistId: String = "",
+        val savedAtMs: Long = System.currentTimeMillis(),
+    )
 
     private const val COL_ID = "id"
     private const val COL_DEDUPE = "dedupe_key"
@@ -216,7 +230,89 @@ object ListenLedgerDb {
 
     fun clearAll() {
         val h = helper ?: return
-        runCatching { h.writableDatabase.delete(TABLE, null, null) }
+        runCatching {
+            val db = h.writableDatabase
+            db.delete(TABLE, null, null)
+            db.delete(TABLE_SAVED_STATIONS, null, null)
+        }
+    }
+
+    /** Saves or updates a YT Live / YTM Station / Live Radio bookmark in WAL SQLite (no Room/KSP). */
+    fun saveStation(station: SavedStation): Boolean {
+        val h = helper ?: return false
+        if (station.stationKey.isBlank() || station.title.isBlank()) return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        val values = ContentValues().apply {
+            put("station_key", station.stationKey)
+            put("title", station.title)
+            put("artist_or_channel", station.artistOrChannel)
+            put("stream_url", station.streamUrl)
+            put("watch_url", station.watchUrl)
+            put("cover_url", station.coverUrl)
+            put("source_type", station.sourceType)
+            put("video_id", station.videoId)
+            put("playlist_id", station.playlistId)
+            put("saved_at_ms", station.savedAtMs)
+        }
+        return runCatching {
+            db.insertWithOnConflict(TABLE_SAVED_STATIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L
+        }.getOrDefault(false)
+    }
+
+    fun removeSavedStation(stationKey: String) {
+        val h = helper ?: return
+        if (stationKey.isBlank()) return
+        runCatching {
+            h.writableDatabase.delete(TABLE_SAVED_STATIONS, "station_key = ?", arrayOf(stationKey))
+        }
+    }
+
+    fun isStationSaved(stationKey: String): Boolean {
+        val h = helper ?: return false
+        if (stationKey.isBlank()) return false
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return false
+        return runCatching {
+            db.rawQuery("SELECT 1 FROM $TABLE_SAVED_STATIONS WHERE station_key = ? LIMIT 1", arrayOf(stationKey)).use { c ->
+                c.moveToFirst()
+            }
+        }.getOrDefault(false)
+    }
+
+    fun listSavedStations(): List<SavedStation> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val out = ArrayList<SavedStation>()
+        runCatching {
+            db.query(
+                TABLE_SAVED_STATIONS,
+                arrayOf(
+                    "station_key", "title", "artist_or_channel", "stream_url",
+                    "watch_url", "cover_url", "source_type", "video_id",
+                    "playlist_id", "saved_at_ms",
+                ),
+                null,
+                null,
+                null,
+                null,
+                "saved_at_ms DESC",
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out += SavedStation(
+                        stationKey = c.getString(0).orEmpty(),
+                        title = c.getString(1).orEmpty(),
+                        artistOrChannel = c.getString(2).orEmpty(),
+                        streamUrl = c.getString(3).orEmpty(),
+                        watchUrl = c.getString(4).orEmpty(),
+                        coverUrl = c.getString(5).orEmpty(),
+                        sourceType = c.getString(6).orEmpty(),
+                        videoId = c.getString(7).orEmpty(),
+                        playlistId = c.getString(8).orEmpty(),
+                        savedAtMs = c.getLong(9),
+                    )
+                }
+            }
+        }
+        return out
     }
 
     private fun toContentValues(listen: ListenHistory.Listen, importedFrom: String?, accountKey: String): ContentValues {
@@ -268,10 +364,33 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_account_time ON $TABLE ($COL_ACCOUNT, $COL_AT_MS DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_source ON $TABLE ($COL_ACCOUNT, $COL_SOURCE, $COL_AT_MS DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_type ON $TABLE ($COL_ACCOUNT, $COL_MEDIA_TYPE)")
+            createSavedStationsTable(db)
+        }
+
+        private fun createSavedStationsTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_SAVED_STATIONS (
+                    station_key TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    artist_or_channel TEXT NOT NULL,
+                    stream_url TEXT NOT NULL,
+                    watch_url TEXT NOT NULL,
+                    cover_url TEXT NOT NULL,
+                    source_type TEXT NOT NULL,
+                    video_id TEXT NOT NULL,
+                    playlist_id TEXT NOT NULL,
+                    saved_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_saved_stations_time ON $TABLE_SAVED_STATIONS (saved_at_ms DESC)")
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            // Version 1 is initial schema.
+            if (oldVersion < 2) {
+                createSavedStationsTable(db)
+            }
         }
     }
 }

@@ -15,8 +15,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Devices
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -131,13 +132,13 @@ fun activeDeviceLabel(): String {
     }
 }
 
-/** The icon of the output playing now, matching [activeDeviceLabel]: a phone when this phone plays. */
+/** The icon of the output playing now, matching [activeDeviceLabel]; uses Material vector icons to avoid missing-glyph boxes. */
 @Composable
 fun activeDeviceIcon(): ImageVector {
-    if (com.music.spotui.cast.CastPlayback.device.value != null) return Icons.Default.Cast
+    if (com.music.spotui.cast.CastPlayback.device.value != null) return Icons.Rounded.Cast
     SongPlayer.activeDevice.value?.let { return deviceIcon(it.type) }
     return when (rememberAudioRoute().kind) {
-        AudioRoute.Kind.SPEAKER -> Icons.Default.Smartphone
+        AudioRoute.Kind.SPEAKER -> Icons.Rounded.Devices
         AudioRoute.Kind.BLUETOOTH -> Icons.Default.Bluetooth
         AudioRoute.Kind.WIRED -> Icons.Default.Headphones
         AudioRoute.Kind.USB_DAC -> Icons.Default.Headphones
@@ -159,13 +160,13 @@ internal fun resolveLocalPlaybackSourceLabel(
     isYouTubeVideo: Boolean = false,
     extensionOrDownloadLabel: String = "",
 ): String = when {
-    isYouTubeLive -> "YT Live"
+    isYouTubeLive -> "● YouTube Live"
     isRadio && isHls && bitrateKbps > 0 -> "HLS • ${bitrateKbps}k"
     isRadio && isHls -> "HLS • Live"
     isRadio && bitrateKbps > 0 -> "Live Radio • ${bitrateKbps}k"
     isRadio -> "Live Radio"
     isYouTubeStream && isYouTubeVideo -> "YouTube Video"
-    isYouTubeStream -> "YouTube"
+    isYouTubeStream -> "YouTube Music"
     extensionOrDownloadLabel.isNotBlank() -> extensionOrDownloadLabel
     else -> ""
 }
@@ -313,7 +314,7 @@ fun DevicesSheet(onDismiss: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 when {
-                                    castDevice != null -> Icons.Default.Cast
+                                    castDevice != null -> Icons.Rounded.Cast
                                     remote != null -> deviceIcon(remote.type)
                                     headphones -> Icons.Default.Headphones
                                     else -> Icons.Default.Smartphone

@@ -351,6 +351,7 @@ fun MiniPlayer() {
                 if (glass) Modifier.liquidGlassChrome(
                     shape = RoundedCornerShape(26.dp),
                     baseTint = blend?.let { androidx.compose.ui.graphics.lerp(outgoingTint, animatedTint, it.progress()) } ?: animatedTint,
+                    minAlpha = 0.90f,
                     enabled = true,
                 )
                 else Modifier.drawBehind {
@@ -437,9 +438,10 @@ fun MiniPlayer() {
                                         isYouTubeLive = miniIsYtLive,
                                         isYouTubeStream = miniIsYt,
                                         isLocalActive = com.music.spotui.di.LocalPlayer.active.value,
+                                        isYouTubeVideo = com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(miniLocal?.uri),
                                     ),
                                     fontSize = 8.sp,
-                                    paddingHorizontal = 4.dp,
+                                    paddingHorizontal = 5.dp,
                                     paddingVertical = 1.dp,
                                 )
                             }
@@ -478,9 +480,10 @@ fun MiniPlayer() {
                                         isYouTubeLive = miniIsYtLive,
                                         isYouTubeStream = miniIsYt,
                                         isLocalActive = com.music.spotui.di.LocalPlayer.active.value,
+                                        isYouTubeVideo = com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(miniLocal?.uri),
                                     ),
                                     fontSize = 8.sp,
-                                    paddingHorizontal = 4.dp,
+                                    paddingHorizontal = 5.dp,
                                     paddingVertical = 1.dp,
                                 )
                             }

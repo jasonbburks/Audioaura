@@ -100,7 +100,7 @@
     <string name="search_source_both" tools:ignore="MissingTranslation">All</string>
     <string name="search_source_spotify" tools:ignore="MissingTranslation">Spotify</string>
     <string name="search_source_youtube" tools:ignore="MissingTranslation">YouTube</string>
-    <string name="search_source_radio" tools:ignore="MissingTranslation">Radio</string>
+    <string name="search_source_radio" tools:ignore="MissingTranslation">Live Radio</string>
     <string name="search_hint_both" tools:ignore="MissingTranslation">Search Spotify &amp; YouTube</string>
     <string name="search_hint_youtube" tools:ignore="MissingTranslation">Search YouTube Music &amp; videos</string>
     <string name="search_hint_radio" tools:ignore="MissingTranslation">Search live radio stations</string>
@@ -128,7 +128,7 @@
     <string name="audiobook_cancel" tools:ignore="MissingTranslation">Cancel</string>
     <string name="audiobook_library_saved" tools:ignore="MissingTranslation">In Library</string>
     <string name="audiobook_total_duration" tools:ignore="MissingTranslation">%1$s total</string>
-    <string name="search_source_audiobooks" tools:ignore="MissingTranslation">Audiobooks</string>
+    <string name="search_source_audiobooks" tools:ignore="MissingTranslation">On Phone</string>
     <string name="search_hint_audiobooks" tools:ignore="MissingTranslation">Search audiobooks</string>
     <string name="search_audiobooks_subtitle" tools:ignore="MissingTranslation">Search local audiobooks, Spotify catalog, and public-domain books</string>
     <string name="search_audiobooks_empty" tools:ignore="MissingTranslation">No audiobooks found for \'%1$s\'</string>

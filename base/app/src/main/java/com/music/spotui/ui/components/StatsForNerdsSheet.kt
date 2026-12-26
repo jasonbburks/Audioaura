@@ -88,22 +88,70 @@ internal object NerdStats {
         add(spotifySection(context, local))
     }
 
+    /** Pure helper: resolves the Stats for Nerds Source label; reserves File-on-phone for file:// and content:// only. */
+    internal fun exoSourceLabel(
+        extensionName: String?,
+        isExtensionScheme: Boolean,
+        downloadLabel: String?,
+        isYouTubeLive: Boolean,
+        isYouTubeRadio: Boolean,
+        isYouTubeStream: Boolean,
+        isRadio: Boolean,
+        uriScheme: String?,
+        extKnown: (String) -> String,
+        extWaiting: String,
+        downloadFormat: (String) -> String,
+        radioLabel: String,
+        fileLabel: String,
+    ): String? = when {
+        isExtensionScheme -> extensionName?.let(extKnown) ?: extWaiting
+        downloadLabel != null -> downloadFormat(downloadLabel)
+        isYouTubeLive -> "YouTube Live"
+        isYouTubeRadio -> "YouTube Radio"
+        isYouTubeStream -> "YouTube"
+        isRadio -> radioLabel
+        uriScheme.equals("file", ignoreCase = true) || uriScheme.equals("content", ignoreCase = true) -> fileLabel
+        else -> null
+    }
+
     private fun exoSection(c: Context): NerdSection {
-        val radio = com.music.spotui.radio.RadioPlayer.current() != null
-        val rows = ArrayList<Pair<String, String>>()
-        fun row(label: Int, value: String?) { if (!value.isNullOrBlank()) rows += c.getString(label) to value }
+        val radioStation = com.music.spotui.radio.RadioPlayer.current()
         val t = LocalPlayer.current()
         val id = t?.uri?.takeIf { it.scheme == ExtensionAudio.SCHEME }?.lastPathSegment
         val download = t?.let { OfflineStore.byLocalId(it.id) }
-        // The source, as the player's source line and the "why" page know it.
-        row(R.string.nerd_source, when {
-            id != null -> ExtensionAudio.streamedBy(t)?.let { c.getString(R.string.nerd_source_extension, it) } ?: c.getString(R.string.nerd_source_extension_waiting)
-            download != null -> c.getString(R.string.nerd_source_download, listOfNotNull(download.file.substringAfterLast('.', "").uppercase().ifBlank { null },
-                download.source.ifBlank { null }, download.providerId?.let { Extensions.registry.value.find(it)?.name }).joinToString(" · "))
-            radio -> c.getString(R.string.nerd_source_radio)
-            t != null -> c.getString(R.string.nerd_source_file)
-            else -> null
-        })
+        val isYtLive = radioStation?.isYouTubeLive == true ||
+            t?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME
+        val isYtStream = !isYtLive && com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(t?.uri) != null
+        val isYtRadio = isYtStream && com.music.spotui.video.YouTubeStreamPlayback.currentStation() != null
+        val radio = radioStation != null || t?.isRadio == true || isYtLive
+        val rows = ArrayList<Pair<String, String>>()
+        fun row(label: Int, value: String?) { if (!value.isNullOrBlank()) rows += c.getString(label) to value }
+        val dlDetails = download?.let {
+            listOfNotNull(
+                it.file.substringAfterLast('.', "").uppercase().ifBlank { null },
+                it.source.ifBlank { null },
+                it.providerId?.let { pid -> Extensions.registry.value.find(pid)?.name },
+            ).joinToString(" · ")
+        }
+        // The source, reserving "File on this phone" strictly for local file:// and content:// URIs.
+        row(
+            R.string.nerd_source,
+            exoSourceLabel(
+                extensionName = if (id != null) ExtensionAudio.streamedBy(t) else null,
+                isExtensionScheme = id != null,
+                downloadLabel = dlDetails,
+                isYouTubeLive = isYtLive,
+                isYouTubeRadio = isYtRadio,
+                isYouTubeStream = isYtStream,
+                isRadio = radio,
+                uriScheme = t?.uri?.scheme,
+                extKnown = { c.getString(R.string.nerd_source_extension, it) },
+                extWaiting = c.getString(R.string.nerd_source_extension_waiting),
+                downloadFormat = { c.getString(R.string.nerd_source_download, it) },
+                radioLabel = c.getString(R.string.nerd_source_radio),
+                fileLabel = c.getString(R.string.nerd_source_file),
+            ),
+        )
         val stream = id?.let(ExtensionAudio::streamOf)
         row(R.string.nerd_delivery, id?.let(ExtensionAudio::deliveryOf))
         row(R.string.nerd_announced, id?.let(ExtensionAudio::qualityOf))

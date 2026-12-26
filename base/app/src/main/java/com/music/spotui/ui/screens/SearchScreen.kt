@@ -9,6 +9,7 @@ import com.music.spotui.ui.theme.AppMuted
 
 import kotlinx.coroutines.launch
 import com.music.spotui.ui.components.SearchClearButton
+import com.music.spotui.ui.components.liquidGlassChrome
 import com.music.spotui.ui.components.pressable
 import com.music.spotui.ui.components.launchVoiceSearch
 import androidx.compose.ui.res.stringResource
@@ -45,7 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
@@ -193,6 +196,7 @@ fun SumUpSearchScreen(
     val openAudiobooks by searchViewModel.openAudiobooks.collectAsState()
     val openAudiobooksLoading by searchViewModel.openAudiobooksLoading.collectAsState()
     val localAudiobooks by searchViewModel.localAudiobooks.collectAsState()
+    val localSongs by searchViewModel.localSongs.collectAsState()
     val audiobookCatalog by searchViewModel.audiobookCatalog.collectAsState()
     val audiobookCatalogLoading by searchViewModel.audiobookCatalogLoading.collectAsState()
     val audiobookCatalogError by searchViewModel.audiobookCatalogError.collectAsState()
@@ -200,7 +204,11 @@ fun SumUpSearchScreen(
     val audiobookLoadingMore by searchViewModel.audiobookLoadingMore.collectAsState()
     val savedSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filter { it.saved } }
     val catalogSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filterNot { it.saved } }
-    val mixed = remember(results, ytResults, source, filter) { mergeSearchRows(results, ytResults, source, filter) }
+    val organized = remember(text, results, ytResults, source, radioResults) {
+        SearchOrganizer.organize(text, results, ytResults, source, radioResults)
+    }
+    val orderedSections = remember(organized) { organized.orderedSections() }
+    val mixed = remember(organized) { organized.flatten() }
     val ytSeeds = remember(source) {
         if (source == SearchSource.YouTube) {
             com.music.spotui.video.YouTubeStreamPlayback.recentStationSeeds(context)
@@ -224,6 +232,10 @@ fun SumUpSearchScreen(
     }
 
     var showSourceSheet by remember { mutableStateOf(false) }
+    var expandedSections by remember(text, source) { mutableStateOf(emptySet<SearchSectionKind>()) }
+    val activeVideoId = SongPlayer.currentYouTubeVideoId.value
+    val activeSongId = searchViewModel.currentSongId.value
+    val savedStations = com.music.spotui.radio.RadioFavoritesStore.favorites
     if (showSourceSheet) {
         com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
     }
@@ -241,10 +253,22 @@ fun SumUpSearchScreen(
             SearchTopBar(onOpenFilters = { showSourceSheet = true })
         }
         stickyHeader {
+            val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(com.music.spotui.ui.theme.PageFill),
+                    .zIndex(2f)
+                    .background(
+                        if (glass) Brush.verticalGradient(
+                            0f to Color(0xFF0A0D12).copy(alpha = 0.92f),
+                            0.84f to Color(0xFF0A0D12).copy(alpha = 0.84f),
+                            1f to Color.Transparent,
+                        )
+                        else Brush.verticalGradient(
+                            0f to com.music.spotui.ui.theme.PageFill,
+                            1f to com.music.spotui.ui.theme.PageFill,
+                        ),
+                    ),
             ) {
                 val hintRes = when (source) {
                     SearchSource.Both -> R.string.search_hint_both
@@ -253,14 +277,14 @@ fun SumUpSearchScreen(
                     SearchSource.Radio -> R.string.search_hint_radio
                     SearchSource.Audiobooks -> R.string.search_hint_audiobooks
                 }
-                SearchStickyBar(
+                GlassSearchHeaderBar(
                     text = text,
                     placeholderRes = hintRes,
                     onFocusChange = { searchFocused = it },
                     focusRequester = searchFieldFocus,
-                ) {
-                    searchViewModel.onQueryTextChange(it)
-                }
+                    onOpenFilters = { showSourceSheet = true },
+                    onTextChange = { searchViewModel.onQueryTextChange(it) },
+                )
                 val showSpotify = com.music.spotui.data.preferences.AudioauraFilterPrefs.showSpotify
                 val showYouTube = com.music.spotui.data.preferences.AudioauraFilterPrefs.showYouTube
                 val showRadio = com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
@@ -268,7 +292,7 @@ fun SumUpSearchScreen(
                 val availableSources = remember(showSpotify, showYouTube, showRadio, offlineOnly) {
                     buildList {
                         if (!offlineOnly) {
-                            if (showSpotify && showYouTube) add(SearchSource.Both)
+                            add(SearchSource.Both)
                             if (showSpotify) add(SearchSource.Spotify)
                             if (showYouTube) add(SearchSource.YouTube)
                             if (showRadio) add(SearchSource.Radio)
@@ -281,14 +305,23 @@ fun SumUpSearchScreen(
                         searchViewModel.selectSource(availableSources.first())
                     }
                 }
-                SearchSourceBar(
+                SearchSourcesOnlyRow(
                     selected = source,
                     sources = availableSources,
-                    onOpenFilters = { showSourceSheet = true },
                     onSelect = { searchViewModel.selectSource(it) },
                 )
+                if (text.isNotBlank() && source != SearchSource.Both) {
+                    SearchFilteredCaption(source)
+                }
                 if (!offlineOnly && (source == SearchSource.YouTube || source == SearchSource.Both)) {
                     com.music.spotui.ui.components.YouTubeSignInPrompt()
+                }
+                if (glass) {
+                    androidx.compose.material3.HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.10f),
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }
@@ -425,7 +458,7 @@ fun SumUpSearchScreen(
             val shownSavedSpotify = if (showSpotifyBooks) savedSpotifyBooks else emptyList()
             val shownCatalogSpotify = if (showSpotifyBooks) catalogSpotifyBooks else emptyList()
             val shownOpenBooks = if (showOpenBooks) openAudiobooks else emptyList()
-            val anyAudiobooks = localAudiobooks.isNotEmpty() || shownSavedSpotify.isNotEmpty() || shownCatalogSpotify.isNotEmpty() || shownOpenBooks.isNotEmpty()
+            val anyAudiobooks = localSongs.isNotEmpty() || localAudiobooks.isNotEmpty() || shownSavedSpotify.isNotEmpty() || shownCatalogSpotify.isNotEmpty() || shownOpenBooks.isNotEmpty()
             if (!anyAudiobooks) {
                 item {
                     SearchAudiobookStatus(
@@ -433,6 +466,26 @@ fun SumUpSearchScreen(
                         loading = !offlineOnlyBooks && (audiobookCatalogLoading || openAudiobooksLoading),
                         failed = !offlineOnlyBooks && audiobookCatalogError,
                         onRetry = { searchViewModel.retryAudiobooks() },
+                    )
+                }
+            }
+            // 0. Local on-phone music tracks
+            if (localSongs.isNotEmpty()) {
+                item(key = "on-phone-songs-hdr") {
+                    SearchGlassSectionHeader(title = stringResource(R.string.search_section_songs))
+                }
+                items(localSongs.size, key = { i -> "local-song:${localSongs[i].id}:$i" }) { i ->
+                    val tr = localSongs[i]
+                    SearchGlassResultCard(
+                        title = tr.title,
+                        subtitle = listOf(tr.artist, tr.album).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { stringResource(R.string.search_source_on_phone) },
+                        imageUrl = tr.artUri.toString(),
+                        badge = com.music.spotui.ui.components.SourceBadgeType.LOCAL_FILE,
+                        inLibrary = true,
+                        onClick = {
+                            dismissKeyboard()
+                            com.music.spotui.di.LocalPlayer.play(listOf(tr), 0)
+                        },
                     )
                 }
             }
@@ -542,7 +595,7 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-            item { SearchFilterChips(filter, source) { searchViewModel.selectFilter(it) } }
+            // Sources-only filter bar sits directly under the search box (no secondary Songs/Artists chip row).
             val hasCatalogAudiobooks = source != SearchSource.YouTube && (results.audiobooks.isNotEmpty() || localAudiobooks.isNotEmpty())
             val hasPodcasts = com.music.spotui.data.api.Features.PODCASTS && (results.shows.isNotEmpty() || results.episodes.isNotEmpty())
             // Loading, nothing found and a failure each say what they are (never an empty page).
@@ -623,172 +676,290 @@ fun SumUpSearchScreen(
                     }
                 }
             }
-            if (source == SearchSource.YouTube && filter == SearchFilter.Top && !ytResults.isEmpty()) {
-                item(key = "yt-top-result") {
-                    val topArtist = ytResults.artists.firstOrNull()
-                    val topSong = ytResults.songs.firstOrNull()
-                    val topStation = ytResults.liveStations.firstOrNull()
-                    val topVideo = ytResults.videos.firstOrNull()
-                    when {
-                        topArtist != null -> SearchYouTubeTopResultCard(
-                            title = topArtist.name,
-                            subtitle = stringResource(R.string.search_youtube_artist_badge),
-                            imageUrl = topArtist.thumbnailUrl,
-                            typeLabel = stringResource(R.string.search_youtube_artist_badge),
-                            isRound = true,
-                            onPlay = {
-                                dismissKeyboard()
-                                com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(topArtist.name, topArtist.browseId)
-                            },
-                        )
-                        topSong != null -> SearchYouTubeTopResultCard(
-                            title = topSong.title,
-                            subtitle = topSong.artist,
-                            imageUrl = topSong.thumbnailUrl,
-                            typeLabel = stringResource(R.string.search_youtube_song_badge),
-                            isRound = false,
-                            onPlay = {
-                                val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(topSong, asVideo = false)
-                                recordRecent(asModel.toRecentItem())
-                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
-                                    items = ytResults.songs,
-                                    index = 0,
-                                    contextName = text.trim(),
-                                    asVideo = false,
-                                    stationPlaylistId = "RDAMVM${topSong.videoId}",
-                                    artistName = topSong.artist,
-                                )
-                            },
-                        )
-                        topStation != null -> SearchYouTubeTopResultCard(
-                            title = topStation.name,
-                            subtitle = topStation.channelName.ifBlank { stringResource(R.string.aa_yt_live_discovery_chip) },
-                            imageUrl = topStation.favicon,
-                            typeLabel = stringResource(R.string.aa_yt_live_discovery_chip),
-                            isRound = false,
-                            onPlay = {
-                                com.music.spotui.radio.RadioPlayer.play(topStation)
-                            },
-                        )
-                        topVideo != null -> SearchYouTubeTopResultCard(
-                            title = topVideo.title,
-                            subtitle = topVideo.artist,
-                            imageUrl = topVideo.thumbnailUrl,
-                            typeLabel = stringResource(R.string.youtube_videos_section_title),
-                            isRound = false,
-                            onPlay = {
-                                val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(topVideo, asVideo = true)
-                                recordRecent(asModel.toRecentItem())
-                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
-                                    items = ytResults.videos,
-                                    index = 0,
-                                    contextName = text.trim(),
-                                    asVideo = true,
-                                )
-                                com.music.spotui.ui.navigation.PlayerSheet.show()
-                            },
-                        )
+            orderedSections.forEach { (section, sectionRows) ->
+                if (section == SearchSectionKind.TOP_RESULT) {
+                    val topRow = sectionRows.firstOrNull() ?: return@forEach
+                    item(key = "sec-hdr-TOP_RESULT") {
+                        SearchGlassSectionHeader(title = stringResource(R.string.search_section_top_result))
                     }
+                    item(key = "sec-top-card") {
+                        when (topRow) {
+                            is SearchRow.Artist -> {
+                                val inLib = SongPlayer.library["spotify:artist:${topRow.artist.id}"] == true
+                                SearchTopResultGlassCard(
+                                    title = topRow.artist.name,
+                                    subtitle = stringResource(R.string.artist_subtitle) + " • Spotify",
+                                    imageUrl = topRow.artist.coverUri,
+                                    badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                    isRound = true,
+                                    inLibrary = inLib,
+                                    onClick = {
+                                        recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                            type = "artist",
+                                            key = topRow.artist.id.ifBlank { topRow.artist.name },
+                                            name = topRow.artist.name,
+                                            image = topRow.artist.coverUri,
+                                        ))
+                                        navController.navigate(artistRoute(topRow.artist.name, topRow.artist.id))
+                                    },
+                                )
+                            }
+                            is SearchRow.YtArtist -> {
+                                SearchTopResultGlassCard(
+                                    title = topRow.artist.name,
+                                    subtitle = stringResource(R.string.artist_subtitle) + " • YouTube Music Official",
+                                    imageUrl = topRow.artist.thumbnailUrl,
+                                    badge = com.music.spotui.ui.components.SourceBadgeType.YTM_STATION,
+                                    isRound = true,
+                                    inLibrary = false,
+                                    onClick = {
+                                        dismissKeyboard()
+                                        com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(topRow.artist.name, topRow.artist.browseId)
+                                    },
+                                )
+                            }
+                            is SearchRow.Song -> {
+                                val inLib = com.music.spotui.di.rememberTrackSaved(topRow.song)
+                                SearchTopResultGlassCard(
+                                    title = topRow.song.title,
+                                    subtitle = listOf(stringResource(R.string.assisted_curation_search_song), topRow.song.singer).filter { it.isNotBlank() }.joinToString(" • "),
+                                    imageUrl = topRow.song.coverUri,
+                                    badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                    isRound = false,
+                                    inLibrary = inLib,
+                                    onClick = {
+                                        recordRecent(topRow.song.toRecentItem())
+                                        SongPlayer.playSong(topRow.song.url, context, songs = listOf(topRow.song), alone = true)
+                                    },
+                                )
+                            }
+                            is SearchRow.YtSong -> {
+                                val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(topRow.item, asVideo = false)
+                                SearchTopResultGlassCard(
+                                    title = topRow.item.title,
+                                    subtitle = listOf(stringResource(R.string.assisted_curation_search_song), topRow.item.artist).filter { it.isNotBlank() }.joinToString(" • "),
+                                    imageUrl = topRow.item.thumbnailUrl,
+                                    badge = com.music.spotui.ui.components.SourceBadgeType.YTM_STATION,
+                                    isRound = false,
+                                    inLibrary = false,
+                                    onClick = {
+                                        recordRecent(asModel.toRecentItem())
+                                        com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                            items = ytResults.songs,
+                                            index = topRow.indexInYtSongs,
+                                            contextName = text.trim(),
+                                            asVideo = false,
+                                            stationPlaylistId = "RDAMVM${topRow.item.videoId}",
+                                            artistName = topRow.item.artist,
+                                        )
+                                    },
+                                )
+                            }
+                            else -> {}
+                        }
+                    }
+                    return@forEach
                 }
-            }
-            items(mixed.size) { i ->
-                when (val row = mixed[i]) {
-                    is SearchRow.Song -> com.music.spotui.ui.components.SwipeToQueue(row.song) {
-                        SearchSongRow(row.song, searchViewModel, onPlayed = {
-                            recordRecent(row.song.toRecentItem())
-                        }, onLongClick = { menuSong = row.song })
-                    }
-                    is SearchRow.Artist -> SearchArtistRow(
-                        artist = row.artist,
-                        onStartStation = {
-                            dismissKeyboard()
-                            com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(row.artist.name, row.artist.id)
+
+                val isExpanded = section in expandedSections
+                val previewLimit = if (section == SearchSectionKind.SONGS) 2 else 1
+                val displayRows = if (isExpanded) sectionRows else sectionRows.take(previewLimit)
+                val headerTitleRes = when (section) {
+                    SearchSectionKind.TOP_RESULT -> R.string.search_section_top_result
+                    SearchSectionKind.STATIONS -> R.string.search_section_stations
+                    SearchSectionKind.ALBUMS -> R.string.search_section_albums
+                    SearchSectionKind.SONGS -> R.string.search_section_songs
+                    SearchSectionKind.PLAYLISTS -> R.string.search_section_playlists
+                    SearchSectionKind.VIDEOS_AND_CONCERTS -> R.string.search_section_videos_concerts
+                }
+                item(key = "sec-hdr-${section.name}") {
+                    SearchGlassSectionHeader(
+                        title = stringResource(headerTitleRes),
+                        totalCount = sectionRows.size,
+                        expanded = isExpanded,
+                        showSeeAll = sectionRows.size > previewLimit,
+                        onToggleSeeAll = {
+                            expandedSections = if (isExpanded) expandedSections - section else expandedSections + section
                         },
-                    ) {
-                        recordRecent(com.music.spotui.data.preferences.RecentItem(
-                            type = "artist",
-                            key = row.artist.id.ifBlank { row.artist.name },
-                            name = row.artist.name,
-                            image = row.artist.coverUri,
-                        ))
-                        navController.navigate(artistRoute(row.artist.name, row.artist.id))
-                    }
-                    is SearchRow.Album -> SearchAlbumRow(row.album) {
-                        recordRecent(com.music.spotui.data.preferences.RecentItem(
-                            type = "album",
-                            key = row.album.spotifyId.ifBlank { row.album.name },
-                            name = row.album.name,
-                            singer = row.album.artists,
-                            image = row.album.coverUri,
-                        ))
-                        navController.navigate(albumRoute(row.album.name, row.album.artists, row.album.spotifyId))
-                    }
-                    is SearchRow.Playlist -> SearchPlaylistRow(row.playlist) {
-                        recordRecent(com.music.spotui.data.preferences.RecentItem(
-                            type = "playlist",
-                            key = row.playlist.spotifyId,
-                            name = row.playlist.name,
-                            singer = row.playlist.subtitle,
-                            image = row.playlist.coverUri,
-                        ))
-                        navController.navigate(playlistRoute(row.playlist.spotifyId, row.playlist.name))
-                    }
-                    is SearchRow.YtSong -> {
-                        val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = false)
-                        com.music.spotui.ui.components.SwipeToQueue(asModel) {
-                            SearchYouTubeSongRow(
-                                item = row.item,
+                    )
+                }
+                items(displayRows.size, key = { idx -> "sec-${section.name}-${SearchOrganizer.canonicalId(displayRows[idx]) ?: idx}-$idx" }) { idx ->
+                    when (val row = displayRows[idx]) {
+                        is SearchRow.Song -> com.music.spotui.ui.components.SwipeToQueue(row.song) {
+                            val inLib = com.music.spotui.di.rememberTrackSaved(row.song)
+                            SearchGlassResultCard(
+                                title = row.song.title,
+                                subtitle = listOf(row.song.singer, row.song.album).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { stringResource(R.string.assisted_curation_search_song) },
+                                imageUrl = row.song.coverUri,
+                                badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                isActive = row.song.id == activeSongId,
+                                inLibrary = inLib,
+                                onClick = {
+                                    recordRecent(row.song.toRecentItem())
+                                    SongPlayer.playSong(row.song.url, context, songs = listOf(row.song), alone = true)
+                                },
+                                onMoreClick = { menuSong = row.song },
+                            )
+                        }
+                        is SearchRow.Artist -> {
+                            val inLib = SongPlayer.library["spotify:artist:${row.artist.id}"] == true
+                            SearchGlassResultCard(
+                                title = row.artist.name,
+                                subtitle = stringResource(R.string.artist_subtitle),
+                                imageUrl = row.artist.coverUri,
+                                badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                inLibrary = inLib,
+                                onClick = {
+                                    recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                        type = "artist",
+                                        key = row.artist.id.ifBlank { row.artist.name },
+                                        name = row.artist.name,
+                                        image = row.artist.coverUri,
+                                    ))
+                                    navController.navigate(artistRoute(row.artist.name, row.artist.id))
+                                },
+                            )
+                        }
+                        is SearchRow.Album -> {
+                            val inLib = SongPlayer.library["spotify:album:${row.album.spotifyId}"] == true
+                            SearchGlassResultCard(
+                                title = row.album.name,
+                                subtitle = listOf(row.album.artists, stringResource(R.string.album), row.album.time).filter { it.isNotBlank() }.joinToString(" • "),
+                                imageUrl = row.album.coverUri,
+                                badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                inLibrary = inLib,
+                                onClick = {
+                                    recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                        type = "album",
+                                        key = row.album.spotifyId.ifBlank { row.album.name },
+                                        name = row.album.name,
+                                        singer = row.album.artists,
+                                        image = row.album.coverUri,
+                                    ))
+                                    navController.navigate(albumRoute(row.album.name, row.album.artists, row.album.spotifyId))
+                                },
+                            )
+                        }
+                        is SearchRow.Playlist -> {
+                            val inLib = SongPlayer.library["spotify:playlist:${row.playlist.spotifyId}"] == true
+                            SearchGlassResultCard(
+                                title = row.playlist.name,
+                                subtitle = listOf(stringResource(R.string.assisted_curation_search_playlist), row.playlist.subtitle).filter { it.isNotBlank() }.joinToString(" • "),
+                                imageUrl = row.playlist.coverUri,
+                                badge = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
+                                inLibrary = inLib,
+                                onClick = {
+                                    recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                        type = "playlist",
+                                        key = row.playlist.spotifyId,
+                                        name = row.playlist.name,
+                                        singer = row.playlist.subtitle,
+                                        image = row.playlist.coverUri,
+                                    ))
+                                    navController.navigate(playlistRoute(row.playlist.spotifyId, row.playlist.name))
+                                },
+                            )
+                        }
+                        is SearchRow.YtSong -> {
+                            val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = false)
+                            com.music.spotui.ui.components.SwipeToQueue(asModel) {
+                                val meta = buildString {
+                                    if (row.item.artist.isNotBlank()) append(row.item.artist)
+                                    if (row.item.durationMs > 0) {
+                                        if (isNotEmpty()) append(" • ")
+                                        val sec = row.item.durationMs / 1000L
+                                        append("%d:%02d".format(sec / 60L, sec % 60L))
+                                    }
+                                }.ifBlank { stringResource(R.string.search_youtube_song_badge) }
+                                SearchGlassResultCard(
+                                    title = row.item.title,
+                                    subtitle = meta,
+                                    imageUrl = row.item.thumbnailUrl,
+                                    badge = com.music.spotui.ui.components.SourceBadgeType.YTM_STATION,
+                                    isActive = activeVideoId == row.item.videoId,
+                                    onClick = {
+                                        recordRecent(asModel.toRecentItem())
+                                        com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                                            items = ytResults.songs,
+                                            index = row.indexInYtSongs,
+                                            contextName = text.trim(),
+                                            asVideo = false,
+                                            stationPlaylistId = "RDAMVM${row.item.videoId}",
+                                            artistName = row.item.artist,
+                                        )
+                                    },
+                                    onMoreClick = { menuSong = asModel },
+                                )
+                            }
+                        }
+                        is SearchRow.YtArtist -> SearchGlassResultCard(
+                            title = row.artist.name,
+                            subtitle = stringResource(R.string.artist_subtitle) + " • YouTube Music Official",
+                            imageUrl = row.artist.thumbnailUrl,
+                            badge = com.music.spotui.ui.components.SourceBadgeType.YTM_STATION,
+                            onClick = {
+                                val navId = "ytmusic:artist:${row.artist.browseId}"
+                                recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                    type = "artist",
+                                    key = navId,
+                                    name = row.artist.name,
+                                    image = row.artist.thumbnailUrl,
+                                ))
+                                navController.navigate(artistRoute(row.artist.name, navId))
+                            },
+                        )
+                        is SearchRow.YtVideo -> {
+                            val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = true)
+                            val meta = buildString {
+                                append(if (row.item.artist.isNotBlank()) row.item.artist else stringResource(R.string.youtube_video_subtitle))
+                                if (row.item.durationMs > 0) {
+                                    val sec = row.item.durationMs / 1000L
+                                    append(" • %d:%02d".format(sec / 60L, sec % 60L))
+                                }
+                            }
+                            SearchGlassResultCard(
+                                title = row.item.title,
+                                subtitle = meta,
+                                imageUrl = row.item.thumbnailUrl,
+                                badge = com.music.spotui.ui.components.SourceBadgeType.YT_VIDEO,
+                                isActive = activeVideoId == row.item.videoId,
                                 onClick = {
                                     recordRecent(asModel.toRecentItem())
                                     com.music.spotui.video.YouTubeStreamPlayback.playItems(
-                                        items = ytResults.songs,
-                                        index = row.indexInYtSongs,
+                                        items = ytResults.videos,
+                                        index = row.indexInYtVideos,
                                         contextName = text.trim(),
-                                        asVideo = false,
-                                        stationPlaylistId = "RDAMVM${row.item.videoId}",
-                                        artistName = row.item.artist,
+                                        asVideo = true,
                                     )
+                                    com.music.spotui.ui.navigation.PlayerSheet.show()
                                 },
-                                onLongClick = { menuSong = asModel },
+                                onMoreClick = { menuSong = asModel },
                             )
                         }
-                    }
-                    is SearchRow.YtArtist -> SearchYouTubeArtistRow(
-                        artist = row.artist,
-                        onStartStation = {
-                            dismissKeyboard()
-                            com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(row.artist.name, row.artist.browseId)
-                        },
-                    ) {
-                        val navId = "ytmusic:artist:${row.artist.browseId}"
-                        recordRecent(com.music.spotui.data.preferences.RecentItem(
-                            type = "artist",
-                            key = navId,
-                            name = row.artist.name,
-                            image = row.artist.thumbnailUrl,
-                        ))
-                        navController.navigate(artistRoute(row.artist.name, navId))
-                    }
-                    is SearchRow.YtVideo -> {
-                        val asModel = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(row.item, asVideo = true)
-                        SearchYouTubeVideoRow(
-                            video = row.item,
-                            onClick = {
-                                recordRecent(asModel.toRecentItem())
-                                com.music.spotui.video.YouTubeStreamPlayback.playItems(
-                                    items = ytResults.videos,
-                                    index = row.indexInYtVideos,
-                                    contextName = text.trim(),
-                                    asVideo = true,
-                                )
-                                com.music.spotui.ui.navigation.PlayerSheet.show()
-                            },
-                            onLongClick = { menuSong = asModel },
-                        )
-                    }
-                    is SearchRow.YtLiveStation -> {
-                        SearchRadioStationRow(station = row.station) {
-                            com.music.spotui.radio.RadioPlayer.play(row.station)
+                        is SearchRow.YtLiveStation -> {
+                            val stBadge = if (row.station.isYouTubeLive) {
+                                com.music.spotui.ui.components.SourceBadgeType.YT_LIVE
+                            } else {
+                                com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO
+                            }
+                            val sub = if (row.station.isYouTubeLive) "24/7 Live Broadcast"
+                                else com.music.spotui.radio.ui.stationSubtitle(row.station).ifBlank { stringResource(R.string.live_radio_title) }
+                            val isSaved = savedStations.containsKey(row.station.stationUuid)
+                            SearchGlassResultCard(
+                                title = row.station.name,
+                                subtitle = sub,
+                                imageUrl = row.station.favicon,
+                                badge = stBadge,
+                                inLibrary = isSaved,
+                                isRadioFallback = !row.station.isYouTubeLive,
+                                onClick = {
+                                    dismissKeyboard()
+                                    com.music.spotui.radio.RadioPlayer.play(row.station)
+                                },
+                                onMoreClick = {
+                                    com.music.spotui.radio.RadioFavoritesStore.toggle(row.station)
+                                },
+                            )
                         }
                     }
                 }
@@ -1042,35 +1213,40 @@ private fun SearchSourceBar(
     onOpenFilters: () -> Unit,
     onSelect: (SearchSource) -> Unit,
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        item(key = "source-filter-btn") {
-            com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
-        }
-        items(sources.size) { idx ->
-            val src = sources[idx]
-            val on = src == selected
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(if (on) AppAccent else tone(0xFF232323))
-                    .pressable(0.96f) { onSelect(src) }
-                    .padding(horizontal = 14.dp),
-            ) {
-                Text(
-                    text = stringResource(src.label),
-                    color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText,
-                    fontSize = 13.sp,
-                    fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            items(sources.size) { idx ->
+                val src = sources[idx]
+                val on = src == selected
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (on) AppAccent else tone(0xFF232323))
+                        .pressable(0.96f) { onSelect(src) }
+                        .padding(horizontal = 14.dp),
+                ) {
+                    Text(
+                        text = stringResource(src.label),
+                        color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText,
+                        fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                    )
+                }
             }
         }
+        Spacer(Modifier.width(8.dp))
+        com.music.spotui.ui.components.SourceFilterButton(onClick = onOpenFilters)
     }
 }
 
@@ -1574,9 +1750,9 @@ internal fun SearchRadioStationRow(
             ) {
                 val badge = com.music.spotui.radio.YouTubeLiveStations.classifyBadge(station)
                 if (badge == com.music.spotui.ui.components.BadgeKind.YT_LIVE) {
-                    com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.YT_LIVE)
-                } else if (station.hls) {
-                    com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.LIVE_RADIO)
+                    com.music.spotui.ui.components.SourceBadgePill(com.music.spotui.ui.components.SourceBadgeType.YT_LIVE, fontSize = 8.sp, paddingHorizontal = 5.dp, paddingVertical = 1.dp)
+                } else {
+                    com.music.spotui.ui.components.SourceBadgePill(com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO, fontSize = 8.sp, paddingHorizontal = 5.dp, paddingVertical = 1.dp)
                 }
                 Text(
                     text = subtitle,
@@ -1628,7 +1804,7 @@ fun SearchArtistRow(
         }
         if (onStartStation != null && artist.name.isNotBlank()) {
             Icon(
-                imageVector = Icons.Outlined.Radio,
+                imageVector = Icons.Rounded.Sensors,
                 contentDescription = stringResource(R.string.youtube_station_button),
                 tint = AppAccent,
                 modifier = Modifier
@@ -1764,7 +1940,7 @@ private fun YouTubeStationSeedsRow(
                                 .background(Color.Black.copy(alpha = 0.72f)),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Radio,
+                                imageVector = Icons.Rounded.Sensors,
                                 contentDescription = stringResource(R.string.youtube_start_station),
                                 tint = AppAccent,
                                 modifier = Modifier.size(16.dp),
@@ -1835,7 +2011,7 @@ private fun SearchYouTubeArtistRow(
             )
         }
         Icon(
-            imageVector = Icons.Outlined.Radio,
+            imageVector = Icons.Rounded.Sensors,
             contentDescription = stringResource(R.string.youtube_station_button),
             tint = AppAccent,
             modifier = Modifier
@@ -2485,6 +2661,14 @@ private fun SourceCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (sourceType == com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_radio_filled),
+                        contentDescription = null,
+                        tint = sourceType.color,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 Text(
                     text = title,
                     color = AppText,

@@ -1690,7 +1690,14 @@ object SongPlayer {
         if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
         val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
         val routedId = if (spoken) null else spotifyTrackIdForPlayback(song)
-        if (_activeDevice.value == null && askExtensions && com.music.spotui.extensions.AudioRoute.asks(routedId, com.music.spotui.extensions.Extensions.hasAudioSource())) {
+        val allowYtFallback = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback
+        if (_activeDevice.value == null && askExtensions &&
+            com.music.spotui.extensions.AudioRoute.shouldSubstituteWithFallback(
+                trackId = routedId,
+                hasAudioSource = com.music.spotui.extensions.Extensions.hasAudioSource(),
+                allowYouTubeFallback = allowYtFallback,
+            )
+        ) {
             val ctx = if (alone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
             val shuffle = isShuffleOn()
             playThroughExtensions(
@@ -1702,6 +1709,16 @@ object SongPlayer {
                 contextUri = ctx, spotifyFirst = spotifyFirst,
             ) { isLatest, shown ->
                 com.music.spotui.extensions.ExtensionAudio.route(routedId, songs, knownContextName(ctx), shuffle, ctx, isLatest, shown, positionMs ?: 0L)
+            }
+            return
+        }
+        if (routedId != null && !allowYtFallback && !accountPlays) {
+            main.post {
+                android.widget.Toast.makeText(
+                    Graph.app,
+                    app.myspoti.engine.R.string.aa_source_ownership_blocked,
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
             }
             return
         }
@@ -2168,13 +2185,16 @@ object SongPlayer {
     private fun fallbackFailed(id: String, title: String) {
         val rest = fallbackRest?.takeIf { it.first == id }
         val currentSong = _queue.value.current
-        if (currentSong != null && currentSong.title.isNotBlank()) {
+        // Strict source ownership: only substitute YouTube when the user explicitly opts in (default OFF).
+        if (currentSong != null && currentSong.title.isNotBlank() &&
+            com.music.spotui.data.preferences.AudioauraFilterPrefs.shouldSubstituteYouTube(sourceIsSpotify = true)
+        ) {
             scope.launch(Dispatchers.IO) {
                 val ytMatch = runCatching {
                     com.music.spotui.video.YtMusicArtistClient.searchSongs("${currentSong.title} ${currentSong.singer}", limit = 3).firstOrNull()
                 }.getOrNull()
                 if (ytMatch != null && ytMatch.videoId.isNotBlank()) {
-                    AppLog.d("fallback: Spotify failed for $title, falling back to YouTube Music (${ytMatch.videoId})")
+                    AppLog.d("fallback: Spotify failed for $title, opt-in YouTube Music fallback (${ytMatch.videoId})")
                     main.post {
                         com.music.spotui.video.YouTubeStreamPlayback.playSingle(
                             videoId = ytMatch.videoId,
@@ -2412,8 +2432,15 @@ object SongPlayer {
         val target = fallbackRest?.takeIf { forward && it.first == leftId }?.second?.firstOrNull() ?: asked
         val id = target.spotifyTrackId
         val remote = _activeDevice.value != null || routing || LocalPlayer.active.value
-        if (!com.music.spotui.extensions.AudioRoute.backFromFallback(spotifyFallbackId, leftId, id,
-                com.music.spotui.extensions.Extensions.hasAudioSource(), remote)) return false
+        if (!com.music.spotui.extensions.AudioRoute.backFromFallback(
+                spotifyFallbackId,
+                leftId,
+                id,
+                com.music.spotui.extensions.Extensions.hasAudioSource(),
+                remote,
+                allowYouTubeFallback = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback,
+            )
+        ) return false
         if (id in spotifyPlayed || com.music.spotui.extensions.Extensions.missedLately(id)) {
             spotifyFallbackId = id
             // Spotify plays this one too: the local queue goes on after it.

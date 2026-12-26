@@ -46,7 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -482,7 +482,7 @@ private fun ArtistOverviewContent(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Outlined.Radio,
+                                imageVector = Icons.Rounded.Sensors,
                                 contentDescription = null,
                                 tint = if (isThisYouTubeStation) Color.Black else SpotifyGreen,
                                 modifier = Modifier.size(17.dp),

@@ -236,13 +236,13 @@ fun SourceQualityChip(
             YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null
         )
     val label = when {
-        isYtLive -> "YT Live"
+        isYtLive -> "● YouTube Live"
         isRadio && radio?.hls == true && radio.bitrateKbps > 0 -> "HLS • ${radio.bitrateKbps}k"
         isRadio && radio?.hls == true -> "HLS • Live"
         isRadio && (radio?.bitrateKbps ?: 0) > 0 -> "Live Radio • ${radio!!.bitrateKbps}k"
         isRadio -> "Live Radio"
-        isYt -> "YouTube"
-        localActive -> "Local"
+        isYt -> "YouTube Music"
+        localActive -> "On Phone"
         else -> "Spotify"
     }
     Row(

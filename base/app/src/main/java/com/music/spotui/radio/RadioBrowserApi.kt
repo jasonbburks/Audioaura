@@ -139,6 +139,8 @@ object RadioBrowserApi {
     suspend fun search(
         query: String = "",
         tag: String = "",
+        country: String = "",
+        language: String = "",
         limit: Int = 40,
         order: String = "votes",
     ): RadioResults = withContext(Dispatchers.IO) {
@@ -146,6 +148,8 @@ object RadioBrowserApi {
             append("hidebroken=true&limit=${limit * 2}&order=${enc(order)}&reverse=true")
             if (query.isNotBlank()) append("&name=${enc(query)}")
             if (tag.isNotBlank()) append("&tag=${enc(tag)}")
+            if (country.isNotBlank()) append("&country=${enc(country)}")
+            if (language.isNotBlank()) append("&language=${enc(language)}")
         }
         results(getArray("/json/stations/search?$params"), limit)
     }
@@ -224,6 +228,22 @@ object RadioBrowserApi {
     /** Every tag (genre, mood, format…) the directory knows, most used first. */
     suspend fun tags(limit: Int = 60): List<RadioTag> = withContext(Dispatchers.IO) {
         getArray("/json/tags?order=stationcount&reverse=true&limit=$limit").map {
+            val o = it.jsonObject
+            RadioTag(o.str("name").orEmpty(), o.int("stationcount") ?: 0)
+        }.filter { it.name.isNotBlank() }
+    }
+
+    /** Countries reported by radio-browser.info, most stations first. */
+    suspend fun countries(limit: Int = 24): List<RadioTag> = withContext(Dispatchers.IO) {
+        getArray("/json/countries?order=stationcount&reverse=true&limit=$limit").map {
+            val o = it.jsonObject
+            RadioTag(o.str("name").orEmpty(), o.int("stationcount") ?: 0)
+        }.filter { it.name.isNotBlank() }
+    }
+
+    /** Languages reported by radio-browser.info, most stations first. */
+    suspend fun languages(limit: Int = 24): List<RadioTag> = withContext(Dispatchers.IO) {
+        getArray("/json/languages?order=stationcount&reverse=true&limit=$limit").map {
             val o = it.jsonObject
             RadioTag(o.str("name").orEmpty(), o.int("stationcount") ?: 0)
         }.filter { it.name.isNotBlank() }

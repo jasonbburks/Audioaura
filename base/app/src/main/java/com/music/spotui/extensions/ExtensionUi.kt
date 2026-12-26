@@ -56,7 +56,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Save
@@ -244,7 +244,7 @@ fun blockIcon(name: String): ImageVector = when (name) {
     "play" -> Icons.Rounded.PlayArrow
     "playlist" -> Icons.AutoMirrored.Rounded.PlaylistPlay
     "queue" -> Icons.AutoMirrored.Rounded.QueueMusic
-    "radio" -> Icons.Rounded.Radio
+    "radio" -> Icons.Rounded.Sensors
     "refresh" -> Icons.Rounded.Refresh
     "repeat" -> Icons.Rounded.Repeat
     "search" -> Icons.Rounded.Search

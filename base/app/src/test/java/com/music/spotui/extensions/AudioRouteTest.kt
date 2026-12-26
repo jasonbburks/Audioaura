@@ -20,6 +20,16 @@ class AudioRouteTest {
         assertFalse(AudioRoute.asks("", hasAudioSource = true))
     }
 
+    @Test fun strictSourceOwnershipBlocksSubstitutionWhenFallbackIsOff() {
+        // Default OFF: Spotify tracks MUST NOT silently substitute YouTube/extension streams.
+        assertFalse(AudioRoute.shouldSubstituteWithFallback("abc", hasAudioSource = true, allowYouTubeFallback = false))
+        assertFalse(AudioRoute.backFromFallback("a", "a", "b", hasAudioSource = true, remote = false, allowYouTubeFallback = false))
+        // Opt-in ON: substitution permitted when an audio source is available.
+        assertTrue(AudioRoute.shouldSubstituteWithFallback("abc", hasAudioSource = true, allowYouTubeFallback = true))
+        assertFalse(AudioRoute.shouldSubstituteWithFallback("abc", hasAudioSource = false, allowYouTubeFallback = true))
+        assertFalse(AudioRoute.shouldSubstituteWithFallback("", hasAudioSource = true, allowYouTubeFallback = true))
+    }
+
     @Test fun onlyTheSongAfterTheOneSpotifyPlayedForWantOfAnExtensionIsAskedAgain() {
         assertTrue(AudioRoute.backFromFallback("a", "a", "b", hasAudioSource = true, remote = false))
         // Not the song that fell back, nor once the engine moved on from it, nor with none to ask.

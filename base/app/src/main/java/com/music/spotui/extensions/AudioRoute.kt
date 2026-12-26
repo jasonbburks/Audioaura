@@ -14,12 +14,29 @@ object AudioRoute {
     fun asks(trackId: String?, hasAudioSource: Boolean): Boolean = hasAudioSource && !trackId.isNullOrBlank()
 
     /**
+     * Strict source ownership gate: Spotify tracks MUST play through Spotify by default.
+     * Cross-source routing to audio/YouTube extensions is permitted only when [allowYouTubeFallback] is explicitly enabled.
+     */
+    fun shouldSubstituteWithFallback(
+        trackId: String?,
+        hasAudioSource: Boolean,
+        allowYouTubeFallback: Boolean,
+    ): Boolean = allowYouTubeFallback && asks(trackId, hasAudioSource)
+
+    /**
      * Whether the song [targetId] played after [currentId] (a next, a previous, the engine moving
      * on) is asked to the extensions again: [currentId] is the song Spotify played because none had
      * it ([fallbackId]), only that one falls back. Never on another device ([remote]).
      */
-    fun backFromFallback(fallbackId: String?, currentId: String, targetId: String?, hasAudioSource: Boolean, remote: Boolean): Boolean =
-        hasAudioSource && !remote && !fallbackId.isNullOrBlank() && fallbackId == currentId && !targetId.isNullOrBlank() && targetId != currentId
+    fun backFromFallback(
+        fallbackId: String?,
+        currentId: String,
+        targetId: String?,
+        hasAudioSource: Boolean,
+        remote: Boolean,
+        allowYouTubeFallback: Boolean = true,
+    ): Boolean =
+        allowYouTubeFallback && hasAudioSource && !remote && !fallbackId.isNullOrBlank() && fallbackId == currentId && !targetId.isNullOrBlank() && targetId != currentId
 
     /**
      * The songs to play when [trackId] is picked: [given] when it holds it (a list, a search

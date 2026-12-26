@@ -273,8 +273,19 @@ fun LiveRadioScreen(navController: NavController) {
 
             // Said even over the curated picks: what follows them is missing.
             if (state.error) item {
-                Text(stringResource(R.string.live_radio_error), color = AppMuted, fontSize = 14.sp, textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 20.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_radio_filled),
+                        contentDescription = null,
+                        tint = Color(0xFF00E5FF).copy(alpha = 0.7f),
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.live_radio_error), color = AppMuted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                }
             }
             val results = state.results
             when {
@@ -284,8 +295,19 @@ fun LiveRadioScreen(navController: NavController) {
                     }
                 }
                 results?.isEmpty() == true && !state.error -> item {
-                    Text(stringResource(R.string.live_radio_no_results), color = AppMuted, fontSize = 14.sp,
-                        modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth().padding(32.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_radio_filled),
+                            contentDescription = null,
+                            tint = Color(0xFF00E5FF).copy(alpha = 0.65f),
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.live_radio_no_results), color = AppMuted, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    }
                 }
                 else -> itemsIndexed(results.orEmpty(), key = { _, s -> s.stationUuid }) { _, s ->
                     StationRow(s)
