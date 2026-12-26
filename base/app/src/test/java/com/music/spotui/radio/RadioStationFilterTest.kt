@@ -69,4 +69,16 @@ class RadioStationFilterTest {
         assertEquals(null, RadioBrowserApi.asStationUuid(id.dropLast(1)))
         assertEquals(null, RadioBrowserApi.asStationUuid(""))
     }
+
+    @Test fun isTraditionalRadioExcludesYouTubeLiveAndMixPlaylists() {
+        val fm = RadioStation("uuid-1", "Classic Vinyl HD", "https://stream.example.com/live.mp3", "", "", emptyList(), "US", "US", "english", "MP3", 128, 10, 5, true)
+        val ytLive = fm.copy(stationUuid = "ytlive-6iBCvRdXr80", streamUrl = "ytlive://6iBCvRdXr80", source = RadioSource.YOUTUBE, youtubeVideoId = "6iBCvRdXr80")
+        val ytMix = fm.copy(stationUuid = "ytstation-RDAMVM1", streamUrl = "ytplaylist://RDAMVM1", source = RadioSource.YOUTUBE)
+        val customHttp = fm.copy(stationUuid = "custom-123", streamUrl = "http://my-stream.local/live.aac", source = RadioSource.CUSTOM)
+
+        assertTrue(RadioBrowserApi.isTraditionalRadio(fm))
+        assertTrue(RadioBrowserApi.isTraditionalRadio(customHttp))
+        assertFalse(RadioBrowserApi.isTraditionalRadio(ytLive))
+        assertFalse(RadioBrowserApi.isTraditionalRadio(ytMix))
+    }
 }

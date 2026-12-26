@@ -88,6 +88,12 @@ object RadioFavoritesStore {
     /** The favorites in their saved order: newest-added first until they are moved by hand. */
     fun list(): List<RadioStation> = order.mapNotNull { favorites[it]?.station }
 
+    /** Traditional live radio favorites only (radio-browser.info, custom streams, SXM). */
+    fun traditionalList(): List<RadioStation> = list().filter(RadioBrowserApi::isTraditionalRadio)
+
+    /** Saved YouTube Live broadcasts and YouTube Music station mixes only. */
+    fun youtubeStationsList(): List<RadioStation> = list().filterNot(RadioBrowserApi::isTraditionalRadio)
+
     /**
      * Puts the favorites in the order [ids] say and saves it. Only an order that names exactly the
      * favorites there are is taken (a favorite added or removed meanwhile makes it stale); returns whether it was.
@@ -97,6 +103,26 @@ object RadioFavoritesStore {
         update {
             if (ids.size == favorites.size && ids.toSet() == favorites.keys.toSet()) {
                 order.clear(); order.addAll(ids); taken = true
+            }
+        }
+        return taken
+    }
+
+    /**
+     * Reorders a subset of favorites (e.g., traditional live radio rows shown without YouTube
+     * Live entries) while preserving every other favorite's slot in [order].
+     */
+    fun reorderSubset(ids: List<String>): Boolean {
+        var taken = false
+        update {
+            val idSet = ids.toSet()
+            val present = order.filter { it in idSet }
+            if (ids.size == present.size && idSet == present.toSet()) {
+                val it = ids.iterator()
+                val next = order.map { existing -> if (existing in idSet) it.next() else existing }
+                order.clear()
+                order.addAll(next)
+                taken = true
             }
         }
         return taken

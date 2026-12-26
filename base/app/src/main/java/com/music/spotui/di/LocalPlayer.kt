@@ -2659,6 +2659,11 @@ object LocalPlayer {
     /** Binds a [PlayerView] to the active [exo] instance for single-player video rendering (zero double audio). */
     fun bindVideoView(view: androidx.media3.ui.PlayerView?) {
         if (view != null) {
+            if (!com.music.spotui.video.ScreenLockObserver.canRenderVideo) {
+                if (view.player === exo) view.player = null
+                return
+            }
+            setVideoTrackDisabled(false)
             view.player = exo
         }
     }
@@ -2667,6 +2672,29 @@ object LocalPlayer {
         if (view != null && view.player === exo) {
             view.player = null
         }
+    }
+
+    /** Enables or disables only the video track while leaving background audio uninterrupted. */
+    fun setVideoTrackDisabled(disabled: Boolean) {
+        val p = exo ?: return
+        val current = p.trackSelectionParameters.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+        if (current != disabled) {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, disabled)
+                .build()
+        }
+    }
+
+    /** Device locked or PiP dismissed: detach video surface and disable video track without dropping audio. */
+    fun onDeviceLocked() {
+        val p = exo ?: return
+        setVideoTrackDisabled(true)
+        p.clearVideoSurface()
+    }
+
+    /** Device unlocked: re-enable video track seamlessly without restarting playback. */
+    fun onDeviceUnlocked() {
+        setVideoTrackDisabled(false)
     }
 
     /** Observable reference to the current ExoPlayer instance for live video surface binding. */

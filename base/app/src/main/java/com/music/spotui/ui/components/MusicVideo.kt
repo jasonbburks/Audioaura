@@ -66,17 +66,43 @@ import kotlinx.coroutines.delay
  * the rest of the UI. Only the [active] surface receives the frames.
  */
 @Composable
-fun VideoSurface(modifier: Modifier = Modifier, active: Boolean = true, fitHeight: Boolean = false, pip: Boolean = false, onTap: (() -> Unit)? = null) {
+fun VideoSurface(
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    fitHeight: Boolean = false,
+    pip: Boolean = false,
+    onFirstFrame: (() -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
+) {
     val ratio = MusicVideoController.aspect.floatValue.coerceIn(0.4f, 3f)
     var view by remember { mutableStateOf<android.view.TextureView?>(null) }
     val player = MusicVideoController.player
+    val unlocked = com.music.spotui.video.ScreenLockObserver.canRenderVideo
     // In the picture-in-picture window only its own surface shows the clip; outside it, never that one.
     val mine = pip == MusicVideoController.inPip.value
-    DisposableEffect(player, view, active, mine) {
+    val firstFrameCb = androidx.compose.runtime.rememberUpdatedState(onFirstFrame)
+    DisposableEffect(player, view, active, mine, unlocked) {
         val v = view
-        val attached = player != null && v != null && active && mine
-        if (attached) { player!!.setVideoTextureView(v); MusicVideoController.surfaces++ }
+        val attached = player != null && v != null && active && mine && unlocked
+        var frameListener: androidx.media3.common.Player.Listener? = null
+        if (attached) {
+            if (firstFrameCb.value != null) {
+                frameListener = object : androidx.media3.common.Player.Listener {
+                    override fun onRenderedFirstFrame() {
+                        firstFrameCb.value?.invoke()
+                    }
+                }
+                player!!.addListener(frameListener)
+            }
+            player!!.setVideoTextureView(v)
+            MusicVideoController.surfaces++
+        } else if (player != null && v != null) {
+            player.clearVideoTextureView(v)
+        }
         onDispose {
+            if (frameListener != null && player != null) {
+                player.removeListener(frameListener)
+            }
             if (attached) MusicVideoController.surfaces--
             if (player != null && v != null) player.clearVideoTextureView(v)
         }
@@ -297,10 +323,30 @@ private fun RoundIcon(icon: Int, description: String, sizeDp: Int, flip: Boolean
     }
 }
 
-/** What the picture-in-picture window shows: the clip alone, centred on black. */
+/** What the picture-in-picture window shows: only the full-bleed video surface, no chrome or controls. */
 @Composable
 fun PipVideo() {
+    val ytLiveVideo = com.music.spotui.radio.RadioPlayer.current()?.isYouTubeLive == true &&
+        com.music.spotui.radio.RadioPlayer.videoModeEnabled.value &&
+        com.music.spotui.di.LocalPlayer.activePlayerOrNull() != null
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        VideoSurface(fitHeight = true, pip = true)
+        if (ytLiveVideo) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { ctx ->
+                    androidx.media3.ui.PlayerView(ctx).apply {
+                        useController = false
+                        setShowBuffering(androidx.media3.ui.PlayerView.SHOW_BUFFERING_NEVER)
+                        setArtworkDisplayMode(androidx.media3.ui.PlayerView.ARTWORK_DISPLAY_MODE_OFF)
+                        resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        com.music.spotui.di.LocalPlayer.bindVideoView(this)
+                    }
+                },
+                update = { view -> com.music.spotui.di.LocalPlayer.bindVideoView(view) },
+                onRelease = { view -> com.music.spotui.di.LocalPlayer.unbindVideoView(view) },
+                modifier = Modifier.fillMaxSize().background(Color.Black),
+            )
+        } else {
+            VideoSurface(fitHeight = true, pip = true, modifier = Modifier.fillMaxSize())
+        }
     }
 }

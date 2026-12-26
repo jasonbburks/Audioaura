@@ -9,5 +9,9 @@ object AppLog {
         Log.d("Audioaura", LogMask.shown(message, MAX_MESSAGE_LENGTH))
     }
 
+    fun w(message: String) {
+        Log.w("Audioaura", LogMask.shown(message, MAX_MESSAGE_LENGTH))
+    }
+
     private const val MAX_MESSAGE_LENGTH = 2_000
 }

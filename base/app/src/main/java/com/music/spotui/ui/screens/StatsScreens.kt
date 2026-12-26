@@ -891,7 +891,7 @@ fun StatsDetailScreen(navController: NavController, mode: String) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(enabled = !artist.uri.isNullOrBlank()) {
-                                artist.uri?.let { navController.navigate(artistRoute(artist.name, it.substringAfterLast(':'))) }
+                                artist.uri?.let { navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(artist.name, it)) }
                             }
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     ) {
@@ -936,7 +936,7 @@ fun StatsDetailScreen(navController: NavController, mode: String) {
                         }
                         IconButton(
                             onClick = {
-                                artist.uri?.let { navController.navigate(artistRoute(artist.name, it.substringAfterLast(':'))) }
+                                artist.uri?.let { navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(artist.name, it)) }
                             },
                         ) {
                             Icon(Icons.Default.MoreVert, contentDescription = null, tint = StatsSubtle, modifier = Modifier.size(20.dp))

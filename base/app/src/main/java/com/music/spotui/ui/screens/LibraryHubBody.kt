@@ -43,9 +43,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,6 +182,12 @@ internal fun MultiPageLibraryBody(
     var radioLanguages by remember { mutableStateOf(LibraryHubFilters.FALLBACK_RADIO_LANGUAGES) }
     var radioDirectoryResults by remember { mutableStateOf<List<RadioStation>>(emptyList()) }
     var radioDirectoryLoading by remember { mutableStateOf(false) }
+    var radioDirectoryLoadingMore by remember { mutableStateOf(false) }
+    var radioDirectoryHasMore by remember { mutableStateOf(false) }
+    var radioDirectoryOffset by remember { mutableIntStateOf(0) }
+    val pagingScope = rememberCoroutineScope()
+    val vmIsLoadingMore by libraryViewModel.isLoadingMore.collectAsState()
+    val vmHasMore by libraryViewModel.hasMore.collectAsState()
 
     LaunchedEffect(hub.activeSource, hub.expandedRadioCategory) {
         if (hub.activeSource == LibrarySourceTab.RADIO || hub.expandedRadioCategory != null) {
@@ -211,6 +220,9 @@ internal fun MultiPageLibraryBody(
         if (!hasTags && activeQuery.isBlank()) {
             radioDirectoryResults = emptyList()
             radioDirectoryLoading = false
+            radioDirectoryLoadingMore = false
+            radioDirectoryHasMore = false
+            radioDirectoryOffset = 0
             return@LaunchedEffect
         }
         if (activeQuery.isNotBlank()) delay(320)
@@ -222,10 +234,39 @@ internal fun MultiPageLibraryBody(
                 country = hub.selectedRadioCountry,
                 language = hub.selectedRadioLanguage.lowercase(),
                 limit = 24,
+                offset = 0,
             ).stations
         }.getOrDefault(emptyList())
         radioDirectoryResults = fetched
+        radioDirectoryOffset = fetched.size
+        radioDirectoryHasMore = fetched.size >= 24
         radioDirectoryLoading = false
+    }
+
+    fun loadMoreRadio() {
+        val radioFocused = hub.activeSource == LibrarySourceTab.RADIO
+        val activeQuery = if (radioFocused) searchQuery.trim() else ""
+        val hasTags = hub.hasActiveRadioTagFilter
+        if (!hasTags && activeQuery.isBlank()) return
+        if (radioDirectoryLoading || radioDirectoryLoadingMore || !radioDirectoryHasMore) return
+        radioDirectoryLoadingMore = true
+        val nextOffset = radioDirectoryOffset
+        pagingScope.launch {
+            val fetched = runCatching {
+                RadioBrowserApi.search(
+                    query = activeQuery,
+                    tag = hub.selectedRadioGenre.lowercase(),
+                    country = hub.selectedRadioCountry,
+                    language = hub.selectedRadioLanguage.lowercase(),
+                    limit = 24,
+                    offset = nextOffset,
+                ).stations
+            }.getOrDefault(emptyList())
+            radioDirectoryResults = (radioDirectoryResults + fetched).distinctBy { it.stationUuid }
+            radioDirectoryOffset = nextOffset + fetched.size
+            radioDirectoryHasMore = fetched.size >= 24
+            radioDirectoryLoadingMore = false
+        }
     }
 
     // Check YouTube Music sign-in state without blocking UI.
@@ -241,6 +282,7 @@ internal fun MultiPageLibraryBody(
     var stationMenu by remember { mutableStateOf<RadioStation?>(null) }
     var customizeStation by remember { mutableStateOf<RadioStation?>(null) }
     var showAddStream by remember { mutableStateOf(false) }
+    var showAddYtStation by remember { mutableStateOf(false) }
     var showSortSheet by remember { mutableStateOf(false) }
 
     entryMenu?.let { LibraryItemSheet(it, onDismiss = { entryMenu = null }, onChanged = { libraryViewModel.load() }) }
@@ -254,7 +296,8 @@ internal fun MultiPageLibraryBody(
     customizeStation?.let { st ->
         CustomizeRadioCoverSheet(station = st, onDismiss = { customizeStation = null })
     }
-    if (showAddStream) AddCustomStreamDialog { showAddStream = false }
+    if (showAddStream) AddCustomStreamDialog(allowYouTubeLive = false) { showAddStream = false }
+    if (showAddYtStation) AddCustomStreamDialog(youtubeOnly = true) { showAddYtStation = false }
 
     // Reactive read of LibraryOrder.version so sort updates immediately recompose everywhere.
     LibraryOrder.version
@@ -564,9 +607,9 @@ internal fun MultiPageLibraryBody(
         }
     }
 
-    // YouTube items: saved 24/7 YouTube Live stations + any `ytmusic:`/`youtube:` library entries + offline YT downloads.
-    val allSavedStations = (RadioFavoritesStore.list() + RadioCustomStreams.list()).distinctBy { it.stationUuid }
-    val ytLiveStations = allSavedStations.filter { it.isYouTubeLive }
+    // YouTube items: saved 24/7 YouTube Live broadcasts & YTM mix stations + any `ytmusic:`/`youtube:` entries + offline YT downloads.
+    val ytLiveStations = (RadioFavoritesStore.youtubeStationsList() + RadioCustomStreams.youtubeStationsList())
+        .distinctBy { it.stationUuid }
     val ytEntriesFromLibrary = rawServerEntries.filter { e ->
         e.uri.startsWith("ytmusic:", ignoreCase = true) ||
             e.uri.startsWith("ytstream:", ignoreCase = true) ||
@@ -591,38 +634,49 @@ internal fun MultiPageLibraryBody(
         LibraryHubState.defaultSortFor(LibrarySourceTab.YOUTUBE),
         LibraryHubState.availableSortsFor(LibrarySourceTab.YOUTUBE),
     )
+    val sortedYtStations = remember(ytLiveStations, ytSort, searchQuery, offlineOnly) {
+        if (offlineOnly) emptyList() else {
+            val base = LibraryHubFilters.sortRadioStations(ytLiveStations, ytSort)
+            val q = searchQuery.trim()
+            val filtered = if (q.isBlank()) base else base.filter {
+                it.name.contains(q, true) || it.channelName.contains(q, true) || it.tags.any { t -> t.contains(q, true) }
+            }
+            filtered.map { st ->
+                HubDisplayItem.Station(
+                    st,
+                    if (st.isYouTubeLive) SourceBadgeType.YT_LIVE else SourceBadgeType.YTM_STATION,
+                )
+            }
+        }
+    }
     val ytItems = remember(
-        ytLiveStations,
+        sortedYtStations,
         ytEntriesFromLibrary,
         ytDownloads,
         hub.youtubeSubTab,
-        ytSort,
         searchQuery,
         offlineOnly,
     ) {
         val raw: List<HubDisplayItem> = when (hub.youtubeSubTab) {
-            YouTubeSubTab.PLAYLISTS -> {
-                val stations = if (offlineOnly) emptyList() else LibraryHubFilters.sortRadioStations(ytLiveStations, ytSort)
-                    .map { HubDisplayItem.Station(it, SourceBadgeType.YT_LIVE) }
-                val playlists = ytEntriesFromLibrary.filter { it.isPlaylist && (!offlineOnly || OfflineCollections.collections.containsKey(it.uri)) }
-                    .map { HubDisplayItem.Entry(it, SourceBadgeType.YTM_STATION) }
-                stations + playlists
-            }
-            YouTubeSubTab.ARTISTS -> {
-                if (offlineOnly) emptyList() else ytLiveStations
+            YouTubeSubTab.STATIONS -> sortedYtStations
+            YouTubeSubTab.PLAYLISTS -> ytEntriesFromLibrary
+                .filter { it.isPlaylist && (!offlineOnly || OfflineCollections.collections.containsKey(it.uri)) }
+                .map { HubDisplayItem.Entry(it, SourceBadgeType.YTM_STATION) }
+            YouTubeSubTab.ALBUMS -> ytEntriesFromLibrary
+                .filter { it.uri.startsWith("ytmusic:album:", ignoreCase = true) && (!offlineOnly || OfflineCollections.collections.containsKey(it.uri)) }
+                .map { HubDisplayItem.Entry(it, SourceBadgeType.YTM_STATION) }
+            YouTubeSubTab.ARTISTS -> if (offlineOnly) emptyList() else {
+                ytLiveStations
                     .distinctBy { it.channelName.ifBlank { it.name }.lowercase() }
-                    .map { HubDisplayItem.Station(it, SourceBadgeType.YT_LIVE) }
+                    .map { HubDisplayItem.Station(it, if (it.isYouTubeLive) SourceBadgeType.YT_LIVE else SourceBadgeType.YTM_STATION) }
             }
             YouTubeSubTab.SONGS -> {
-                val libSongs = ytEntriesFromLibrary.filterNot { it.isPlaylist }
+                val libSongs = ytEntriesFromLibrary.filterNot { it.isPlaylist || it.uri.startsWith("ytmusic:album:", ignoreCase = true) }
                 (if (offlineOnly) ytDownloads else libSongs + ytDownloads)
                     .distinctBy { it.uri.ifBlank { it.spotifyId } }
                     .map { HubDisplayItem.Entry(it, SourceBadgeType.YTM_STATION) }
             }
-            YouTubeSubTab.SUBS -> {
-                if (offlineOnly) emptyList() else LibraryHubFilters.sortRadioStations(ytLiveStations, ytSort)
-                    .map { HubDisplayItem.Station(it, SourceBadgeType.YT_LIVE) }
-            }
+            YouTubeSubTab.SUBS -> sortedYtStations
             YouTubeSubTab.DOWNLOADS -> ytDownloads.map {
                 HubDisplayItem.Entry(it, SourceBadgeType.YTM_STATION)
             }
@@ -637,8 +691,10 @@ internal fun MultiPageLibraryBody(
         }
     }
 
-    // Live Radio items: saved non-YT radio stations + live directory search results when filtering/searching.
-    val savedRadioStations = allSavedStations.filterNot { it.isYouTubeLive }
+    // Live Radio items: strictly traditional live radio streams (radio-browser.info / custom / SXM).
+    val savedRadioStations = (RadioFavoritesStore.traditionalList() + RadioCustomStreams.traditionalList())
+        .distinctBy { it.stationUuid }
+        .filter(LibraryHubFilters::isTraditionalRadio)
     val radioSort = LibraryOrder.sortForKey(
         LibraryHubState.sortKeyFor(LibrarySourceTab.RADIO),
         LibraryHubState.defaultSortFor(LibrarySourceTab.RADIO),
@@ -664,7 +720,7 @@ internal fun MultiPageLibraryBody(
                 language = hub.selectedRadioLanguage,
             )
             val combined = if (hub.hasActiveRadioTagFilter || (hub.activeSource == LibrarySourceTab.RADIO && searchQuery.isNotBlank())) {
-                (filteredLocal + radioDirectoryResults).distinctBy { it.stationUuid }
+                (filteredLocal + radioDirectoryResults.filter(LibraryHubFilters::isTraditionalRadio)).distinctBy { it.stationUuid }
             } else {
                 filteredLocal
             }
@@ -722,7 +778,9 @@ internal fun MultiPageLibraryBody(
     // Reusable callbacks
     val onOpenEntry: (LibraryEntry) -> Unit = { openLibraryEntry(it, navController) }
     val onEntryMenu: (LibraryEntry) -> Unit = { entryMenu = it }
-    val onOpenArtist: (ArtistsModel) -> Unit = { navController.navigate(artistRoute(it.name, it.id)) }
+    val onOpenArtist: (ArtistsModel) -> Unit = {
+        navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(it.name, it.id))
+    }
     val onPlayStation: (RadioStation) -> Unit = { RadioPlayer.play(it) }
     val onStationMenu: (RadioStation) -> Unit = { stationMenu = it }
 
@@ -743,7 +801,9 @@ internal fun MultiPageLibraryBody(
         SpotifySubTab.DOWNLOADS to stringResource(R.string.aa_lib_sub_downloads),
     )
     val youtubeSubItems = listOf(
+        YouTubeSubTab.STATIONS to stringResource(R.string.aa_yt_live_discovery_chip),
         YouTubeSubTab.PLAYLISTS to stringResource(R.string.library_chip_playlists),
+        YouTubeSubTab.ALBUMS to stringResource(R.string.library_chip_albums),
         YouTubeSubTab.ARTISTS to stringResource(R.string.library_chip_artists),
         YouTubeSubTab.SONGS to stringResource(R.string.library_chip_songs),
         YouTubeSubTab.SUBS to stringResource(R.string.aa_lib_sub_subs),
@@ -771,10 +831,18 @@ internal fun MultiPageLibraryBody(
         AudiobooksSubTab.FINISHED to stringResource(R.string.aa_lib_sub_finished),
     )
 
-    val previewLimit = when (viewMode) {
-        LibraryViewMode.GRID -> 4
-        LibraryViewMode.LIST -> 3
-        LibraryViewMode.COMPACT -> 4
+    // Progressive batch sizes per carousel (no hard item caps; expands automatically on swipe).
+    var spotifyWindow by remember(hub.spotifySubTab, searchQuery, offlineOnly) {
+        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
+    }
+    var ytWindow by remember(hub.youtubeSubTab, searchQuery, offlineOnly) {
+        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
+    }
+    var radioWindow by remember(hub.selectedRadioGenre, hub.selectedRadioCountry, hub.selectedRadioLanguage, searchQuery, offlineOnly) {
+        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
+    }
+    var audioWindow by remember(hub.audiobooksSubTab, searchQuery) {
+        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
     }
 
     PullToRefreshBox(
@@ -811,7 +879,7 @@ internal fun MultiPageLibraryBody(
                                 accent = LibraryHubColors.Spotify,
                                 onSelect = { hub.spotifySubTab = it },
                             )
-                            val shown = spotifyItems.take(previewLimit)
+                            val shown = if (spotifyWindow >= spotifyItems.size) spotifyItems else spotifyItems.take(spotifyWindow)
                             if (shown.isEmpty()) {
                                 HubEmptyHint(
                                     text = if (offlineOnly) stringResource(R.string.aa_filter_empty)
@@ -821,6 +889,16 @@ internal fun MultiPageLibraryBody(
                                 HubItemsSection(
                                     items = shown,
                                     viewMode = viewMode,
+                                    horizontal = true,
+                                    hasMore = spotifyWindow < spotifyItems.size || vmHasMore,
+                                    isLoadingMore = vmIsLoadingMore,
+                                    carouselKey = "sp:${hub.spotifySubTab.name}",
+                                    onLoadMore = {
+                                        if (spotifyWindow < spotifyItems.size) {
+                                            spotifyWindow = CarouselPaging.nextWindowSize(spotifyWindow, spotifyItems.size)
+                                        }
+                                        libraryViewModel.loadMore()
+                                    },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -849,7 +927,7 @@ internal fun MultiPageLibraryBody(
                                 accent = LibraryHubColors.YouTube,
                                 onSelect = { hub.youtubeSubTab = it },
                             )
-                            val shown = ytItems.take(previewLimit)
+                            val shown = if (ytWindow >= ytItems.size) ytItems else ytItems.take(ytWindow)
                             if (shown.isEmpty()) {
                                 HubEmptyActionRow(
                                     text = stringResource(R.string.aa_lib_yt_empty),
@@ -861,6 +939,16 @@ internal fun MultiPageLibraryBody(
                                 HubItemsSection(
                                     items = shown,
                                     viewMode = viewMode,
+                                    horizontal = true,
+                                    hasMore = ytWindow < ytItems.size || vmHasMore,
+                                    isLoadingMore = vmIsLoadingMore,
+                                    carouselKey = "yt:${hub.youtubeSubTab.name}",
+                                    onLoadMore = {
+                                        if (ytWindow < ytItems.size) {
+                                            ytWindow = CarouselPaging.nextWindowSize(ytWindow, ytItems.size)
+                                        }
+                                        libraryViewModel.loadMore()
+                                    },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -918,7 +1006,8 @@ internal fun MultiPageLibraryBody(
                                 onSelectTag = { hub.selectRadioTag(RadioFilterCategory.LANGUAGE, it) },
                                 onClear = { hub.selectedRadioLanguage = "" },
                             )
-                            val shown = radioItems.take(previewLimit)
+                            val shown = if (radioWindow >= radioItems.size) radioItems else radioItems.take(radioWindow)
+                            val radioMore = radioWindow < radioItems.size || (radioDirectoryHasMore && hub.hasActiveRadioTagFilter)
                             if (radioDirectoryLoading && shown.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = LibraryHubColors.Radio, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -934,6 +1023,16 @@ internal fun MultiPageLibraryBody(
                                 HubItemsSection(
                                     items = shown,
                                     viewMode = viewMode,
+                                    horizontal = true,
+                                    hasMore = radioMore,
+                                    isLoadingMore = radioDirectoryLoadingMore,
+                                    carouselKey = "radio:${hub.selectedRadioGenre}:${hub.selectedRadioCountry}:${hub.selectedRadioLanguage}",
+                                    onLoadMore = {
+                                        if (radioWindow < radioItems.size) {
+                                            radioWindow = CarouselPaging.nextWindowSize(radioWindow, radioItems.size)
+                                        }
+                                        loadMoreRadio()
+                                    },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -961,13 +1060,23 @@ internal fun MultiPageLibraryBody(
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        val shown = audiobooksLocalAll.take(previewLimit)
+                        val shown = if (audioWindow >= audiobooksLocalAll.size) audiobooksLocalAll else audiobooksLocalAll.take(audioWindow)
                         if (shown.isEmpty()) {
                             HubEmptyHint(text = stringResource(R.string.library_audiobooks_empty))
                         } else {
                             HubItemsSection(
                                 items = shown,
                                 viewMode = viewMode,
+                                horizontal = true,
+                                hasMore = audioWindow < audiobooksLocalAll.size || vmHasMore,
+                                isLoadingMore = vmIsLoadingMore,
+                                carouselKey = "audio:${hub.audiobooksSubTab.name}",
+                                onLoadMore = {
+                                    if (audioWindow < audiobooksLocalAll.size) {
+                                        audioWindow = CarouselPaging.nextWindowSize(audioWindow, audiobooksLocalAll.size)
+                                    }
+                                    libraryViewModel.loadMore()
+                                },
                                 onOpenEntry = onOpenEntry,
                                 onEntryMenu = onEntryMenu,
                                 onOpenArtist = onOpenArtist,
@@ -980,6 +1089,22 @@ internal fun MultiPageLibraryBody(
             }
         } else {
             // ── Dedicated Full-Page Per-Source Drill-Downs ──
+            val detailNearEnd by remember(detailListState, hub.activeSource, radioDirectoryHasMore, vmHasMore, radioDirectoryLoadingMore, vmIsLoadingMore) {
+                androidx.compose.runtime.derivedStateOf {
+                    val info = detailListState.layoutInfo
+                    val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    val total = info.totalItemsCount
+                    total > 0 && last >= total - 1
+                }
+            }
+            LaunchedEffect(detailNearEnd, hub.activeSource) {
+                if (!detailNearEnd) return@LaunchedEffect
+                if (hub.activeSource == LibrarySourceTab.RADIO) {
+                    loadMoreRadio()
+                } else {
+                    libraryViewModel.loadMore()
+                }
+            }
             LazyColumn(
                 state = detailListState,
                 contentPadding = PaddingValues(top = 6.dp, bottom = bottomBarsSpace()),
@@ -1053,6 +1178,24 @@ internal fun MultiPageLibraryBody(
                                 accent = LibraryHubColors.YouTube,
                                 onSelect = { hub.youtubeSubTab = it },
                             )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(LibraryHubColors.YouTube.copy(alpha = 0.16f))
+                                        .border(1.dp, LibraryHubColors.YouTube.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                        .pressable(0.95f) { showAddYtStation = true }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = LibraryHubColors.YouTube, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(stringResource(R.string.aa_yt_add_live_station), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                             if (!ytSignedIn) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1077,10 +1220,36 @@ internal fun MultiPageLibraryBody(
                                 }
                             }
                         }
+                        if (hub.youtubeSubTab != YouTubeSubTab.STATIONS && sortedYtStations.isNotEmpty()) {
+                            item(key = "detail:youtube:stations_shelf") {
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.aa_yt_live_discovery_chip),
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                    )
+                                    HubItemsSection(
+                                        items = sortedYtStations,
+                                        viewMode = viewMode,
+                                        onOpenEntry = onOpenEntry,
+                                        onEntryMenu = onEntryMenu,
+                                        onOpenArtist = onOpenArtist,
+                                        onPlayStation = onPlayStation,
+                                        onStationMenu = onStationMenu,
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                            }
+                        }
                         item(key = "detail:youtube:items") {
                             if (ytItems.isEmpty()) {
                                 HubEmptyActionRow(
-                                    text = stringResource(R.string.aa_lib_yt_empty),
+                                    text = stringResource(
+                                        if (hub.youtubeSubTab == YouTubeSubTab.STATIONS) R.string.aa_yt_live_stations_empty
+                                        else R.string.aa_lib_yt_empty,
+                                    ),
                                     ctaLabel = stringResource(R.string.aa_lib_yt_search_cta),
                                     accent = LibraryHubColors.YouTube,
                                     onCta = { navController.navigate(Routes.Search.route) },
@@ -1193,6 +1362,9 @@ internal fun MultiPageLibraryBody(
                                 HubItemsSection(
                                     items = radioItems,
                                     viewMode = viewMode,
+                                    hasMore = radioDirectoryHasMore,
+                                    isLoadingMore = radioDirectoryLoadingMore,
+                                    onLoadMore = { loadMoreRadio() },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,

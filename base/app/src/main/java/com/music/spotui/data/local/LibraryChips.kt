@@ -15,7 +15,23 @@ object LibraryChips {
 
     fun isAudiobook(entry: LibraryEntry): Boolean = SpokenWordClassifier.isAudiobook(entry)
 
-    fun isRadio(entry: LibraryEntry): Boolean = SpokenWordClassifier.isRadio(entry)
+    /** True for YouTube Live broadcasts and YouTube Music station/mix entries (strictly YouTube, never Radio). */
+    fun isYouTubeStation(entry: LibraryEntry): Boolean {
+        val id = entry.spotifyId.trim()
+        val u = entry.uri.trim()
+        return id.startsWith("ytlive-", ignoreCase = true) ||
+            id.startsWith("ytstation-", ignoreCase = true) ||
+            u.startsWith("ytlive://", ignoreCase = true) ||
+            u.startsWith("ytplaylist://", ignoreCase = true) ||
+            u.startsWith("ytmusic:", ignoreCase = true) ||
+            u.startsWith("ytstream:", ignoreCase = true) ||
+            u.startsWith("audioaura:yt:", ignoreCase = true) ||
+            u.startsWith("youtube:", ignoreCase = true)
+    }
+
+    /** True strictly for traditional live radio entries (never YouTube Live or YTM mix stations). */
+    fun isRadio(entry: LibraryEntry): Boolean =
+        !isYouTubeStation(entry) && SpokenWordClassifier.isRadio(entry)
 
     /** Filters backed by the selected account's implemented library reads. */
     fun supported(chip: LibraryChip, podcasts: Boolean): Boolean =
@@ -67,6 +83,7 @@ object LibraryChips {
             }
             LibraryChip.RADIO -> {
                 val combined = (radioEntries + entries.filter(::isRadio))
+                    .filterNot(::isYouTubeStation)
                     .distinctBy { it.uri.ifBlank { it.spotifyId } }
                 combined to emptyList()
             }

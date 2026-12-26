@@ -626,7 +626,7 @@ fun SumUpLibraryScreen(
             items(followedArtists) { artist ->
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.pressable(0.96f) { navController.navigate(artistRoute(artist.name, artist.id)) }
+                    modifier = Modifier.pressable(0.96f) { navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(artist.name, artist.id)) }
                         .fillMaxWidth()
                         .padding(20.dp, 6.dp)
                         
@@ -955,7 +955,7 @@ fun LibraryGridScreen(
             items(followedArtists) { artist ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.pressable(0.96f) { navController.navigate(artistRoute(artist.name, artist.id)) }
+                    modifier = Modifier.pressable(0.96f) { navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(artist.name, artist.id)) }
                 ) {
                     GlideImage(
                         modifier = Modifier

@@ -246,25 +246,11 @@ class SearchViewModel constructor(
     private val _audiobookLoadingMore = MutableStateFlow(false)
     val audiobookLoadingMore: StateFlow<Boolean> = _audiobookLoadingMore
 
-    /** When true in Radio search mode, filters discovery to 24/7 YouTube Live broadcasts. */
-    var radioLiveStationsOnly by androidx.compose.runtime.mutableStateOf(false)
-        private set
-
-    fun toggleRadioLiveStationsOnly() {
-        radioLiveStationsOnly = !radioLiveStationsOnly
-        if (source == SearchSource.Radio && query.isNotBlank()) {
-            runSearch(query, immediate = true)
-        }
-    }
-
-    internal var ytLiveSearchProvider: suspend (String) -> List<RadioStation> = { trimmed ->
-        com.music.spotui.radio.YouTubeLiveStations.searchLiveStations(trimmed, limit = 25)
-    }
-
     internal var radioSearchProvider: suspend (String) -> List<RadioStation> = { trimmed ->
         val uuid = RadioBrowserApi.asStationUuid(trimmed)
         val byUuid = uuid?.let { RadioBrowserApi.byUuid(it).stations.takeIf { hits -> hits.isNotEmpty() } }
-        byUuid ?: RadioBrowserApi.search(query = trimmed, limit = 40).stations
+        (byUuid ?: RadioBrowserApi.search(query = trimmed, limit = 40).stations)
+            .filter(RadioBrowserApi::isTraditionalRadio)
     }
 
     internal var localAudiobooksProvider: suspend () -> List<LocalAudiobook> = {
@@ -348,9 +334,10 @@ class SearchViewModel constructor(
             _songs.value = Response.Loading()
         }
         filter = when {
-            newSource == SearchSource.Spotify && filter == SearchFilter.Videos -> SearchFilter.Top
+            newSource == SearchSource.Spotify && (filter == SearchFilter.Videos || filter == SearchFilter.Stations) -> SearchFilter.Top
             newSource == SearchSource.YouTube && filter !in setOf(
                 SearchFilter.Top,
+                SearchFilter.Stations,
                 SearchFilter.Songs,
                 SearchFilter.Artists,
                 SearchFilter.Videos,
@@ -508,11 +495,7 @@ class SearchViewModel constructor(
         radioSearchJob = viewModelScope.launch(Dispatchers.IO) {
             if (!immediate) delay(280)
             val hits = runCatching {
-                if (radioLiveStationsOnly) {
-                    ytLiveSearchProvider(q)
-                } else {
-                    radioSearchProvider(q)
-                }
+                radioSearchProvider(q).filter(RadioBrowserApi::isTraditionalRadio)
             }.getOrElse {
                 if (searchGeneration.get() == gen) {
                     _radioLoading.value = false

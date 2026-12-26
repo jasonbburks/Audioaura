@@ -143,15 +143,19 @@ object RadioBrowserApi {
         language: String = "",
         limit: Int = 40,
         order: String = "votes",
+        offset: Int = 0,
     ): RadioResults = withContext(Dispatchers.IO) {
+        val safeOffset = offset.coerceAtLeast(0)
         val params = buildString {
             append("hidebroken=true&limit=${limit * 2}&order=${enc(order)}&reverse=true")
+            if (safeOffset > 0) append("&offset=$safeOffset")
             if (query.isNotBlank()) append("&name=${enc(query)}")
             if (tag.isNotBlank()) append("&tag=${enc(tag)}")
             if (country.isNotBlank()) append("&country=${enc(country)}")
             if (language.isNotBlank()) append("&language=${enc(language)}")
         }
         results(getArray("/json/stations/search?$params"), limit)
+            .let { res -> res.copy(stations = res.stations.filter(::isTraditionalRadio)) }
     }
 
     /**
@@ -273,8 +277,24 @@ object RadioBrowserApi {
     internal fun looksHls(streamUrl: String): Boolean =
         runCatching { java.net.URI(streamUrl.trim()).path.orEmpty() }.getOrDefault("").endsWith(".m3u8", ignoreCase = true)
 
-    /** The directory's station list, without the ones [playable] turns down. */
-    internal fun stations(array: JsonArray): List<RadioStation> = array.mapNotNull(::station)
+    /**
+     * Strict boundary helper: returns true only for traditional live radio streams
+     * (radio-browser.info, custom HTTP/HLS audio streams, SXM), never YouTube Live
+     * broadcasts or YouTube Music mix/playlist stations.
+     */
+    fun isTraditionalRadio(station: RadioStation): Boolean {
+        if (station.isYouTubeLive || station.source == RadioSource.YOUTUBE) return false
+        val id = station.stationUuid.trim()
+        val url = station.streamUrl.trim()
+        return !id.startsWith(YouTubeLiveStations.ID_PREFIX, ignoreCase = true) &&
+            !id.startsWith("ytstation-", ignoreCase = true) &&
+            !url.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX, ignoreCase = true) &&
+            !url.startsWith("ytplaylist://", ignoreCase = true)
+    }
+
+    /** The directory's station list, without the ones [playable] turns down or non-radio YouTube items. */
+    internal fun stations(array: JsonArray): List<RadioStation> =
+        array.mapNotNull(::station).filter(::isTraditionalRadio)
 
     /** [array]'s first [limit] playable stations, and how many it holds that the app cannot play. */
     internal fun results(array: JsonArray, limit: Int): RadioResults {

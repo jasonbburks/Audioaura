@@ -406,7 +406,14 @@ fun LocalFilesScreen(navController: NavController) {
                             }
                         } else {
                             items(shown, key = { "artist:${it.key}" }) { artist ->
-                                LocalArtistRow(artist) { navController.navigate(localArtistRoute(artist.key)) }
+                                LocalArtistRow(artist) {
+                                    navController.navigate(
+                                        com.music.spotui.ui.navigation.artistRoute(
+                                            artistName = artist.name,
+                                            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.LOCAL,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }

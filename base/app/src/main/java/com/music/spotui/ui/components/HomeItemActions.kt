@@ -45,7 +45,13 @@ internal fun onHomeItemClick(navController: NavController, item: HomeItem) {
     when (item) {
         is HomeItem.Song -> SongPlayer.playSong(item.song.url)
         is HomeItem.Album -> navController.navigate(albumRoute(item.name, item.artists.ifBlank { item.subtitle }, item.id))
-        is HomeItem.Artist -> navController.navigate(artistRoute(item.name, item.id))
+        is HomeItem.Artist -> navController.navigate(
+            artistRoute(
+                artistName = item.name,
+                spotifyArtistId = item.id,
+                initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY,
+            ),
+        )
         is HomeItem.Show ->
             if (item.isEpisode) SongPlayer.playSong(if (item.uri.startsWith("spotify:chapter:")) "chapter:${item.id}" else "episode:${item.id}")
             else navController.navigate(showRoute(item.uri.ifBlank { item.id }, item.name))

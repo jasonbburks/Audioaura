@@ -43,6 +43,8 @@ import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Brush
@@ -1088,6 +1090,71 @@ fun SettingsScreen(
             }
             if (tab == TAB_LOOK) {
             Section(R.string.settings_section_display)
+            var videoBackdropExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+            SettingsCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { videoBackdropExpanded = !videoBackdropExpanded }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = stringResource(R.string.aa_video_backdrop_section),
+                            color = AppText,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = stringResource(R.string.aa_video_backdrop_section_detail),
+                            color = AppMuted,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (videoBackdropExpanded) {
+                            androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = AppMuted,
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(visible = videoBackdropExpanded) {
+                    Column {
+                        SettingsCardDivider()
+                        OptionRow(
+                            label = stringResource(R.string.aa_behind_artwork_title),
+                            detail = stringResource(R.string.aa_behind_artwork_detail),
+                            checked = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenArtwork,
+                            onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setBehindScreenArtwork(ctx, it) },
+                        )
+                        SettingsCardDivider()
+                        val behindVideoOn = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo
+                        OptionRow(
+                            label = stringResource(R.string.aa_behind_video_title),
+                            detail = stringResource(R.string.aa_behind_video_detail),
+                            checked = behindVideoOn,
+                            onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setBehindScreenVideo(ctx, it) },
+                        )
+                        SettingsCardDivider()
+                        Box(Modifier.padding(start = 16.dp)) {
+                            OptionRow(
+                                label = stringResource(R.string.aa_auto_pip_title),
+                                detail = stringResource(R.string.aa_auto_pip_detail),
+                                checked = com.music.spotui.data.preferences.VideoBackdropPrefs.autoPipOnLeave && behindVideoOn,
+                                enabled = behindVideoOn,
+                                onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setAutoPipOnLeave(ctx, it) },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             SettingsCard {
                 OptionRow(
                     label = stringResource(R.string.settings_item_canvas_title),
@@ -1281,6 +1348,21 @@ fun SettingsScreen(
                             ctx.startActivity(
                                 android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(repoUrl))
                                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = "Based on SimpMusic by maxrave-dev",
+                    detail = "https://github.com/maxrave-dev/SimpMusic (GPL-3.0)",
+                    onClick = {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://github.com/maxrave-dev/SimpMusic"),
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
                             )
                         }
                     },

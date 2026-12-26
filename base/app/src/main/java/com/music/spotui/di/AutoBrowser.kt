@@ -232,8 +232,8 @@ object AutoBrowser {
 
     private suspend fun radioTab(context: Context): List<MediaItem> {
         val out = ArrayList<MediaItem>()
-        val customs = RadioCustomStreams.list()
-        val favs = RadioFavoritesStore.list()
+        val customs = RadioCustomStreams.traditionalList()
+        val favs = RadioFavoritesStore.traditionalList()
         val customGroup = context.getString(R.string.aa_radio_custom_section)
         val favGroup = context.getString(R.string.aa_group_live_radio)
         customs.forEach { out += radioStationItem(context, it, group = customGroup, grid = true) }

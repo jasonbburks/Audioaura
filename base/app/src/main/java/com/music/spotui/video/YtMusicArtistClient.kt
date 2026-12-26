@@ -38,6 +38,25 @@ data class YouTubeTrackItem(
     val isVideo: Boolean = false,
 )
 
+data class YouTubeAlbumItem(
+    val browseId: String,
+    val title: String,
+    val artist: String = "",
+    val year: String = "",
+    val thumbnailUrl: String = "",
+    val playlistId: String = "",
+    val isSingle: Boolean = false,
+)
+
+data class YouTubeArtistStation(
+    val title: String,
+    val playlistId: String?,
+    val seedVideoId: String? = null,
+    val browseId: String = "",
+    val thumbnailUrl: String = "",
+    val subtitle: String = "YouTube Music",
+)
+
 data class YouTubeArtistBundle(
     val browseId: String,
     val name: String,
@@ -46,6 +65,9 @@ data class YouTubeArtistBundle(
     val stationTracks: List<YouTubeTrackItem> = emptyList(),
     val videos: List<YouTubeTrackItem> = emptyList(),
     val radioContinuationToken: String? = null,
+    val topSongs: List<YouTubeTrackItem> = emptyList(),
+    val albums: List<YouTubeAlbumItem> = emptyList(),
+    val stations: List<YouTubeArtistStation> = emptyList(),
 )
 
 data class YouTubeStationPage(
@@ -82,6 +104,7 @@ object YtMusicArtistClient {
     private val BADGE_WORDS = setOf("song", "video", "single", "ep", "album", "playlist", "podcast", "episode", "•", "-", "|", "·")
 
     @Volatile var customAuthCookies: String? = null
+    @Volatile var customVisitorData: String? = null
     @Volatile var customAuthHeaders: Map<String, String> = emptyMap()
 
     enum class ClientProfile(val clientName: String, val clientVersion: String, val userAgent: String) {
@@ -102,7 +125,8 @@ object YtMusicArtistClient {
     private val artistCache = SingleFlightCache<String, YouTubeArtistBundle>(24, 10 * 60_000L)
 
     suspend fun searchArtists(query: String, limit: Int = 10): List<YouTubeArtistRef> = withContext(Dispatchers.IO) {
-        searchArtistsInternal(query, limit)
+        val adapterHits = runCatching { SimpMusicYouTubeAdapter.searchArtists(query, limit) }.getOrDefault(emptyList())
+        if (adapterHits.isNotEmpty()) adapterHits else searchArtistsInternal(query, limit)
     }
 
     private fun searchArtistsInternal(query: String, limit: Int = 10): List<YouTubeArtistRef> {
@@ -201,6 +225,11 @@ object YtMusicArtistClient {
     suspend fun loadArtistBundle(artistName: String, knownId: String = ""): YouTubeArtistBundle? = withContext(Dispatchers.IO) {
         val cleanId = knownId.removePrefix("ytmusic:artist:").trim()
         val key = "${cleanId.ifBlank { norm(artistName) }}|${Locale.getDefault().toLanguageTag()}"
+        val adapterBundle = runCatching { SimpMusicYouTubeAdapter.loadArtistBundle(artistName, knownId) }.getOrNull()
+            ?.takeIf { it.browseId.isNotBlank() || it.stationTracks.isNotEmpty() || it.videos.isNotEmpty() }
+        if (adapterBundle != null) {
+            return@withContext artistCache.get(key) { adapterBundle }
+        }
         artistCache.get(key) {
             val resolved = resolveArtistInternal(artistName, knownId) ?: return@get YouTubeArtistBundle("", artistName)
             val browseRaw = runCatching {
@@ -257,16 +286,41 @@ object YtMusicArtistClient {
             val stationTracks = stationPage?.tracks.orEmpty()
 
             val mergedStation = if (stationTracks.isNotEmpty()) stationTracks else parsed?.topSongs.orEmpty()
+            val finalName = parsed?.name?.ifBlank { resolved.name } ?: resolved.name
+            val finalThumb = parsed?.thumbnailUrl?.ifBlank { resolved.thumbnailUrl } ?: resolved.thumbnailUrl
+            val finalRadioId = stationPage?.playlistId?.takeIf { it.isNotBlank() } ?: radioPlaylistId
+            val stations = LinkedHashMap<String, YouTubeArtistStation>()
+            if (!finalRadioId.isNullOrBlank() || !seedVideoId.isNullOrBlank()) {
+                val primaryKey = finalRadioId ?: "seed:$seedVideoId"
+                stations[primaryKey] = YouTubeArtistStation(
+                    title = if (finalName.isNotBlank()) "$finalName Station" else "Artist Station",
+                    playlistId = finalRadioId,
+                    seedVideoId = seedVideoId,
+                    browseId = resolved.browseId,
+                    thumbnailUrl = finalThumb,
+                    subtitle = "YouTube Music • Artist Radio",
+                )
+            }
+            parsed?.stations?.forEach { st ->
+                val key = st.playlistId?.takeIf { it.isNotBlank() } ?: st.title.lowercase(Locale.ROOT)
+                stations.putIfAbsent(key, st)
+            }
             YouTubeArtistBundle(
                 browseId = resolved.browseId,
-                name = parsed?.name?.ifBlank { resolved.name } ?: resolved.name,
-                thumbnailUrl = parsed?.thumbnailUrl?.ifBlank { resolved.thumbnailUrl } ?: resolved.thumbnailUrl,
-                radioPlaylistId = stationPage?.playlistId?.takeIf { it.isNotBlank() } ?: radioPlaylistId,
+                name = finalName,
+                thumbnailUrl = finalThumb,
+                radioPlaylistId = finalRadioId,
                 stationTracks = mergedStation,
                 videos = videos.values.toList(),
                 radioContinuationToken = stationPage?.continuationToken,
+                topSongs = parsed?.topSongs?.takeIf { it.isNotEmpty() } ?: mergedStation.take(10),
+                albums = parsed?.albums.orEmpty(),
+                stations = stations.values.toList(),
             )
-        }.takeIf { it.browseId.isNotBlank() || it.stationTracks.isNotEmpty() || it.videos.isNotEmpty() }
+        }.takeIf {
+            it.browseId.isNotBlank() || it.stationTracks.isNotEmpty() ||
+                it.videos.isNotEmpty() || it.topSongs.isNotEmpty() || it.albums.isNotEmpty()
+        }
     }
 
     suspend fun loadStationTracks(
@@ -283,6 +337,17 @@ object YtMusicArtistClient {
         continuation: String? = null,
         excludeVideoIds: Set<String> = emptySet(),
     ): Result<YouTubeStationPage> = withContext(Dispatchers.IO) {
+        val adapterResult = runCatching {
+            SimpMusicYouTubeAdapter.fetchStationNext(
+                videoId = videoId,
+                playlistId = playlistId,
+                continuation = continuation,
+                excludeVideoIds = excludeVideoIds,
+            )
+        }.getOrNull()
+        if (adapterResult != null && adapterResult.isSuccess && adapterResult.getOrNull()?.tracks?.isNotEmpty() == true) {
+            return@withContext adapterResult
+        }
         fetchStationPageInternal(
             videoId = videoId,
             playlistId = playlistId,
@@ -401,6 +466,10 @@ object YtMusicArtistClient {
         videoId: String,
         profile: ClientProfile = ClientProfile.ANDROID_MUSIC,
     ): List<PlayerAudioStream> = withContext(Dispatchers.IO) {
+        val adapterStreams = runCatching { SimpMusicYouTubeAdapter.resolveStream(videoId)?.audioStreams }
+            .getOrNull()
+            .orEmpty()
+        if (adapterStreams.isNotEmpty()) return@withContext adapterStreams
         val loc = Locale.getDefault()
         val body = JSONObject().put(
             "context", JSONObject().put(
@@ -523,6 +592,8 @@ object YtMusicArtistClient {
         val inlineVideos: List<YouTubeTrackItem>,
         val videosBrowseId: String?,
         val videosBrowseParams: String?,
+        val albums: List<YouTubeAlbumItem> = emptyList(),
+        val stations: List<YouTubeArtistStation> = emptyList(),
     )
 
     internal fun parseArtistBrowse(json: String, browseId: String, fallbackName: String): ParsedArtistBrowse? {
@@ -549,6 +620,8 @@ object YtMusicArtistClient {
 
         val topSongs = ArrayList<YouTubeTrackItem>()
         val inlineVideos = ArrayList<YouTubeTrackItem>()
+        val albums = LinkedHashMap<String, YouTubeAlbumItem>()
+        val stations = LinkedHashMap<String, YouTubeArtistStation>()
         var videosBrowseId: String? = null
         var videosBrowseParams: String? = null
 
@@ -566,6 +639,8 @@ object YtMusicArtistClient {
             val lower = shelfTitle.lowercase(Locale.ROOT)
             val isVideosShelf = lower.contains("video")
             val isSongsShelf = lower.contains("song") || lower.contains("top")
+            val isAlbumsShelf = lower.contains("album") || lower.contains("single") || lower.contains("ep") || lower.contains("release")
+            val isPlaylistShelf = lower.contains("playlist") || lower.contains("station") || lower.contains("radio") || lower.contains("mix")
 
             if (isVideosShelf && videosBrowseId == null) {
                 val moreEp = shelf.optJSONObject("header")
@@ -587,6 +662,68 @@ object YtMusicArtistClient {
                 val row = contents.optJSONObject(i) ?: continue
                 val listItem = row.optJSONObject("musicResponsiveListItemRenderer")
                 val twoRow = row.optJSONObject("musicTwoRowItemRenderer")
+                if (twoRow != null) {
+                    val navEp = twoRow.optJSONObject("navigationEndpoint")
+                    val bEp = navEp?.optJSONObject("browseEndpoint")
+                    val itemBrowseId = bEp?.optString("browseId").orEmpty()
+                    val pageType = bEp?.optJSONObject("browseEndpointContextSupportedConfigs")
+                        ?.optJSONObject("browseEndpointContextMusicConfig")
+                        ?.optString("pageType")
+                        .orEmpty()
+                    val itemTitle = twoRow.optJSONObject("title")?.let(::runsText)?.trim().orEmpty()
+                    val itemSub = twoRow.optJSONObject("subtitle")?.let(::runsText)?.trim().orEmpty()
+                    val itemThumb = extractThumb(twoRow.optJSONObject("thumbnailRenderer"))
+                    val overlayPl = twoRow.optJSONObject("thumbnailOverlay")
+                        ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                        ?.optJSONObject("content")
+                        ?.optJSONObject("musicPlayButtonRenderer")
+                        ?.optJSONObject("playNavigationEndpoint")
+                        ?.let(::extractWatchPlaylistId)
+                        ?: extractWatchPlaylistId(navEp)
+
+                    val isAlbum = isAlbumsShelf && (itemBrowseId.startsWith("MPREb") || pageType == "MUSIC_PAGE_TYPE_ALBUM")
+                    if (isAlbum && itemTitle.isNotBlank()) {
+                        val year = Regex("""\b(19|20)\d{2}\b""").find(itemSub)?.value.orEmpty()
+                        val isSingle = itemSub.contains("single", ignoreCase = true) || lower.contains("single")
+                        albums.putIfAbsent(
+                            itemBrowseId,
+                            YouTubeAlbumItem(
+                                browseId = itemBrowseId,
+                                title = itemTitle,
+                                artist = name,
+                                year = year,
+                                thumbnailUrl = itemThumb,
+                                playlistId = overlayPl.orEmpty(),
+                                isSingle = isSingle,
+                            ),
+                        )
+                        continue
+                    }
+
+                    val isStation = !overlayPl.isNullOrBlank() && (
+                        overlayPl.startsWith("RD") ||
+                            (isPlaylistShelf && (
+                                itemTitle.contains("radio", ignoreCase = true) ||
+                                    itemTitle.contains("station", ignoreCase = true) ||
+                                    itemTitle.contains("mix", ignoreCase = true) ||
+                                    itemTitle.contains("essentials", ignoreCase = true)
+                                ))
+                        )
+                    if (isStation && itemTitle.isNotBlank()) {
+                        stations.putIfAbsent(
+                            overlayPl,
+                            YouTubeArtistStation(
+                                title = itemTitle,
+                                playlistId = overlayPl,
+                                browseId = itemBrowseId,
+                                thumbnailUrl = itemThumb,
+                                subtitle = itemSub.ifBlank { "YouTube Music" },
+                            ),
+                        )
+                        continue
+                    }
+                }
+
                 val parsed = when {
                     listItem != null -> parseResponsiveTrackItem(listItem, defaultArtist = name, forceVideo = isVideosShelf)
                     twoRow != null -> parseTwoRowTrackItem(twoRow, defaultArtist = name, forceVideo = isVideosShelf)
@@ -610,6 +747,8 @@ object YtMusicArtistClient {
             inlineVideos = inlineVideos.distinctBy { it.videoId },
             videosBrowseId = videosBrowseId,
             videosBrowseParams = videosBrowseParams,
+            albums = albums.values.toList(),
+            stations = stations.values.toList(),
         )
     }
 

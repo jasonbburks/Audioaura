@@ -126,7 +126,7 @@ fun App() {
                 } else when (uri.split(':')[1]) {
                     "playlist" -> com.music.spotui.ui.navigation.playlistRoute(id)
                     "album" -> com.music.spotui.ui.navigation.albumRoute("", "", id)
-                    "artist" -> com.music.spotui.ui.navigation.artistRoute("artist", id)
+                    "artist" -> com.music.spotui.ui.navigation.artistRouteFromRef("artist", uri)
                     else -> com.music.spotui.ui.navigation.showRoute(uri)
                 },
             )
@@ -146,9 +146,18 @@ fun App() {
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
           // The wallpaper (Settings > Wallpaper): under the pages.
           com.music.spotui.ui.components.WallpaperLayer()
-          // Restrained Liquid Glass artwork-reactive mesh backdrop (auto-throttled when hot).
-          if (!com.music.spotui.data.preferences.WallpaperPref.active) {
-              com.music.spotui.ui.components.LiquidGlassBackdrop()
+          // Universal behind-screen artwork (all sources) behind the Liquid Glass UI, falling back
+          // to the ambient mesh backdrop when artwork backdrop is turned off or no art is active.
+          if (!com.music.spotui.data.preferences.WallpaperPref.active &&
+              com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+          ) {
+              com.music.spotui.ui.components.NowPlayingBackdrop(
+                  scrimTopAlpha = 0.72f,
+                  scrimMidAlpha = 0.78f,
+                  scrimBottomAlpha = 0.90f,
+                  blurDp = 22.dp,
+                  fallbackContent = { com.music.spotui.ui.components.LiquidGlassBackdrop() },
+              )
           }
           // Colours that follow the wallpaper: made again when what was kept is not for the wallpaper that is set.
           val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext

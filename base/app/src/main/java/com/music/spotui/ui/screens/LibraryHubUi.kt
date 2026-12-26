@@ -13,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +24,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed as lazyRowItemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,10 +46,13 @@ import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -756,7 +767,16 @@ internal sealed class HubDisplayItem(val key: String) {
     ) : HubDisplayItem("s:${station.stationUuid}")
 }
 
-/** Renders any list of [HubDisplayItem]s in the single global [LibraryViewMode]. */
+/**
+ * Renders any list of [HubDisplayItem]s in the single global [LibraryViewMode].
+ *
+ * When [horizontal] is `true` (used across all stacked hubs on `All`), every layout mode
+ * scrolls continuously horizontally with lookahead pagination (`derivedStateOf` within 3 items
+ * of the end) and a subtle trailing spinner while fetching the next batch:
+ * - **GRID:** 1- or 2-row `LazyHorizontalGrid` of square rounded cards.
+ * - **LIST:** Swipeable column pages of 3 stacked comfortable rows inside a `LazyRow`.
+ * - **COMPACT:** Dense swipeable column pages of 4 stacked compact rows inside a `LazyRow`.
+ */
 @Composable
 internal fun HubItemsSection(
     items: List<HubDisplayItem>,
@@ -767,7 +787,171 @@ internal fun HubItemsSection(
     onPlayStation: (RadioStation) -> Unit,
     onStationMenu: (RadioStation) -> Unit,
     modifier: Modifier = Modifier,
+    horizontal: Boolean = false,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: (() -> Unit)? = null,
+    carouselKey: String = "hub",
 ) {
+    if (horizontal) {
+        when (viewMode) {
+            LibraryViewMode.GRID -> {
+                val rowCount = if (items.size > 4) 2 else 1
+                val gridHeight = if (rowCount == 2) 276.dp else 138.dp
+                val gridState = rememberLazyGridState()
+                val shouldLoad by remember(gridState, items.size, hasMore, isLoadingMore) {
+                    derivedStateOf {
+                        val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        CarouselPaging.shouldLoadMore(
+                            lastVisibleItemIndex = last,
+                            totalItems = items.size,
+                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                            hasMore = hasMore,
+                            isLoadingMore = isLoadingMore,
+                        )
+                    }
+                }
+                LaunchedEffect(shouldLoad, items.size) {
+                    if (shouldLoad) onLoadMore?.invoke()
+                }
+                LazyHorizontalGrid(
+                    rows = GridCells.Fixed(rowCount),
+                    state = gridState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = modifier.fillMaxWidth().height(gridHeight),
+                ) {
+                    gridItems(items, key = { "$carouselKey:g:${it.key}" }) { item ->
+                        HubBlockyTile(
+                            item = item,
+                            modifier = Modifier.width(104.dp),
+                            onOpenEntry = onOpenEntry,
+                            onEntryMenu = onEntryMenu,
+                            onOpenArtist = onOpenArtist,
+                            onPlayStation = onPlayStation,
+                            onStationMenu = onStationMenu,
+                        )
+                    }
+                    if (isLoadingMore) {
+                        item(key = "$carouselKey:g:loading") {
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(118.dp))
+                        }
+                    }
+                }
+            }
+
+            LibraryViewMode.LIST -> {
+                val columns = remember(items) {
+                    CarouselPaging.chunkIntoColumns(items, CarouselPaging.LIST_ROWS_PER_COLUMN)
+                }
+                val listState = rememberLazyListState()
+                val shouldLoad by remember(listState, items.size, hasMore, isLoadingMore) {
+                    derivedStateOf {
+                        val lastCol = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        val flat = CarouselPaging.lastVisibleFlatIndexForColumns(
+                            lastVisibleColumnIndex = lastCol,
+                            rowsPerColumn = CarouselPaging.LIST_ROWS_PER_COLUMN,
+                            totalItems = items.size,
+                        )
+                        CarouselPaging.shouldLoadMore(
+                            lastVisibleItemIndex = flat,
+                            totalItems = items.size,
+                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                            hasMore = hasMore,
+                            isLoadingMore = isLoadingMore,
+                        )
+                    }
+                }
+                LaunchedEffect(shouldLoad, items.size) {
+                    if (shouldLoad) onLoadMore?.invoke()
+                }
+                LazyRow(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = modifier.fillMaxWidth(),
+                ) {
+                    lazyRowItemsIndexed(columns, key = { idx, col -> "$carouselKey:l:$idx:${col.firstOrNull()?.key.orEmpty()}" }) { _, colItems ->
+                        Column(modifier = Modifier.width(304.dp)) {
+                            colItems.forEach { item ->
+                                HubListRow(
+                                    item = item,
+                                    compact = false,
+                                    onOpenEntry = onOpenEntry,
+                                    onEntryMenu = onEntryMenu,
+                                    onOpenArtist = onOpenArtist,
+                                    onPlayStation = onPlayStation,
+                                    onStationMenu = onStationMenu,
+                                )
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        item(key = "$carouselKey:l:loading") {
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(180.dp))
+                        }
+                    }
+                }
+            }
+
+            LibraryViewMode.COMPACT -> {
+                val columns = remember(items) {
+                    CarouselPaging.chunkIntoColumns(items, CarouselPaging.COMPACT_ROWS_PER_COLUMN)
+                }
+                val listState = rememberLazyListState()
+                val shouldLoad by remember(listState, items.size, hasMore, isLoadingMore) {
+                    derivedStateOf {
+                        val lastCol = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        val flat = CarouselPaging.lastVisibleFlatIndexForColumns(
+                            lastVisibleColumnIndex = lastCol,
+                            rowsPerColumn = CarouselPaging.COMPACT_ROWS_PER_COLUMN,
+                            totalItems = items.size,
+                        )
+                        CarouselPaging.shouldLoadMore(
+                            lastVisibleItemIndex = flat,
+                            totalItems = items.size,
+                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                            hasMore = hasMore,
+                            isLoadingMore = isLoadingMore,
+                        )
+                    }
+                }
+                LaunchedEffect(shouldLoad, items.size) {
+                    if (shouldLoad) onLoadMore?.invoke()
+                }
+                LazyRow(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = modifier.fillMaxWidth(),
+                ) {
+                    lazyRowItemsIndexed(columns, key = { idx, col -> "$carouselKey:c:$idx:${col.firstOrNull()?.key.orEmpty()}" }) { _, colItems ->
+                        Column(modifier = Modifier.width(288.dp)) {
+                            colItems.forEach { item ->
+                                HubListRow(
+                                    item = item,
+                                    compact = true,
+                                    onOpenEntry = onOpenEntry,
+                                    onEntryMenu = onEntryMenu,
+                                    onOpenArtist = onOpenArtist,
+                                    onPlayStation = onPlayStation,
+                                    onStationMenu = onStationMenu,
+                                )
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        item(key = "$carouselKey:c:loading") {
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(168.dp))
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     when (viewMode) {
         LibraryViewMode.GRID -> {
             val rows = items.chunked(4)
@@ -796,6 +980,9 @@ internal fun HubItemsSection(
                         }
                     }
                 }
+                if (isLoadingMore) {
+                    CarouselTrailingSpinner(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+                }
             }
         }
         LibraryViewMode.LIST -> {
@@ -812,6 +999,9 @@ internal fun HubItemsSection(
                         onPlayStation = onPlayStation,
                         onStationMenu = onStationMenu,
                     )
+                }
+                if (isLoadingMore) {
+                    CarouselTrailingSpinner(Modifier.fillMaxWidth().padding(vertical = 12.dp))
                 }
             }
         }
@@ -830,8 +1020,22 @@ internal fun HubItemsSection(
                         onStationMenu = onStationMenu,
                     )
                 }
+                if (isLoadingMore) {
+                    CarouselTrailingSpinner(Modifier.fillMaxWidth().padding(vertical = 12.dp))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun CarouselTrailingSpinner(modifier: Modifier = Modifier) {
+    Box(contentAlignment = Alignment.Center, modifier = modifier) {
+        CircularProgressIndicator(
+            color = AppAccent,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

@@ -68,6 +68,7 @@ fun AboutSheet(onDismiss: () -> Unit) {
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp))
             AboutRow("GitHub", stringResource(R.string.about_github_detail)) { openUrl(context, BuildConfig.PROJECT_URL) }
             AboutRow("Upstream: Revera / Orpheon / Myspoti (GPL-3.0)", "https://github.com/kota-zo/Orpheon") { openUrl(context, "https://github.com/kota-zo/Orpheon") }
+            AboutRow("Based on SimpMusic by maxrave-dev", "https://github.com/maxrave-dev/SimpMusic") { openUrl(context, "https://github.com/maxrave-dev/SimpMusic") }
         }
     }
 }

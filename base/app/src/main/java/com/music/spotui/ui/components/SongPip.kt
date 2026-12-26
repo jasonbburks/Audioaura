@@ -56,19 +56,49 @@ object SongPip {
     fun wanted(): Boolean =
         com.music.spotui.data.preferences.SongPipPref.on && SongPlayer.isPlaying() && Graph.currentSongState.title.value.isNotBlank()
 
-    fun params(c: Context): PictureInPictureParams {
+    private fun playbackActions(c: Context): List<RemoteAction> {
         val playing = Graph.currentSongState.playingState.value
-        return PictureInPictureParams.Builder()
+        return listOf(
+            action(c, 0, app.myspoti.host.android.R.drawable.msp_ic_previous, R.string.pip_previous, "prev"),
+            if (playing) action(c, 1, app.myspoti.host.android.R.drawable.msp_ic_pause, R.string.pip_pause, "toggle")
+            else action(c, 1, app.myspoti.host.android.R.drawable.msp_ic_play, R.string.pip_play, "toggle"),
+            action(c, 2, app.myspoti.host.android.R.drawable.msp_ic_next, R.string.pip_next, "next"),
+        )
+    }
+
+    fun params(c: Context): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
             .setAspectRatio(RATIO)
-            .setActions(
-                listOf(
-                    action(c, 0, app.myspoti.host.android.R.drawable.msp_ic_previous, R.string.pip_previous, "prev"),
-                    if (playing) action(c, 1, app.myspoti.host.android.R.drawable.msp_ic_pause, R.string.pip_pause, "toggle")
-                    else action(c, 1, app.myspoti.host.android.R.drawable.msp_ic_play, R.string.pip_play, "toggle"),
-                    action(c, 2, app.myspoti.host.android.R.drawable.msp_ic_next, R.string.pip_next, "next"),
-                ),
-            )
-            .build()
+            .setActions(playbackActions(c))
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(false)
+        }
+        return builder.build()
+    }
+
+    /** PiP params for active video playback: matches video aspect ratio (16:9 fallback) with Prev/Play-Pause/Next. */
+    fun videoParams(
+        c: Context,
+        rawAspect: Float,
+        autoEnterEnabled: Boolean,
+    ): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(com.music.spotui.data.preferences.VideoBackdropPolicy.toPipRational(rawAspect))
+            .setActions(playbackActions(c))
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnterEnabled)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    /** API 31+: disables automatic PiP entry when locked, car connected, paused, or disabled in Settings. */
+    fun disabledAutoEnterParams(): PictureInPictureParams {
+        val builder = PictureInPictureParams.Builder()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(false)
+        }
+        return builder.build()
     }
 
     private fun action(c: Context, code: Int, icon: Int, label: Int, what: String): RemoteAction {

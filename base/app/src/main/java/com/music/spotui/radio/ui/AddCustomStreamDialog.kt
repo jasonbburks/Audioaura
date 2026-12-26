@@ -59,11 +59,14 @@ private enum class AddStreamTab { STREAM_URL, YOUTUBE_LIVE }
  */
 @Composable
 fun AddCustomStreamDialog(
+    allowYouTubeLive: Boolean = false,
+    youtubeOnly: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(AddStreamTab.STREAM_URL) }
+    val showTabs = allowYouTubeLive && !youtubeOnly
+    var tab by remember { mutableStateOf(if (youtubeOnly) AddStreamTab.YOUTUBE_LIVE else AddStreamTab.STREAM_URL) }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var genre by remember { mutableStateOf("") }
@@ -83,43 +86,48 @@ fun AddCustomStreamDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         containerColor = AppSurface,
         title = {
-            Text(stringResource(R.string.aa_radio_custom_title), color = AppText, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(if (youtubeOnly) R.string.aa_yt_add_live_station else R.string.aa_radio_custom_title),
+                color = AppText,
+                fontWeight = FontWeight.Bold,
+            )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                // Tab switcher: Stream URL | YouTube Live
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(AppSurfaceElevated)
-                        .padding(4.dp),
-                ) {
-                    listOf(
-                        AddStreamTab.STREAM_URL to R.string.aa_yt_live_tab_stream,
-                        AddStreamTab.YOUTUBE_LIVE to R.string.aa_yt_live_tab_youtube,
-                    ).forEach { (item, labelRes) ->
-                        val selected = tab == item
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (selected) AppAccent else Color.Transparent)
-                                .clickable(enabled = !busy) {
-                                    tab = item
-                                    errorMessage = null
-                                }
-                                .padding(vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                color = if (selected) AppOnAccent else AppText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
+                if (showTabs) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppSurfaceElevated)
+                            .padding(4.dp),
+                    ) {
+                        listOf(
+                            AddStreamTab.STREAM_URL to R.string.aa_yt_live_tab_stream,
+                            AddStreamTab.YOUTUBE_LIVE to R.string.aa_yt_live_tab_youtube,
+                        ).forEach { (item, labelRes) ->
+                            val selected = tab == item
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (selected) AppAccent else Color.Transparent)
+                                    .clickable(enabled = !busy) {
+                                        tab = item
+                                        errorMessage = null
+                                    }
+                                    .padding(vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    color = if (selected) AppOnAccent else AppText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -137,9 +145,15 @@ fun AddCustomStreamDialog(
                         value = url,
                         onValueChange = { next ->
                             url = next
-                            errorMessage = null
-                            if (YouTubeLiveStations.isYouTubeUrl(next)) {
-                                tab = AddStreamTab.YOUTUBE_LIVE
+                            errorMessage = if (YouTubeLiveStations.isYouTubeUrl(next)) {
+                                if (allowYouTubeLive) {
+                                    tab = AddStreamTab.YOUTUBE_LIVE
+                                    null
+                                } else {
+                                    context.getString(R.string.aa_radio_yt_moved_notice)
+                                }
+                            } else {
+                                null
                             }
                         },
                         label = { Text(stringResource(R.string.aa_radio_custom_url), fontSize = 12.sp) },
@@ -217,6 +231,10 @@ fun AddCustomStreamDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = AppAccent, contentColor = AppOnAccent),
                 onClick = {
                     if (tab == AddStreamTab.STREAM_URL) {
+                        if (YouTubeLiveStations.isYouTubeUrl(url)) {
+                            errorMessage = context.getString(R.string.aa_radio_yt_moved_notice)
+                            return@Button
+                        }
                         val created = RadioCustomStreams.add(
                             name = name,
                             streamUrl = url,

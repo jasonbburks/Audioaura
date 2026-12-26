@@ -1071,9 +1071,43 @@ object MusicVideoController {
         if (state.value is State.Searching) { state.value = State.Idle; nextPrepareAt = 0L }
     }
 
+    /** Device locked: detach the video surface and disable the video track without touching audio. */
+    fun onDeviceLocked() {
+        player?.let { p ->
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
+                .build()
+            p.clearVideoSurface()
+            p.playWhenReady = false
+        }
+        syncJob?.cancel()
+    }
+
+    /** Device unlocked: re-enable the video track so the attached surface resumes without restart. */
+    fun onDeviceUnlocked() {
+        player?.let { p ->
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false)
+                .build()
+            if (appVisible && on.value && SongPlayer.isPlaying() && !SongPlayer.isBuffering) {
+                p.playWhenReady = true
+                (state.value as? State.Ready)?.let { sync(p, it.map) }
+            }
+        }
+    }
+
+    /** User dismissed PiP: detach video surface and disable video track; audio continues uninterrupted. */
+    fun onPipDismissed() {
+        inPip.value = false
+        onDeviceLocked()
+    }
+
     /** Back in the foreground: the sync loop seeks the video to the song and plays. */
     fun onForeground() {
         appVisible = true
+        if (ScreenLockObserver.canRenderVideo) {
+            onDeviceUnlocked()
+        }
         if (SongPlayer.isBuffering || !videoLookupOnResumeAllowed(
                 EnergySettings.state.value.policy.allowBackgroundLookups, wantVideo, on.value, playerScreens > 0)) return
         val actual = SongPlayer.currentTrackId
@@ -1081,6 +1115,6 @@ object MusicVideoController {
             prepare(actual, Graph.currentSongState.title.value, Graph.currentSongState.singer.value, SongPlayer.getDuration())
         } else if (state.value is State.Idle && currentTrackId.isNotBlank()) {
             prepare(currentTrackId, currentTitle, currentArtist, currentDuration)
-        } else if (on.value) (state.value as? State.Ready)?.let(::start) else resumeWanted()
+        } else if (on.value && ScreenLockObserver.canRenderVideo) (state.value as? State.Ready)?.let(::start) else resumeWanted()
     }
 }

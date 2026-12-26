@@ -110,4 +110,19 @@ class LibraryChipsTest {
         assertEquals(emptyList<String>(), LibraryChips.apply(LibraryChip.BY_ME, all, artists, songIds, myId = "me", shows = listOf(spBook), audiobooks = listOf(localBook)).first.map { it.spotifyId })
         assertEquals(emptyList<LibraryEntry>(), LibraryChips.apply(LibraryChip.ARTISTS, all, artists, songIds, shows = listOf(spBook), audiobooks = listOf(localBook)).first)
     }
+
+    @Test fun radioPillStrictlyExcludesYouTubeLiveAndYouTubeMixEntries() {
+        val realRadio = LibraryEntry("radio:u1", "FIP Paris", "France", "", isPlaylist = false, uri = "audioaura:radio:u1")
+        val ytLive = LibraryEntry("ytlive-6iBCvRdXr80", "Billy Joel: The Station", "Billy Joel", "", isPlaylist = false, uri = "ytlive://6iBCvRdXr80")
+        val ytMix = LibraryEntry("ytstation-RDAMVM1", "Elton John Mix", "YouTube Music", "", isPlaylist = false, uri = "ytplaylist://RDAMVM1")
+
+        val radioRows = LibraryChips.apply(
+            LibraryChip.RADIO,
+            entries + realRadio + ytLive + ytMix,
+            artists,
+            songIds,
+            radioEntries = listOf(realRadio, ytLive, ytMix),
+        ).first
+        assertEquals(listOf("radio:u1"), radioRows.map { it.spotifyId })
+    }
 }

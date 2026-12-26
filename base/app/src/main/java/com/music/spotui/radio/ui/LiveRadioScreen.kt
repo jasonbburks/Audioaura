@@ -78,7 +78,7 @@ import com.music.spotui.ui.theme.headerTint
 @Composable
 fun LiveRadioScreen(navController: NavController) {
     val state = rememberLiveRadioState()
-    val favorites = RadioFavoritesStore.list()
+    val favorites = RadioFavoritesStore.traditionalList()
     val listState = rememberLazyListState()
     LaunchedEffect(Unit) {
         com.music.spotui.ui.navigation.TabReselect.liveRadio.collect {
@@ -119,7 +119,7 @@ fun LiveRadioScreen(navController: NavController) {
                     FindInListField(state.query, { state.query = it }, stringResource(R.string.live_radio_search_hint), Modifier.fillMaxWidth())
                     Spacer(Modifier.height(10.dp))
                     var showAddStream by remember { mutableStateOf(false) }
-                    if (showAddStream) AddCustomStreamDialog { showAddStream = false }
+                    if (showAddStream) AddCustomStreamDialog(allowYouTubeLive = false) { showAddStream = false }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth(),
@@ -197,6 +197,7 @@ fun LiveRadioScreen(navController: NavController) {
             }
 
             val customStreams = com.music.spotui.radio.RadioCustomStreams.streams
+                .filter(com.music.spotui.radio.RadioBrowserApi::isTraditionalRadio)
             if (customStreams.isNotEmpty() && state.browsing) {
                 item(key = "custom-header") { SectionTitle(stringResource(R.string.aa_radio_custom_section)) }
                 itemsIndexed(customStreams, key = { _, s -> "custom-${s.stationUuid}" }) { _, s ->
@@ -236,19 +237,8 @@ fun LiveRadioScreen(navController: NavController) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
                 ) {
-                    val ytOn = state.ytLiveMode
-                    Text(
-                        stringResource(R.string.aa_yt_live_discovery_chip),
-                        color = if (ytOn) com.music.spotui.ui.theme.AppOnAccent else AppText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.clip(RoundedCornerShape(50))
-                            .background(if (ytOn) Color(0xFFEF4444) else com.music.spotui.ui.theme.tone(0xFF2A2A2A))
-                            .pressable(0.95f) { state.toggleYtLiveMode() }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                    )
                     for (g in state.genres) {
-                        val on = g == state.genre && !ytOn
+                        val on = g == state.genre
                         Text(
                             g, color = if (on) com.music.spotui.ui.theme.AppOnAccent else AppText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.clip(RoundedCornerShape(50))
@@ -263,7 +253,6 @@ fun LiveRadioScreen(navController: NavController) {
             item {
                 SectionTitle(
                     when {
-                        state.ytLiveMode -> stringResource(R.string.aa_yt_live_discovery_chip)
                         state.query.isNotBlank() -> stringResource(R.string.live_radio_search_results)
                         state.genre.isNotBlank() -> state.genre.replaceFirstChar { it.uppercase() }
                         else -> stringResource(R.string.live_radio_popular)
@@ -419,10 +408,7 @@ private fun StationRow(
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(station.name, color = if (current) AppAccent else AppText, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val badge = com.music.spotui.radio.YouTubeLiveStations.classifyBadge(station)
-                if (badge == com.music.spotui.ui.components.BadgeKind.YT_LIVE) {
-                    com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.YT_LIVE)
-                } else if (station.hls) {
+                if (station.hls) {
                     com.music.spotui.ui.components.CompactSourceBadge(com.music.spotui.ui.components.BadgeKind.LIVE_RADIO)
                 }
                 val subtitle = stationSubtitle(station)
@@ -452,22 +438,11 @@ private fun StationRow(
                     modifier = Modifier.size(32.dp).pressable(0.9f) { menuOpen = true }.wrapContentSize().size(20.dp),
                 )
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    if (station.isYouTubeLive) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.aa_yt_live_share_link)) },
-                            onClick = {
-                                menuOpen = false
-                                RadioPlayer.share(context, stationOverride = station)
-                            },
-                        )
-                    }
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.aa_radio_cover_customize)) },
                         onClick = { menuOpen = false; customizeOpen = true },
                     )
-                    if (isCustom || station.stationUuid.startsWith(com.music.spotui.radio.RadioCustomStreams.CUSTOM_ID_PREFIX) ||
-                        station.stationUuid.startsWith(com.music.spotui.radio.YouTubeLiveStations.ID_PREFIX)
-                    ) {
+                    if (isCustom || station.stationUuid.startsWith(com.music.spotui.radio.RadioCustomStreams.CUSTOM_ID_PREFIX)) {
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.aa_radio_delete_stream), color = Color(0xFFF15E6C)) },
                             onClick = {

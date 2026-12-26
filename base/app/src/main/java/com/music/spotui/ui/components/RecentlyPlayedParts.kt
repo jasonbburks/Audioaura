@@ -86,7 +86,7 @@ internal fun openContext(context: RecentItem, navController: NavController) {
         context.uri == YOUR_EPISODES_URI -> navController.navigate(Routes.Episodes.route)
         context.kind == MediaKind.PLAYLIST -> navController.navigate(playlistRoute(id, context.title))
         context.kind == MediaKind.ALBUM -> navController.navigate(albumRoute(context.title, context.subtitle.orEmpty(), id))
-        context.kind == MediaKind.ARTIST -> navController.navigate(artistRoute(context.title, id))
+        context.kind == MediaKind.ARTIST -> navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(context.title, context.uri))
         context.kind == MediaKind.SHOW -> navController.navigate(showRoute(id, context.title))
         context.kind == MediaKind.TRACK || context.kind == MediaKind.EPISODE ->
             SongPlayer.playSong(playUri(context), contextUri = null)

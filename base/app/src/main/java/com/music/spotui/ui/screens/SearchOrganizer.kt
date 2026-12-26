@@ -195,7 +195,7 @@ internal object SearchOrganizer {
             }
         }
         if (source == SearchSource.Both) {
-            for (st in radioStations) {
+            for (st in radioStations.filter(com.music.spotui.radio.RadioBrowserApi::isTraditionalRadio)) {
                 val row = SearchRow.YtLiveStation(st)
                 val cid = canonicalId(row)
                 val key = dedupKey(row)

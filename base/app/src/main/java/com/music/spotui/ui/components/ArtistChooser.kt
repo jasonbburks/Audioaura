@@ -93,7 +93,7 @@ object ArtistChooser {
         }
     }
 
-    internal fun routeOf(a: ArtistRef) = artistRoute(a.name, a.uri.substringAfterLast(':'))
+    internal fun routeOf(a: ArtistRef) = com.music.spotui.ui.navigation.artistRouteFromRef(a.name, a.uri)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalGlideComposeApi::class)

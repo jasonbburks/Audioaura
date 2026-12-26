@@ -162,7 +162,23 @@ object RadioPlayer {
         if (station.isYouTubeLive || station.source == RadioSource.YOUTUBE) {
             val vid = station.youtubeVideoId.ifBlank { YouTubeLiveStations.videoIdFromStreamUri(station.streamUrl).orEmpty() }
             if (vid.isBlank()) {
-                markYouTubeLiveFailure(YouTubeLiveStations.ErrorKind.OTHER)
+                val playlistId = station.streamUrl
+                    .takeIf { it.startsWith("ytplaylist://", ignoreCase = true) }
+                    ?.removePrefix("ytplaylist://")
+                    ?.substringBefore('?')
+                    ?.trim()
+                    .orEmpty()
+                    .ifBlank { station.stationUuid.removePrefix("ytstation-").takeIf { station.stationUuid.startsWith("ytstation-") }.orEmpty() }
+                if (playlistId.isBlank()) {
+                    markYouTubeLiveFailure(YouTubeLiveStations.ErrorKind.OTHER)
+                    return
+                }
+                started = station
+                ytLiveReResolved = false
+                stopMetadataPolling()
+                val req = ++playRequest
+                streamStatus.value = StreamStatus.CONNECTING
+                startYouTubePlaylistStation(station, playlistId, req)
                 return
             }
             val canonical = station.copy(
@@ -200,6 +216,72 @@ object RadioPlayer {
     }
 
     private const val RESOLVE_TIMEOUT_MS = 15_000L
+
+    /**
+     * Resolves a `ytplaylist://` station (`RD...` radio mix or `PL...` station playlist such as
+     * `PLXztellrsa2o` -> `Billy Joel: The Station`). Live broadcasts go straight into
+     * [startYouTubeLive]; multi-track mixes/playlists start continuous playback via
+     * [com.music.spotui.video.YouTubeStreamPlayback.playItems].
+     */
+    private fun startYouTubePlaylistStation(station: RadioStation, playlistId: String, requestId: Int) {
+        scope.launch {
+            val resolved = kotlinx.coroutines.withTimeoutOrNull(RESOLVE_TIMEOUT_MS) {
+                InnerTubeStationRepository.resolvePlaylistStation(playlistId)
+            }
+            if (resolved == null || resolved.entries.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (playRequest != requestId) return@withContext
+                    markYouTubeLiveFailure(
+                        YouTubeLiveStations.ErrorKind.OTHER,
+                        "Could not resolve YouTube station playlist ($playlistId).",
+                    )
+                }
+                return@launch
+            }
+            val first = resolved.entries.first()
+            if (resolved.entries.size == 1 && first.isLikelyLive) {
+                val liveStation = station.copy(
+                    stationUuid = YouTubeLiveStations.stationUuidFor(first.videoId),
+                    name = resolved.title.ifBlank { station.name.ifBlank { first.title } },
+                    streamUrl = YouTubeLiveStations.canonicalUri(first.videoId),
+                    homepage = YouTubeLiveStations.canonicalWatchUrl(first.videoId),
+                    favicon = YouTubeLiveStations.thumbnailUrlFor(first.videoId, first.thumbnailUrl.ifBlank { station.favicon }),
+                    source = RadioSource.YOUTUBE,
+                    youtubeVideoId = first.videoId,
+                    channelName = first.channelName.ifBlank { station.channelName },
+                )
+                withContext(Dispatchers.Main) {
+                    if (playRequest != requestId) return@withContext
+                    started = liveStation
+                    startYouTubeLive(liveStation, requestId)
+                }
+                return@launch
+            }
+            val tracks = resolved.entries.map { entry ->
+                com.music.spotui.video.YouTubeTrackItem(
+                    videoId = entry.videoId,
+                    title = entry.title,
+                    artist = entry.channelName.ifBlank { station.channelName },
+                    thumbnailUrl = entry.thumbnailUrl.ifBlank { YouTubeLiveStations.thumbnailUrlFor(entry.videoId, "") },
+                    isVideo = false,
+                )
+            }
+            withContext(Dispatchers.Main) {
+                if (playRequest != requestId) return@withContext
+                started = null
+                stopMetadataPolling()
+                streamStatus.value = StreamStatus.IDLE
+                com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                    items = tracks,
+                    index = 0,
+                    contextName = resolved.title.ifBlank { station.name },
+                    asVideo = false,
+                    stationPlaylistId = playlistId,
+                    artistName = station.channelName,
+                )
+            }
+        }
+    }
 
     private fun startYouTubeLive(station: RadioStation, requestId: Int) {
         scope.launch {

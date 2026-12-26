@@ -9,25 +9,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import com.music.spotui.radio.InnerTubeStationRepository
 import com.music.spotui.radio.RadioBrowserApi
 import com.music.spotui.radio.RadioStation
-import com.music.spotui.radio.YouTubeLiveStations
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.supervisorScope
 
 /**
  * What the Live Radio screen shows: the search typed, the genre picked, and the
- * directory's answer to them, drawn by [LiveRadioScreen].
+ * radio-browser.info directory's answer to them, drawn by [LiveRadioScreen].
+ * Strictly scoped to traditional live radio streams — YouTube Live stations and
+ * YouTube Music mixes live inside the YouTube area.
  */
 @Stable
-internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode: Boolean = false) {
+internal class LiveRadioState(query: String = "", genre: String = "") {
     var query by mutableStateOf(query)
     var genre by mutableStateOf(genre)
         private set
-    /** When true, searches YouTube 24/7 live broadcasts (e.g. artist "The Station" channels). */
-    var ytLiveMode by mutableStateOf(ytLiveMode)
     var genres by mutableStateOf<List<String>>(emptyList())
         private set
     var results by mutableStateOf<List<RadioStation>?>(null)
@@ -49,7 +45,7 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
     private var showsRandom = false
 
     /** Nothing searched or picked: the favorites and the popular stations show. */
-    val browsing: Boolean get() = query.isBlank() && genre.isBlank() && !ytLiveMode
+    val browsing: Boolean get() = query.isBlank() && genre.isBlank()
 
     /** Pulled down: draws the suggestions again (a search or genre shown is asked again, with the same words). */
     fun refresh() {
@@ -59,14 +55,8 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
 
     /** A genre chip tapped: picked (a search typed is cleared), or put down when it already was. */
     fun pick(tag: String) {
-        ytLiveMode = false
         genre = if (genre == tag) "" else tag
         query = ""
-    }
-
-    fun toggleYtLiveMode() {
-        ytLiveMode = !ytLiveMode
-        if (ytLiveMode) genre = ""
     }
 
     /** The genre chips; none when the directory does not answer (the stations' own ask says so). */
@@ -74,45 +64,18 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
         genres = try { RadioBrowserApi.tags(limit = 16).map { it.name } } catch (e: java.io.IOException) { emptyList() }
     }
 
-    /**
-     * Asks radio-browser.info and InnerTube in parallel inside [supervisorScope] so either source failing
-     * never blocks or hides the other's working results.
-     */
+    /** Queries only radio-browser.info (traditional live radio streams). */
     suspend fun load() {
-        val q = query.trim(); val g = genre; val yt = ytLiveMode
+        val q = query.trim(); val g = genre
         error = false
-        if (yt) {
-            val effective = q.ifBlank { "music 24/7 live station" }
-            if (q.isNotBlank()) delay(400)
-            loading = true
-            results = try {
-                supervisorScope {
-                    val ytLiveJob = async {
-                        runCatching { YouTubeLiveStations.searchLiveStations(effective) }.getOrDefault(emptyList())
-                    }
-                    val innerTubeJob = async {
-                        runCatching { InnerTubeStationRepository.searchStations(effective).map { it.toRadioStation() } }.getOrDefault(emptyList())
-                    }
-                    val ytList = ytLiveJob.await()
-                    val itList = innerTubeJob.await()
-                    (ytList + itList).distinctBy { it.stationUuid }
-                }
-            } catch (_: Throwable) {
-                error = true
-                emptyList()
-            } finally {
-                loading = false
-                refreshing = false
-            }
-            showsRandom = false
-            return
-        }
-
         if (q.isBlank() && g.isBlank()) {
             if (!showsRandom) results = null
             loading = true
             try {
-                ask { RadioBrowserApi.randomStations() }?.let { results = it; showsRandom = true }
+                ask { RadioBrowserApi.randomStations() }?.let {
+                    results = it.filter(RadioBrowserApi::isTraditionalRadio)
+                    showsRandom = true
+                }
                 if (results == null) results = emptyList()
             } finally {
                 loading = false
@@ -127,7 +90,7 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
         val uuid = RadioBrowserApi.asStationUuid(q)
         if (uuid != null) {
             val found = ask { RadioBrowserApi.byUuid(uuid) }?.takeIf { r -> r.stations.isNotEmpty() }
-            results = found?.stations
+            results = found?.stations?.filter(RadioBrowserApi::isTraditionalRadio)
             showsRandom = false
             loading = false
             refreshing = false
@@ -135,17 +98,7 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
         }
 
         results = try {
-            supervisorScope {
-                val rbJob = async {
-                    runCatching { RadioBrowserApi.search(query = q, tag = g).stations }.getOrDefault(emptyList())
-                }
-                val innerTubeJob = async {
-                    runCatching { InnerTubeStationRepository.searchStations(q).map { it.toRadioStation() } }.getOrDefault(emptyList())
-                }
-                val rbList = rbJob.await()
-                val itList = innerTubeJob.await()
-                (rbList + itList).distinctBy { it.stationUuid }
-            }
+            RadioBrowserApi.search(query = q, tag = g).stations.filter(RadioBrowserApi::isTraditionalRadio)
         } catch (_: Throwable) {
             error = true
             emptyList()
@@ -162,8 +115,8 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
 
     companion object {
         val Saver = listSaver<LiveRadioState, String>(
-            save = { listOf(it.query, it.genre, it.ytLiveMode.toString()) },
-            restore = { LiveRadioState(it[0], it[1], it.getOrNull(2) == "true") },
+            save = { listOf(it.query, it.genre) },
+            restore = { LiveRadioState(it.getOrElse(0) { "" }, it.getOrElse(1) { "" }) },
         )
     }
 }
@@ -173,7 +126,7 @@ internal class LiveRadioState(query: String = "", genre: String = "", ytLiveMode
 internal fun rememberLiveRadioState(): LiveRadioState {
     val state = rememberSaveable(saver = LiveRadioState.Saver) { LiveRadioState() }
     LaunchedEffect(Unit) { state.loadGenres() }
-    LaunchedEffect(state.query, state.genre, state.ytLiveMode, state.drawn) { state.load() }
+    LaunchedEffect(state.query, state.genre, state.drawn) { state.load() }
     return state
 }
 

@@ -333,4 +333,20 @@
     <string name="search_show_less">Show less</string>
     <string name="search_filtered_caption">FILTERED TO %1$s (DEDUPLICATED)</string>
     <string name="search_in_library">In Library</string>
+
+    <!-- Strict Radio / YouTube Live Station separation -->
+    <string name="aa_radio_yt_moved_notice">YouTube Live stations live under YouTube → Live Stations.</string>
+    <string name="aa_yt_add_live_station">Add Live Station</string>
+    <string name="aa_yt_live_stations_empty">No YouTube Live stations saved yet.</string>
+
+    <!-- Video & Backdrop settings -->
+    <string name="aa_video_backdrop_section">Video &amp; Backdrop</string>
+    <string name="aa_video_backdrop_section_detail">Artwork base layer, unlocked video overlay, and automatic PiP</string>
+    <string name="aa_behind_artwork_title">Behind-Screen Artwork (All Sources)</string>
+    <string name="aa_behind_artwork_detail">Show the active track\'s high-res artwork full-bleed behind the Liquid Glass UI across Spotify, YouTube, Radio, Podcasts, Audiobooks, and Local Files.</string>
+    <string name="aa_behind_video_title">Behind-Screen Video</string>
+    <string name="aa_behind_video_detail">Layer active videos over artwork when the phone is unlocked and Android Auto is disconnected.</string>
+    <string name="aa_auto_pip_title">Picture-in-Picture (Auto-PiP on Leave)</string>
+    <string name="aa_auto_pip_detail">Automatically enter PiP with playback controls when leaving the app during video playback. Locking the phone stays audio-only.</string>
+    <string name="aa_kw_video_backdrop">video backdrop artwork behind screen pip picture in picture auto pip lock screen</string>
 </resources>

@@ -569,7 +569,7 @@ private fun cleanBrowseCaption(card: MediaCard): String {
 internal fun categoryCardRoute(card: MediaCard): String {
     val id = card.uri.substringAfterLast(':')
     return when (card.kind) {
-        MediaKind.ARTIST -> artistRoute(card.title, id)
+        MediaKind.ARTIST -> com.music.spotui.ui.navigation.artistRouteFromRef(card.title, card.uri)
         MediaKind.ALBUM -> albumRoute(card.title, card.subtitle.orEmpty(), id)
         MediaKind.PLAYLIST -> playlistRoute(id, card.title)
         MediaKind.SHOW, MediaKind.AUDIOBOOK -> showRoute(card.uri, card.title)
@@ -581,7 +581,7 @@ internal fun categoryCardRoute(card: MediaCard): String {
 
 /** Where a card of a browse category opens, by the kind its uri says (both looks). */
 internal fun categoryEntryRoute(entry: com.music.spotui.data.entity.LibraryEntry): String = when (entry.uri.substringBeforeLast(':')) {
-    "spotify:artist" -> artistRoute(entry.name, entry.spotifyId)
+    "spotify:artist" -> com.music.spotui.ui.navigation.artistRouteFromRef(entry.name, entry.uri)
     "spotify:show", "spotify:audiobook" -> showRoute(entry.uri, entry.name)
     "spotify:episode", "spotify:chapter" -> episodeRoute(entry.uri, entry.name)
     else -> if (entry.isPlaylist) playlistRoute(entry.spotifyId, entry.name) else albumRoute(entry.name, entry.subtitle, entry.spotifyId)

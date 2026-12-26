@@ -335,8 +335,13 @@ fun LocalAlbumScreen(navController: NavController, albumKey: String) {
                             color = AppText.copy(alpha = 0.9f),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            modifier = Modifier.padding(top = 4.dp).clickable(enabled = artistKey != null) {
-                                artistKey?.let { navController.navigate(localArtistRoute(it)) }
+                            modifier = Modifier.padding(top = 4.dp).clickable(enabled = album.artist.isNotBlank()) {
+                                navController.navigate(
+                                    com.music.spotui.ui.navigation.artistRoute(
+                                        artistName = album.artist,
+                                        initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.LOCAL,
+                                    ),
+                                )
                             },
                         )
                         val totalMs = album.tracks.sumOf { it.durationMs.coerceAtLeast(0L) }

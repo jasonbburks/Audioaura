@@ -88,9 +88,22 @@ class LibraryViewModel constructor(
     /** A pull-to-refresh is reading the library again. */
     val refreshing: StateFlow<Boolean> = _refreshing
 
+    private val _isLoadingMore = MutableStateFlow(false)
+    /** True while lazily fetching the next batch of library items on carousel swipe. */
+    val isLoadingMore: StateFlow<Boolean> = _isLoadingMore
+
+    private val _hasMore = MutableStateFlow(true)
+    /** False once the latest load confirmed no additional remote pages remain. */
+    val hasMore: StateFlow<Boolean> = _hasMore
+
+    private var loadMoreJob: kotlinx.coroutines.Job? = null
+    private var extraBatchesLoaded = false
+
     fun refresh() {
         if (_refreshing.value) return
         _refreshing.value = true
+        extraBatchesLoaded = false
+        _hasMore.value = true
         viewModelScope.launch {
             // Both flows end when Spotify has answered (or failed): that is when the spinner goes.
             listOfNotNull(
@@ -100,6 +113,44 @@ class LibraryViewModel constructor(
                 if (showsAsked) loadFollowedShows() else null,
             ).joinAll()
             _refreshing.value = false
+        }
+    }
+
+    /**
+     * Triggered lazily when a carousel scrolls near its trailing edge.
+     * Appends/hydrates remaining remote sections (e.g. followed shows, artists, local books)
+     * without clearing existing items or resetting scroll position.
+     */
+    fun loadMore() {
+        if (_isLoadingMore.value || !_hasMore.value) return
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch(Dispatchers.IO) {
+            _isLoadingMore.value = true
+            try {
+                if (!showsAsked) {
+                    showsAsked = true
+                    api.followedShows().onSuccess { fetched ->
+                        _followedShows.value = Response.Success(fetched)
+                    }
+                }
+                if (!extraBatchesLoaded) {
+                    extraBatchesLoaded = true
+                    val artists = runCatching { repository.provideFollowedArtists() }.getOrDefault(emptyList())
+                    if (artists.isNotEmpty()) {
+                        val merged = (_followedArtists.value + artists).distinctBy { it.id.ifBlank { it.name } }
+                        _followedArtists.value = merged
+                        cacheFollowedArtists(context, merged)
+                    }
+                    runCatching {
+                        val tracks = com.music.spotui.data.local.LocalMusic.tracks(context)
+                        val unknown = context.getString(app.myspoti.engine.R.string.local_unknown_artist)
+                        _localAudiobooks.value = com.music.spotui.data.local.LocalLibrary.groupAudiobooks(tracks, unknown)
+                    }
+                    _hasMore.value = false
+                }
+            } finally {
+                _isLoadingMore.value = false
+            }
         }
     }
 

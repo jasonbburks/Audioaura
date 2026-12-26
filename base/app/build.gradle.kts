@@ -247,7 +247,9 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // YouTube Music Live Stations & Mixes (innertubex)
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
-    implementation("io.ktor:ktor-client-okhttp:3.0.3")
+    // SimpMusic YouTube Music scraper (GPL-3.0 + Section 7, Android-only)
+    implementation(project(":kotlinYtmusicScraper"))
+    implementation(libs.ktor.client.okhttp)
 
     // YouTube music videos (search + streams), as in Spotui / NewPipe.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")

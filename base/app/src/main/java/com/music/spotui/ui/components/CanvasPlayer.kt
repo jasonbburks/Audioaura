@@ -120,9 +120,31 @@ object CanvasPlayer {
         framed = null
     }
 
+    /** Device locked: clear video surface, disable video track, and pause muted Canvas loop. */
+    fun onDeviceLocked() {
+        val player = exo ?: return
+        player.playWhenReady = false
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+            .build()
+        player.clearVideoSurface()
+        framed = null
+    }
+
+    /** Device unlocked: re-enable video track so Canvas resumes seamlessly on screen. */
+    fun onDeviceUnlocked() {
+        val player = exo ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+            .build()
+    }
+
     /** The app is on screen again: the clip given back in the background is loaded again, ready to be shown. Main thread. */
     fun onForeground() {
         val player = exo ?: return
+        if (com.music.spotui.video.ScreenLockObserver.canRenderVideo) {
+            onDeviceUnlocked()
+        }
         val current = url
         if (current != null && !isFailed(current) && player.playbackState == Player.STATE_IDLE) {
             framed = null

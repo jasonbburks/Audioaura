@@ -457,25 +457,44 @@ object YouTubeLiveStations {
         }
     }
 
-    /** Searches YouTube live broadcasts matching [query] (including artist `"The Station"` channels). */
+    /**
+     * Searches YouTube live broadcasts, artist `"TV"` / `"The Station"` lockup channels,
+     * `RD...` mixes, and `PL...` station playlists matching [query].
+     */
     suspend fun searchLiveStations(query: String, limit: Int = 20): List<RadioStation> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
             if (trimmed.isBlank()) return@withContext emptyList()
-            val effectiveQuery = if (trimmed.contains("live", true) || trimmed.contains("station", true)) {
+            val effectiveQuery = if (
+                trimmed.contains("live", true) ||
+                trimmed.contains("station", true) ||
+                trimmed.contains("tv", true) ||
+                trimmed.contains("radio", true) ||
+                trimmed.contains("mix", true) ||
+                trimmed.contains("http", true)
+            ) {
                 trimmed
             } else {
-                "$trimmed live station"
+                "$trimmed station"
             }
-            YouTubeSource.searchLiveBroadcasts(effectiveQuery, limit = limit).mapIndexed { index, hit ->
-                buildStation(
-                    videoId = hit.videoId,
-                    title = hit.title,
-                    channelName = hit.channelName,
-                    thumbnailUrl = hit.thumbnailUrl,
-                    sortOrder = index,
-                )
-            }
+            val innerTubeHits = runCatching {
+                InnerTubeStationRepository.searchStations(effectiveQuery).map { it.toRadioStation() }
+            }.getOrDefault(emptyList())
+            val newPipeHits = runCatching {
+                YouTubeSource.searchLiveBroadcasts(effectiveQuery, limit = limit).mapIndexed { index, hit ->
+                    buildStation(
+                        videoId = hit.videoId,
+                        title = hit.title,
+                        channelName = hit.channelName,
+                        thumbnailUrl = hit.thumbnailUrl,
+                        sortOrder = index,
+                    )
+                }
+            }.getOrDefault(emptyList())
+            (innerTubeHits + newPipeHits)
+                .distinctBy { it.youtubeVideoId.ifBlank { it.stationUuid } }
+                .take(limit)
+                .mapIndexed { idx, s -> s.copy(sortOrder = idx) }
         }
 
     /** Pulls entries from a YouTube playlist URL and saves only live broadcasts to [RadioCustomStreams]. */

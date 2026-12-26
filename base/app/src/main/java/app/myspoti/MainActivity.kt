@@ -138,6 +138,22 @@ class MainActivity : AppCompatActivity() {
         accountChosen = com.music.spotui.ui.screens.Setup.accountSeen(this)
         // A TV has no setup to go through (no battery or file prompts there).
         if (tv) setupNeeded = false
+        com.music.spotui.data.preferences.VideoBackdropPrefs.init(this)
+        com.music.spotui.video.ScreenLockObserver.start(
+            context = this,
+            onLock = {
+                com.music.spotui.video.MusicVideoController.onDeviceLocked()
+                com.music.spotui.di.LocalPlayer.onDeviceLocked()
+                com.music.spotui.ui.components.CanvasPlayer.onDeviceLocked()
+                updateAutoPipParams()
+            },
+            onUnlock = {
+                com.music.spotui.video.MusicVideoController.onDeviceUnlocked()
+                com.music.spotui.di.LocalPlayer.onDeviceUnlocked()
+                com.music.spotui.ui.components.CanvasPlayer.onDeviceUnlocked()
+                updateAutoPipParams()
+            },
+        )
         root = FrameLayout(this)
         val compose = ComposeView(this).apply {
             setContent {
@@ -147,6 +163,35 @@ class MainActivity : AppCompatActivity() {
                     val config = androidx.compose.ui.platform.LocalConfiguration.current
                     androidx.compose.runtime.LaunchedEffect(orientation, config.smallestScreenWidthDp, config.screenLayout) {
                         requestedOrientation = orientationFor(config)
+                    }
+                    val carConnected by com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.collectAsState()
+                    val mv = com.music.spotui.video.MusicVideoController
+                    val playingState = com.music.spotui.di.Graph.currentSongState.playingState.value
+                    val videoPrefOn = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo
+                    val autoPipPrefOn = com.music.spotui.data.preferences.VideoBackdropPrefs.autoPipOnLeave
+                    val mvEnabled = com.music.spotui.data.preferences.MusicVideoPref.on
+                    val mvOn = mv.on.value
+                    val mvPlayer = mv.player
+                    val mvAspect = mv.aspect.floatValue
+                    val ytLiveVideo = com.music.spotui.radio.RadioPlayer.current()?.isYouTubeLive == true &&
+                        com.music.spotui.radio.RadioPlayer.videoModeEnabled.value
+                    val screenUnlocked = com.music.spotui.video.ScreenLockObserver.isUnlocked
+                    val screenInteractive = com.music.spotui.video.ScreenLockObserver.isInteractive
+                    androidx.compose.runtime.LaunchedEffect(
+                        signedIn,
+                        carConnected,
+                        playingState,
+                        videoPrefOn,
+                        autoPipPrefOn,
+                        mvEnabled,
+                        mvOn,
+                        mvPlayer,
+                        mvAspect,
+                        ytLiveVideo,
+                        screenUnlocked,
+                        screenInteractive,
+                    ) {
+                        updateAutoPipParams()
                     }
                     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                         // The music account first, Spotify's sign-in only when Spotify is the one chosen.
@@ -346,48 +391,127 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    // Leaving the app (Home, recents) while a music video plays: it goes on in a small window.
+    private fun hasActiveVideoForPip(): Boolean {
+        val mv = com.music.spotui.video.MusicVideoController
+        val mvActive = com.music.spotui.data.preferences.MusicVideoPref.on && mv.on.value && mv.player != null
+        val ytLiveVideo = com.music.spotui.radio.RadioPlayer.current()?.isYouTubeLive == true &&
+            com.music.spotui.radio.RadioPlayer.videoModeEnabled.value &&
+            com.music.spotui.di.LocalPlayer.activePlayerOrNull() != null
+        return mvActive || ytLiveVideo
+    }
+
+    private fun currentPipVideoAspect(): Float {
+        val ytLiveVideo = com.music.spotui.radio.RadioPlayer.current()?.isYouTubeLive == true &&
+            com.music.spotui.radio.RadioPlayer.videoModeEnabled.value
+        val localPlayer = if (ytLiveVideo) com.music.spotui.di.LocalPlayer.activePlayerOrNull() else null
+        return if (localPlayer != null) {
+            val sz = localPlayer.videoSize
+            if (sz.width > 0 && sz.height > 0) sz.width * sz.pixelWidthHeightRatio / sz.height
+            else com.music.spotui.data.preferences.VideoBackdropPolicy.DEFAULT_PIP_ASPECT
+        } else {
+            com.music.spotui.video.MusicVideoController.aspect.floatValue
+        }
+    }
+
+    private fun canAutoEnterVideoPip(): Boolean =
+        signedIn && com.music.spotui.data.preferences.VideoBackdropPolicy.shouldAutoEnterPip(
+            videoEnabled = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo,
+            autoPipEnabled = com.music.spotui.data.preferences.VideoBackdropPrefs.autoPipOnLeave,
+            isPlaying = com.music.spotui.di.SongPlayer.isPlaying(),
+            hasActiveVideoStream = hasActiveVideoForPip(),
+            isUnlocked = com.music.spotui.video.ScreenLockObserver.isUnlocked,
+            isScreenInteractive = com.music.spotui.video.ScreenLockObserver.isInteractive,
+            isCarConnected = com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.value,
+            isTv = tv,
+        )
+
+    private fun updateAutoPipParams() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S || isInPictureInPictureMode) return
+        val params = if (canAutoEnterVideoPip()) {
+            com.music.spotui.ui.components.SongPip.videoParams(
+                c = this,
+                rawAspect = currentPipVideoAspect(),
+                autoEnterEnabled = true,
+            )
+        } else {
+            com.music.spotui.ui.components.SongPip.disabledAutoEnterParams()
+        }
+        runCatching { setPictureInPictureParams(params) }
+    }
+
+    // Leaving the app (Home, recents) while a video plays: enter PiP seamlessly (API 31+ via
+    // setAutoEnterEnabled; API < 31 via onUserLeaveHint fallback). Never enters PiP when locked.
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        val mv = com.music.spotui.video.MusicVideoController
-        if (!com.music.spotui.di.SongPlayer.isPlaying() || isInPictureInPictureMode) return
-        if (!com.music.spotui.data.preferences.MusicVideoPref.on || !mv.on.value || mv.player == null) {
-            // No clip: the song itself, when the Picture-in-picture setting is on.
-            // Not on a TV: the app there is a full-screen player already.
-            if (tv || !signedIn || !com.music.spotui.ui.components.SongPip.wanted()) return
-            pipSong = true
-            if (!runCatching { enterPictureInPictureMode(com.music.spotui.ui.components.SongPip.params(this)) }.getOrDefault(false)) pipSong = false
+        if (isInPictureInPictureMode ||
+            !com.music.spotui.di.SongPlayer.isPlaying() ||
+            !com.music.spotui.video.ScreenLockObserver.canRenderVideo ||
+            com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.value
+        ) return
+        if (canAutoEnterVideoPip()) {
+            pipSong = false
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+                runCatching {
+                    enterPictureInPictureMode(
+                        com.music.spotui.ui.components.SongPip.videoParams(
+                            c = this,
+                            rawAspect = currentPipVideoAspect(),
+                            autoEnterEnabled = false,
+                        ),
+                    )
+                }
+            }
             return
         }
-        pipSong = false
-        val ratio = mv.aspect.floatValue.coerceIn(0.5f, 2.3f)
-        runCatching {
-            enterPictureInPictureMode(
-                android.app.PictureInPictureParams.Builder()
-                    .setAspectRatio(android.util.Rational((ratio * 1000).toInt(), 1000))
-                    .build(),
-            )
-        }
+        if (hasActiveVideoForPip()) return
+        // No active video: fall back to optional SongPiP when enabled.
+        if (tv || !signedIn || !com.music.spotui.ui.components.SongPip.wanted()) return
+        pipSong = true
+        if (!runCatching { enterPictureInPictureMode(com.music.spotui.ui.components.SongPip.params(this)) }.getOrDefault(false)) pipSong = false
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        val enteringVideoPip = isInPictureInPictureMode && hasActiveVideoForPip() &&
+            com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo &&
+            !com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.value
+        if (isInPictureInPictureMode) {
+            pipSong = !enteringVideoPip && pipSong
+        }
         inPip = isInPictureInPictureMode
-        if (!pipSong) com.music.spotui.video.MusicVideoController.inPip.value = isInPictureInPictureMode
-        if (isInPictureInPictureMode && pipSong) {
+        com.music.spotui.video.MusicVideoController.inPip.value = isInPictureInPictureMode && !pipSong
+        if (isInPictureInPictureMode) {
             if (pipReceiver == null) pipReceiver = com.music.spotui.ui.components.SongPip.listen(this)
-            // Play and pause swap on the window's middle button as the music stops and starts.
+            // Keep Previous / Play-Pause / Next RemoteActions synchronized for both video and song PiP.
             pipWatch?.cancel()
             pipWatch = lifecycleScope.launch {
                 androidx.compose.runtime.snapshotFlow { com.music.spotui.di.Graph.currentSongState.playingState.value }.collect {
-                    runCatching { setPictureInPictureParams(com.music.spotui.ui.components.SongPip.params(this@MainActivity)) }
+                    val params = if (pipSong) {
+                        com.music.spotui.ui.components.SongPip.params(this@MainActivity)
+                    } else {
+                        com.music.spotui.ui.components.SongPip.videoParams(
+                            c = this@MainActivity,
+                            rawAspect = currentPipVideoAspect(),
+                            autoEnterEnabled = false,
+                        )
+                    }
+                    runCatching { setPictureInPictureParams(params) }
                 }
             }
-        } else if (!isInPictureInPictureMode) {
+        } else {
             pipWatch?.cancel(); pipWatch = null
             pipReceiver?.let { runCatching { unregisterReceiver(it) } }
             pipReceiver = null
+            val reattach = com.music.spotui.data.preferences.VideoBackdropPolicy.shouldReattachOnPipExit(
+                isInPip = false,
+                isStartedOrResumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED),
+            )
+            if (!reattach) {
+                com.music.spotui.video.MusicVideoController.onPipDismissed()
+                com.music.spotui.di.LocalPlayer.onDeviceLocked()
+            }
             pipSong = false
+            updateAutoPipParams()
         }
     }
 
@@ -402,10 +526,15 @@ class MainActivity : AppCompatActivity() {
         // freeze report no one using the app reads (the beta too: "checks that run all the time for nothing").
         if (app.myspoti.engine.BuildConfig.DEBUG) app.myspoti.host.android.MainThreadWatch.start()
         super.onStart()
+        com.music.spotui.video.ScreenLockObserver.refresh(this)
         com.music.spotui.di.AppForeground.onForeground()
+        if (com.music.spotui.video.ScreenLockObserver.canRenderVideo) {
+            com.music.spotui.di.LocalPlayer.onDeviceUnlocked()
+        }
         com.music.spotui.video.MusicVideoController.onForeground()
         com.music.spotui.ui.components.CanvasPlayer.onForeground()
         com.music.spotui.ui.components.AnimatedCoverPlayer.onForeground()
+        updateAutoPipParams()
         // The song shown may have been liked or unliked in another app meanwhile.
         com.music.spotui.di.SongPlayer.refreshLikedIfStale()
         // Asked for over adb (TestControlReceiver's "screenon"): One UI ignores the huge
@@ -421,7 +550,9 @@ class MainActivity : AppCompatActivity() {
         app.myspoti.host.android.MainThreadWatch.stop()
         if (!isChangingConfigurations) {
             com.music.spotui.di.AppForeground.onBackground()
+            com.music.spotui.video.MusicVideoController.onPipDismissed()
             com.music.spotui.video.MusicVideoController.onBackground()
+            com.music.spotui.di.LocalPlayer.onDeviceLocked()
             com.music.spotui.ui.components.CanvasPlayer.onBackground()
             com.music.spotui.ui.components.AnimatedCoverPlayer.onBackground()
             com.music.spotui.ui.components.HomePlaylistPreview.stop()
@@ -429,6 +560,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        com.music.spotui.video.ScreenLockObserver.stop(this)
         pipReceiver?.let { runCatching { unregisterReceiver(it) } }
         pipReceiver = null
         // The process-wide WebView lives in this activity's root while attached:
@@ -647,6 +779,8 @@ class MainActivity : AppCompatActivity() {
      */
     override fun onResume() {
         super.onResume()
+        com.music.spotui.video.ScreenLockObserver.refresh(this)
+        updateAutoPipParams()
         if (!showingLogin) return
         lifecycleScope.launch {
             if (MyspotiRuntime.awaitSignedIn(1_500)) {

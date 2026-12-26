@@ -216,6 +216,18 @@ fun SumUpSearchScreen(
             emptyList()
         }
     }
+    val savedYtStations = remember(source, com.music.spotui.radio.RadioFavoritesStore.favorites.size, com.music.spotui.radio.RadioCustomStreams.streams.size) {
+        if (source == SearchSource.YouTube) {
+            (com.music.spotui.radio.RadioFavoritesStore.youtubeStationsList() +
+                com.music.spotui.radio.RadioCustomStreams.youtubeStationsList())
+                .distinctBy { it.stationUuid }
+        } else {
+            emptyList()
+        }
+    }
+    val traditionalRadioResults = remember(radioResults) {
+        radioResults.filter(com.music.spotui.radio.RadioBrowserApi::isTraditionalRadio)
+    }
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
@@ -363,7 +375,7 @@ fun SumUpSearchScreen(
                                     item = item,
                                     onClick = {
                                         when (item.type) {
-                                            "artist" -> navController.navigate(artistRoute(item.name, item.key))
+                                            "artist" -> navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(item.name, item.key))
                                             "album" -> navController.navigate(albumRoute(item.name, item.singer.orEmpty(), item.key))
                                             "playlist" -> navController.navigate(playlistRoute(item.key, item.name))
                                             "show" -> navController.navigate(showRoute(item.key, item.name))
@@ -400,6 +412,31 @@ fun SumUpSearchScreen(
                     }
                 }
             } else {
+                if (savedYtStations.isNotEmpty()) {
+                    item(key = "yt-saved-live-stations-hdr") {
+                        SearchGlassSectionHeader(title = stringResource(R.string.aa_yt_live_discovery_chip))
+                    }
+                    items(savedYtStations.size, key = { i -> "yt-saved-st:${savedYtStations[i].stationUuid}:$i" }) { i ->
+                        val st = savedYtStations[i]
+                        val isYtMix = !st.isYouTubeLive &&
+                            (st.source == com.music.spotui.radio.RadioSource.YOUTUBE || st.streamUrl.startsWith("ytplaylist://", ignoreCase = true))
+                        SearchGlassResultCard(
+                            title = st.name,
+                            subtitle = if (st.isYouTubeLive) "24/7 Live Broadcast" else st.channelName.ifBlank { "YouTube Station / Mix" },
+                            imageUrl = st.favicon,
+                            badge = if (isYtMix) com.music.spotui.ui.components.SourceBadgeType.YTM_STATION
+                            else com.music.spotui.ui.components.SourceBadgeType.YT_LIVE,
+                            inLibrary = com.music.spotui.radio.RadioFavoritesStore.isFavorite(st.stationUuid),
+                            onClick = {
+                                dismissKeyboard()
+                                com.music.spotui.radio.RadioPlayer.play(st)
+                            },
+                            onMoreClick = {
+                                com.music.spotui.radio.RadioFavoritesStore.toggle(st)
+                            },
+                        )
+                    }
+                }
                 if (ytSeeds.isNotEmpty()) {
                     item(key = "yt-station-seeds") {
                         YouTubeStationSeedsRow(
@@ -562,11 +599,11 @@ fun SumUpSearchScreen(
                 )
             }
         } else if (source == SearchSource.Radio) {
-            if (radioResults.isEmpty()) item {
+            if (traditionalRadioResults.isEmpty()) item {
                 SearchStatus(text, radioLoading, radioError) { searchViewModel.retryRadio() }
             }
-            items(radioResults.size, key = { i -> "radio:${radioResults[i].stationUuid}:$i" }) { i ->
-                val station = radioResults[i]
+            items(traditionalRadioResults.size, key = { i -> "radio:${traditionalRadioResults[i].stationUuid}:$i" }) { i ->
+                val station = traditionalRadioResults[i]
                 SearchRadioStationRow(station = station) {
                     dismissKeyboard()
                     com.music.spotui.radio.RadioPlayer.play(station)
@@ -700,7 +737,7 @@ fun SumUpSearchScreen(
                                             name = topRow.artist.name,
                                             image = topRow.artist.coverUri,
                                         ))
-                                        navController.navigate(artistRoute(topRow.artist.name, topRow.artist.id))
+                                        navController.navigate(artistRoute(artistName = topRow.artist.name, spotifyArtistId = topRow.artist.id, initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY))
                                     },
                                 )
                             }
@@ -714,7 +751,20 @@ fun SumUpSearchScreen(
                                     inLibrary = false,
                                     onClick = {
                                         dismissKeyboard()
-                                        com.music.spotui.video.YouTubeStreamPlayback.startArtistStation(topRow.artist.name, topRow.artist.browseId)
+                                        val navId = "ytmusic:artist:${topRow.artist.browseId}"
+                                        recordRecent(com.music.spotui.data.preferences.RecentItem(
+                                            type = "artist",
+                                            key = navId,
+                                            name = topRow.artist.name,
+                                            image = topRow.artist.thumbnailUrl,
+                                        ))
+                                        navController.navigate(
+                                            artistRoute(
+                                                artistName = topRow.artist.name,
+                                                youtubeBrowseId = topRow.artist.browseId,
+                                                initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE,
+                                            ),
+                                        )
                                     },
                                 )
                             }
@@ -816,7 +866,7 @@ fun SumUpSearchScreen(
                                         name = row.artist.name,
                                         image = row.artist.coverUri,
                                     ))
-                                    navController.navigate(artistRoute(row.artist.name, row.artist.id))
+                                    navController.navigate(artistRoute(artistName = row.artist.name, spotifyArtistId = row.artist.id, initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY))
                                 },
                             )
                         }
@@ -905,7 +955,13 @@ fun SumUpSearchScreen(
                                     name = row.artist.name,
                                     image = row.artist.thumbnailUrl,
                                 ))
-                                navController.navigate(artistRoute(row.artist.name, navId))
+                                navController.navigate(
+                                    artistRoute(
+                                        artistName = row.artist.name,
+                                        youtubeBrowseId = row.artist.browseId,
+                                        initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE,
+                                    ),
+                                )
                             },
                         )
                         is SearchRow.YtVideo -> {
@@ -937,13 +993,18 @@ fun SumUpSearchScreen(
                             )
                         }
                         is SearchRow.YtLiveStation -> {
-                            val stBadge = if (row.station.isYouTubeLive) {
-                                com.music.spotui.ui.components.SourceBadgeType.YT_LIVE
-                            } else {
-                                com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO
+                            val isYtMix = !row.station.isYouTubeLive &&
+                                (row.station.source == com.music.spotui.radio.RadioSource.YOUTUBE || row.station.streamUrl.startsWith("ytplaylist://", ignoreCase = true))
+                            val stBadge = when {
+                                row.station.isYouTubeLive -> com.music.spotui.ui.components.SourceBadgeType.YT_LIVE
+                                isYtMix -> com.music.spotui.ui.components.SourceBadgeType.YTM_STATION
+                                else -> com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO
                             }
-                            val sub = if (row.station.isYouTubeLive) "24/7 Live Broadcast"
-                                else com.music.spotui.radio.ui.stationSubtitle(row.station).ifBlank { stringResource(R.string.live_radio_title) }
+                            val sub = when {
+                                row.station.isYouTubeLive -> "24/7 Live Broadcast"
+                                isYtMix -> row.station.channelName.ifBlank { "YouTube Station / Mix" }
+                                else -> com.music.spotui.radio.ui.stationSubtitle(row.station).ifBlank { stringResource(R.string.live_radio_title) }
+                            }
                             val isSaved = savedStations.containsKey(row.station.stationUuid)
                             SearchGlassResultCard(
                                 title = row.station.name,
@@ -951,7 +1012,7 @@ fun SumUpSearchScreen(
                                 imageUrl = row.station.favicon,
                                 badge = stBadge,
                                 inLibrary = isSaved,
-                                isRadioFallback = !row.station.isYouTubeLive,
+                                isRadioFallback = !row.station.isYouTubeLive && !isYtMix,
                                 onClick = {
                                     dismissKeyboard()
                                     com.music.spotui.radio.RadioPlayer.play(row.station)
@@ -1112,6 +1173,7 @@ private fun SearchStatus(query: String, loading: Boolean, failed: Boolean, onRet
 
 enum class SearchFilter(@androidx.annotation.StringRes val label: Int) {
     Top(R.string.assisted_curation_search_filter_top),
+    Stations(R.string.aa_yt_live_discovery_chip),
     Songs(R.string.assisted_curation_search_filter_songs),
     Artists(R.string.assisted_curation_search_filter_artists),
     Albums(R.string.assisted_curation_search_filter_albums),
@@ -1133,6 +1195,7 @@ internal fun mergeSearchRows(
     if (source == SearchSource.YouTube) {
         return when (filter) {
             SearchFilter.Top -> mixYouTubeResults(ytResults)
+            SearchFilter.Stations -> ytResults.liveStations.map { SearchRow.YtLiveStation(it) }
             SearchFilter.Songs -> ytResults.songs.mapIndexed { idx, item -> SearchRow.YtSong(item, idx) }
             SearchFilter.Artists -> ytResults.artists.map { SearchRow.YtArtist(it) }
             SearchFilter.Videos -> ytResults.videos.mapIndexed { idx, item -> SearchRow.YtVideo(item, idx) }
@@ -1176,6 +1239,7 @@ internal fun mergeSearchRows(
             }
             out
         }
+        SearchFilter.Stations -> ytResults.liveStations.map { SearchRow.YtLiveStation(it) }
         SearchFilter.Artists -> results.artists.map { SearchRow.Artist(it) } + extraYtArtists.map { SearchRow.YtArtist(it) }
         SearchFilter.Videos -> ytResults.videos.mapIndexed { idx, item -> SearchRow.YtVideo(item, idx) }
         else -> filterSearchResults(results, filter)
@@ -1203,7 +1267,7 @@ private fun filterSearchResults(results: SearchResults, filter: SearchFilter): L
     SearchFilter.Artists -> results.artists.map { SearchRow.Artist(it) }
     SearchFilter.Albums -> results.albums.map { SearchRow.Album(it) }
     SearchFilter.Playlists -> results.playlists.map { SearchRow.Playlist(it) }
-    SearchFilter.Podcasts, SearchFilter.Audiobooks, SearchFilter.Videos, SearchFilter.Profiles -> emptyList()
+    SearchFilter.Podcasts, SearchFilter.Audiobooks, SearchFilter.Stations, SearchFilter.Videos, SearchFilter.Profiles -> emptyList()
 }
 
 @Composable
@@ -1259,9 +1323,10 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
     ) {
         val filters = when (source) {
             SearchSource.Radio, SearchSource.Audiobooks -> emptyList()
-            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
+            SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Stations, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
             SearchSource.Spotify -> SearchFilter.entries.filter {
-                it != SearchFilter.Videos && (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
+                it != SearchFilter.Videos && it != SearchFilter.Stations &&
+                    (it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS)
             }
             SearchSource.Both -> SearchFilter.entries.filter {
                 it != SearchFilter.Podcasts || com.music.spotui.data.api.Features.PODCASTS
@@ -1748,12 +1813,12 @@ internal fun SearchRadioStationRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val badge = com.music.spotui.radio.YouTubeLiveStations.classifyBadge(station)
-                if (badge == com.music.spotui.ui.components.BadgeKind.YT_LIVE) {
-                    com.music.spotui.ui.components.SourceBadgePill(com.music.spotui.ui.components.SourceBadgeType.YT_LIVE, fontSize = 8.sp, paddingHorizontal = 5.dp, paddingVertical = 1.dp)
-                } else {
-                    com.music.spotui.ui.components.SourceBadgePill(com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO, fontSize = 8.sp, paddingHorizontal = 5.dp, paddingVertical = 1.dp)
-                }
+                com.music.spotui.ui.components.SourceBadgePill(
+                    com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO,
+                    fontSize = 8.sp,
+                    paddingHorizontal = 5.dp,
+                    paddingVertical = 1.dp,
+                )
                 Text(
                     text = subtitle,
                     color = AppMuted,
@@ -2743,6 +2808,7 @@ fun LiveTrendingCarousel(
     val trendingStations by androidx.compose.runtime.produceState(initialValue = emptyList<com.music.spotui.radio.RadioStation>()) {
         value = runCatching {
             com.music.spotui.radio.RadioBrowserApi.search(limit = 10).stations
+                .filter(com.music.spotui.radio.RadioBrowserApi::isTraditionalRadio)
         }.getOrDefault(emptyList())
     }
     if (trendingStations.isEmpty()) return

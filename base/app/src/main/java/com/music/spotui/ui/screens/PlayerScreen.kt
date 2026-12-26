@@ -452,6 +452,9 @@ fun PlayerScreen(navController: NavController) {
     var mediaReady by remember { mutableStateOf(false) }
     LaunchedEffect(settled) { if (settled) mediaReady = true }
     val carConnected by com.music.spotui.data.preferences.AndroidAutoPrefs.carConnected.collectAsStateWithLifecycle()
+    val unlocked = com.music.spotui.video.ScreenLockObserver.isUnlocked
+    val screenInteractive = com.music.spotui.video.ScreenLockObserver.isInteractive
+    val behindVideoPrefOn = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo
     val ytLiveStation = if (radioActive) com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive } else null
     val ytLiveActive = ytLiveStation != null
     LaunchedEffect(carConnected) {
@@ -463,9 +466,33 @@ fun PlayerScreen(navController: NavController) {
             com.music.spotui.radio.RadioPlayer.videoModeEnabled.value = false
         }
     }
-    val showYtLiveVideo = !carConnected && ytLiveActive && com.music.spotui.radio.RadioPlayer.videoModeEnabled.value && !showLyrics && !mv.fullscreen.value
-    val showVideo = !carConnected && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO && !showLyrics && !mv.fullscreen.value && mediaReady
-    val showBehindVideo = !carConnected && !ytLiveActive && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showYtLiveVideo = com.music.spotui.data.preferences.VideoBackdropPolicy.shouldShowBehindVideo(
+        videoEnabled = behindVideoPrefOn,
+        hasActiveVideoStream = ytLiveActive && com.music.spotui.radio.RadioPlayer.videoModeEnabled.value,
+        isUnlocked = unlocked,
+        isScreenInteractive = screenInteractive,
+        isCarConnected = carConnected,
+    ) && !showLyrics && !mv.fullscreen.value
+    val showVideo = com.music.spotui.data.preferences.VideoBackdropPolicy.shouldShowBehindVideo(
+        videoEnabled = behindVideoPrefOn,
+        hasActiveVideoStream = videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.VIDEO,
+        isUnlocked = unlocked,
+        isScreenInteractive = screenInteractive,
+        isCarConnected = carConnected,
+    ) && !showLyrics && !mv.fullscreen.value && mediaReady
+    val showBehindVideo = com.music.spotui.data.preferences.VideoBackdropPolicy.shouldShowBehindVideo(
+        videoEnabled = behindVideoPrefOn,
+        hasActiveVideoStream = !ytLiveActive && videoOn && mediaMode == com.music.spotui.ui.components.NowPlayingMediaMode.BEHIND,
+        isUnlocked = unlocked,
+        isScreenInteractive = screenInteractive,
+        isCarConnected = carConnected,
+    ) && !showLyrics && !mv.fullscreen.value && mediaReady
+    var behindVideoFirstFrame by remember(mv.player, actualTrackId, ytVideoId, showBehindVideo) { mutableStateOf(false) }
+    val behindVideoAlpha by animateFloatAsState(
+        targetValue = if (showBehindVideo && behindVideoFirstFrame) 1f else 0f,
+        animationSpec = tween(durationMillis = if (energy.policy.lowPower) 200 else 420),
+        label = "behind_video_alpha",
+    )
     LaunchedEffect(songId, showVideo) {
         if (!showVideo && artworkPagerState.currentPage != 1) {
             artworkSwiped = false
@@ -517,43 +544,62 @@ fun PlayerScreen(navController: NavController) {
         val lyricsPeek = if (!com.music.spotui.data.preferences.PlayerLyricsCardPref.shown) 0
             else if (shortWindow) SHORT_PLAYER_PEEK_DP else PLAYER_PEEK_DP
         val pillAboveTitle = canvasUrl != null && !videoOn && !canvasFailed
-        if (showBehindVideo) {
-            // Full-bleed Behind-screen video layer: audio remains solely on SongPlayer (no double audio).
-            com.music.spotui.ui.components.VideoSurface(
-                active = true,
-                fitHeight = true,
-                modifier = Modifier.fillMaxSize(),
-            )
-            com.music.spotui.ui.components.BehindVideoScrimOverlay(Modifier.fillMaxSize())
-        } else if (canvasUrl != null && !videoOn && !canvasFailed) {
-            CanvasVideo(
-                url = canvasUrl,
-                onFirstFrame = { canvasShown = true },
-                onError = { canvasFailed = true; canvasShown = false },
-                playing = songPlayingState && !showLyrics && !audioBuffering,
-                // Read in the layer: the fade then changes the alpha only, without recomposing
-                // the whole player for each of its frames.
-                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = canvasProgress.value },
-            )
-            // Darker only at the top header and behind the bottom controls, leaving the middle Canvas open.
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Lighter dim in the immersive view: the clip is the page there, only the
-                    // compact strip needs something to sit on.
-                    .graphicsLayer { alpha = canvasProgress.value * if (immersive) 0.35f else 1f }
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to Color.Black.copy(alpha = 0.45f),
-                            0.16f to Color.Transparent,
-                            0.52f to Color.Transparent,
-                            0.70f to Color.Black.copy(alpha = 0.50f),
-                            0.88f to Color.Black.copy(alpha = 0.80f),
-                            1.00f to Color.Black.copy(alpha = 0.90f),
-                        )
+        val showCanvasBackdrop = com.music.spotui.data.preferences.VideoBackdropPolicy.shouldShowBehindVideo(
+            videoEnabled = behindVideoPrefOn,
+            hasActiveVideoStream = canvasUrl != null && !videoOn && !canvasFailed,
+            isUnlocked = unlocked,
+            isScreenInteractive = screenInteractive,
+            isCarConnected = carConnected,
+        )
+        com.music.spotui.ui.components.NowPlayingBackdrop(
+            coverUri = songCoverUri,
+            scrimTopAlpha = 0.42f,
+            scrimMidAlpha = 0.56f,
+            scrimBottomAlpha = 0.90f,
+            modifier = Modifier.fillMaxSize(),
+            videoLayer = {
+                if (showBehindVideo) {
+                    // Full-bleed Behind-screen video layer: keeps artwork visible until first frame renders.
+                    com.music.spotui.ui.components.VideoSurface(
+                        active = true,
+                        fitHeight = true,
+                        onFirstFrame = { behindVideoFirstFrame = true },
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = behindVideoAlpha },
                     )
-            )
-        }
+                    com.music.spotui.ui.components.BehindVideoScrimOverlay(
+                        Modifier.fillMaxSize().graphicsLayer { alpha = behindVideoAlpha },
+                    )
+                } else if (showCanvasBackdrop) {
+                    CanvasVideo(
+                        url = canvasUrl!!,
+                        onFirstFrame = { canvasShown = true },
+                        onError = { canvasFailed = true; canvasShown = false },
+                        playing = songPlayingState && !showLyrics && !audioBuffering,
+                        // Read in the layer: the fade then changes the alpha only, without recomposing
+                        // the whole player for each of its frames.
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = canvasProgress.value },
+                    )
+                    // Darker only at the top header and behind the bottom controls, leaving the middle Canvas open.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            // Lighter dim in the immersive view: the clip is the page there, only the
+                            // compact strip needs something to sit on.
+                            .graphicsLayer { alpha = canvasProgress.value * if (immersive) 0.35f else 1f }
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to Color.Black.copy(alpha = 0.45f),
+                                    0.16f to Color.Transparent,
+                                    0.52f to Color.Transparent,
+                                    0.70f to Color.Black.copy(alpha = 0.50f),
+                                    0.88f to Color.Black.copy(alpha = 0.80f),
+                                    1.00f to Color.Black.copy(alpha = 0.90f),
+                                )
+                            )
+                    )
+                }
+            },
+        )
         // The content comes in after the sheet's background (see PlayerOverlay).
         val reveal = com.music.spotui.ui.navigation.LocalPlayerReveal.current
         val revealShift = with(androidx.compose.ui.platform.LocalDensity.current) { 24.dp.toPx() }
@@ -1364,7 +1410,18 @@ private fun contextRoute(np: SongPlayer.NowPlaying): String? {
             com.music.spotui.ui.navigation.playlistRoute(parts[4], name)
         parts.getOrNull(1) == "playlist" && id.isNotBlank() -> com.music.spotui.ui.navigation.playlistRoute(id, name)
         parts.getOrNull(1) == "album" && id.isNotBlank() -> albumRoute(name, "", id)
-        parts.getOrNull(1) == "artist" && id.isNotBlank() -> com.music.spotui.ui.navigation.artistRoute(name, id)
+        np.contextUri.startsWith("ytstation:") && name.isNotBlank() ->
+            com.music.spotui.ui.navigation.artistRoute(
+                artistName = name.removeSuffix(" Station").trim(),
+                youtubeBrowseId = np.contextUri.removePrefix("ytstation:").substringBefore(':').takeIf { it.startsWith("UC") },
+                initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE,
+            )
+        np.contextUri.startsWith("local:artist:") && name.isNotBlank() ->
+            com.music.spotui.ui.navigation.artistRoute(
+                artistName = name,
+                initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.LOCAL,
+            )
+        parts.getOrNull(1) == "artist" && id.isNotBlank() -> com.music.spotui.ui.navigation.artistRouteFromRef(name, np.contextUri)
         else -> null
     }
 }

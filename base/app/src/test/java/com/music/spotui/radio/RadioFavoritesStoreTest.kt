@@ -112,4 +112,25 @@ class RadioFavoritesOrderTest {
         RadioFavoritesStore.remove("a")
         assertEquals(listOf("c", "b"), ids())
     }
+
+    @Test fun traditionalAndYouTubeFavoritesSeparateAndSubsetReorderPreservesSlots() {
+        val f = file()
+        RadioFavoritesStore.load(f)
+        val yt = station("ytlive-6iBCvRdXr80").copy(
+            streamUrl = "ytlive://6iBCvRdXr80",
+            source = RadioSource.YOUTUBE,
+            youtubeVideoId = "6iBCvRdXr80",
+        )
+        RadioFavoritesStore.add(station("a"), now = 1_000L)
+        RadioFavoritesStore.add(yt, now = 2_000L)
+        RadioFavoritesStore.add(station("b"), now = 3_000L)
+
+        assertEquals(listOf("b", "a"), RadioFavoritesStore.traditionalList().map { it.stationUuid })
+        assertEquals(listOf("ytlive-6iBCvRdXr80"), RadioFavoritesStore.youtubeStationsList().map { it.stationUuid })
+
+        assertTrue(RadioFavoritesStore.reorderSubset(listOf("a", "b")))
+        assertEquals(listOf("a", "ytlive-6iBCvRdXr80", "b"), ids())
+        RadioFavoritesStore.load(f)
+        assertEquals(listOf("a", "ytlive-6iBCvRdXr80", "b"), ids())
+    }
 }

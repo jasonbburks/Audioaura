@@ -322,16 +322,30 @@ fun MyNavHost(
         }
 
         page(
-            "${Routes.Artist.route}/{aString}?id={artistId}",
-            arguments = listOf(navArgument("artistId") { defaultValue = "" }),
+            "${Routes.Artist.route}/{aString}?id={artistId}&ytId={youtubeBrowseId}&source={initialSource}",
+            arguments = listOf(
+                navArgument("artistId") { defaultValue = "" },
+                navArgument("youtubeBrowseId") { defaultValue = "" },
+                navArgument("initialSource") { defaultValue = "" },
+            ),
         ) { navBackStackEntry ->
-
-            /* Extracting the id from the route */
-            val aId = navBackStackEntry.arguments?.getString("aString")
-            val artistId = navBackStackEntry.arguments?.getString("artistId").orEmpty()
-            /* We check if it's not null */
-            aId?.let { aid->
-                ArtistScreen(navHostController, aid, artistId)
+            val rawName = navBackStackEntry.arguments?.getString("aString")
+            val rawSpId = navBackStackEntry.arguments?.getString("artistId")?.takeIf { it.isNotBlank() }
+            val rawYtId = navBackStackEntry.arguments?.getString("youtubeBrowseId")?.takeIf { it.isNotBlank() }
+            val rawSource = navBackStackEntry.arguments?.getString("initialSource")?.takeIf { it.isNotBlank() }
+            val resolved = com.music.spotui.ui.viewmodel.resolveArtistRouteArgs(
+                rawSpotifyId = rawSpId,
+                rawYoutubeBrowseId = rawYtId,
+                rawInitialSource = rawSource,
+            )
+            rawName?.let { name ->
+                ArtistScreen(
+                    navController = navHostController,
+                    artistName = name,
+                    spotifyArtistId = resolved.spotifyArtistId,
+                    youtubeBrowseId = resolved.youtubeBrowseId,
+                    initialSource = resolved.initialSource,
+                )
             }
         }
     }

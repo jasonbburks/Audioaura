@@ -324,6 +324,13 @@ fun PodcastPlayerScreen(navController: NavController) {
             .graphicsLayer { translationY = pullToClose.offset }
             .background(Brush.verticalGradient(listOf(tint, AppBackground))),
     ) {
+        com.music.spotui.ui.components.NowPlayingBackdrop(
+            coverUri = cover,
+            scrimTopAlpha = 0.44f,
+            scrimMidAlpha = 0.58f,
+            scrimBottomAlpha = 0.90f,
+            modifier = Modifier.fillMaxSize(),
+        )
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // Top bar: down chevron, "playing from the podcast", the episode's own menu.
             Row(

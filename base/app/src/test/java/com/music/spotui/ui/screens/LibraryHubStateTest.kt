@@ -224,4 +224,39 @@ class LibraryHubStateTest {
             resolveLibraryEntryBadge(LibraryEntry("radio:u1", "Jazz FM", "", "", false, uri = "audioaura:radio:u1")),
         )
     }
+
+    @Test
+    fun radioFilterStrictlyExcludesYouTubeLiveAndYouTubeMixStations() {
+        val radioFm = station("fm-1", "KEXP Seattle", tags = listOf("rock"), country = "United States", language = "english")
+        val ytLive = station("ytlive-6iBCvRdXr80", "Billy Joel: The Station", tags = listOf("rock"), source = RadioSource.YOUTUBE, ytVideoId = "6iBCvRdXr80")
+        val ytMix = RadioStation(
+            stationUuid = "ytstation-RDAMVM12345",
+            name = "Elton John Mix",
+            streamUrl = "ytplaylist://RDAMVM12345",
+            homepage = "",
+            favicon = "",
+            tags = listOf("rock"),
+            country = "",
+            countryCode = "",
+            language = "",
+            codec = "AUDIO",
+            bitrateKbps = 0,
+            votes = 0,
+            clickCount = 0,
+            lastCheckOk = true,
+            source = RadioSource.YOUTUBE,
+        )
+
+        assertTrue(LibraryHubFilters.isTraditionalRadio(radioFm))
+        assertFalse(LibraryHubFilters.isTraditionalRadio(ytLive))
+        assertFalse(LibraryHubFilters.isTraditionalRadio(ytMix))
+        assertTrue(LibraryHubFilters.isYouTubeStation(ytLive))
+        assertTrue(LibraryHubFilters.isYouTubeStation(ytMix))
+
+        val radioFiltered = LibraryHubFilters.filterRadioStations(
+            stations = listOf(radioFm, ytLive, ytMix),
+            genre = "Rock",
+        )
+        assertEquals(listOf("fm-1"), radioFiltered.map { it.stationUuid })
+    }
 }

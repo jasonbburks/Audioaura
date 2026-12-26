@@ -84,7 +84,7 @@ class RadioFavoriteDrag(
         haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
         val moved = order
         // Back where it was, or the favorites changed under the drag: the store's order shows again.
-        if (moved == null || moved == start || !RadioFavoritesStore.reorder(moved)) order = null
+        if (moved == null || moved == start || !RadioFavoritesStore.reorderSubset(moved)) order = null
     }
 
     private fun cancel() {

@@ -1142,8 +1142,8 @@ private fun HomeFeedSection(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = headerUri.startsWith("spotify:artist:")) {
-                    navController.navigate(com.music.spotui.ui.navigation.artistRoute(displayMain, headerUri.substringAfterLast(':')))
+                .clickable(enabled = headerUri.startsWith("spotify:artist:") || headerUri.startsWith("ytmusic:artist:") || headerUri.startsWith("local:")) {
+                    navController.navigate(com.music.spotui.ui.navigation.artistRouteFromRef(displayMain, headerUri))
                 }
                 .padding(16.dp, 20.dp, 16.dp, 8.dp),
         ) {

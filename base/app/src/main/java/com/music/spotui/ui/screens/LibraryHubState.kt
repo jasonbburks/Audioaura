@@ -17,7 +17,7 @@ enum class LibrarySourceTab { ALL, SPOTIFY, YOUTUBE, RADIO, AUDIOBOOKS }
 enum class SpotifySubTab { PLAYLISTS, ARTISTS, ALBUMS, SONGS, PODCASTS, DOWNLOADS }
 
 /** Sub-tabs inside the YouTube Library hub & drill-down page. */
-enum class YouTubeSubTab { PLAYLISTS, ARTISTS, SONGS, SUBS, DOWNLOADS }
+enum class YouTubeSubTab { STATIONS, PLAYLISTS, ALBUMS, ARTISTS, SONGS, SUBS, DOWNLOADS }
 
 /** Expandable 4-column tag-grid categories inside Live Radio. */
 enum class RadioFilterCategory { GENRE, COUNTRY, LANGUAGE }
@@ -51,7 +51,7 @@ class LibraryHubState(
     var allScrollOffset by mutableIntStateOf(0)
 
     var spotifySubTab by mutableStateOf(SpotifySubTab.PLAYLISTS)
-    var youtubeSubTab by mutableStateOf(YouTubeSubTab.PLAYLISTS)
+    var youtubeSubTab by mutableStateOf(YouTubeSubTab.STATIONS)
     var audiobooksSubTab by mutableStateOf(AudiobooksSubTab.ALL)
 
     var expandedRadioCategory by mutableStateOf<RadioFilterCategory?>(null)
@@ -131,7 +131,7 @@ class LibraryHubState(
         fun sortKeyFor(
             source: LibrarySourceTab,
             spotifySubTab: SpotifySubTab = SpotifySubTab.PLAYLISTS,
-            youtubeSubTab: YouTubeSubTab = YouTubeSubTab.PLAYLISTS,
+            youtubeSubTab: YouTubeSubTab = YouTubeSubTab.STATIONS,
             audiobooksSubTab: AudiobooksSubTab = AudiobooksSubTab.ALL,
         ): String = when (source) {
             LibrarySourceTab.ALL -> "hub:ALL"
@@ -191,7 +191,7 @@ class LibraryHubState(
                     spotifySubTab = saved.getOrNull(3)?.let { runCatching { SpotifySubTab.valueOf(it) }.getOrNull() }
                         ?: SpotifySubTab.PLAYLISTS
                     youtubeSubTab = saved.getOrNull(4)?.let { runCatching { YouTubeSubTab.valueOf(it) }.getOrNull() }
-                        ?: YouTubeSubTab.PLAYLISTS
+                        ?: YouTubeSubTab.STATIONS
                     audiobooksSubTab = saved.getOrNull(5)?.let { runCatching { AudiobooksSubTab.valueOf(it) }.getOrNull() }
                         ?: AudiobooksSubTab.ALL
                     expandedRadioCategory = saved.getOrNull(6)?.takeIf { it.isNotBlank() }?.let {
@@ -229,7 +229,14 @@ object LibraryHubFilters {
         "Hindi", "Arabic", "Greek", "Chinese",
     )
 
-    /** Filters radio stations by search query + optional Genre, Country, and Language tags. */
+    /** True only for traditional live radio streams (never YouTube Live or YTM mixes). */
+    fun isTraditionalRadio(station: RadioStation): Boolean =
+        com.music.spotui.radio.RadioBrowserApi.isTraditionalRadio(station)
+
+    /** True only for YouTube Live broadcasts and YouTube Music mix/playlist stations. */
+    fun isYouTubeStation(station: RadioStation): Boolean = !isTraditionalRadio(station)
+
+    /** Filters traditional radio stations by search query + optional Genre, Country, and Language tags. */
     fun filterRadioStations(
         stations: List<RadioStation>,
         query: String = "",
@@ -242,6 +249,7 @@ object LibraryHubFilters {
         val c = country.trim()
         val l = language.trim()
         return stations.filter { st ->
+            if (!isTraditionalRadio(st)) return@filter false
             val matchesQuery = q.isBlank() ||
                 st.name.contains(q, ignoreCase = true) ||
                 st.country.contains(q, ignoreCase = true) ||
@@ -303,4 +311,56 @@ object LibraryHubFilters {
             p != null && p.finished
         }
     }
+}
+
+/**
+ * Pure pagination & horizontal column-chunking helpers for continuous Library carousels.
+ * Shared between Grid (`LazyHorizontalGrid`), List (`chunked(3)`), and Compact (`chunked(4)`).
+ */
+object CarouselPaging {
+    const val DEFAULT_LOOKAHEAD = 3
+    const val INITIAL_BATCH_SIZE = 16
+    const val PAGE_STEP = 16
+    const val LIST_ROWS_PER_COLUMN = 3
+    const val COMPACT_ROWS_PER_COLUMN = 4
+
+    /**
+     * True when the user has scrolled within [lookahead] items of the end of [totalItems]
+     * and more items can be loaded without an active in-flight request.
+     */
+    fun shouldLoadMore(
+        lastVisibleItemIndex: Int,
+        totalItems: Int,
+        lookahead: Int = DEFAULT_LOOKAHEAD,
+        hasMore: Boolean,
+        isLoadingMore: Boolean,
+    ): Boolean {
+        if (!hasMore || isLoadingMore || totalItems <= 0 || lastVisibleItemIndex < 0) return false
+        val threshold = (totalItems - 1 - lookahead.coerceAtLeast(0)).coerceAtLeast(0)
+        return lastVisibleItemIndex >= threshold
+    }
+
+    /** Maps the last visible column index in a chunked `LazyRow` back to the last visible flat item index. */
+    fun lastVisibleFlatIndexForColumns(
+        lastVisibleColumnIndex: Int,
+        rowsPerColumn: Int,
+        totalItems: Int,
+    ): Int {
+        if (lastVisibleColumnIndex < 0 || rowsPerColumn <= 0 || totalItems <= 0) return -1
+        val maxInColumn = ((lastVisibleColumnIndex + 1) * rowsPerColumn) - 1
+        return maxInColumn.coerceAtMost(totalItems - 1)
+    }
+
+    /** Groups flat carousel items into vertical column pages of [rowsPerColumn] for horizontal List/Compact swiping. */
+    fun <T> chunkIntoColumns(items: List<T>, rowsPerColumn: Int): List<List<T>> {
+        if (items.isEmpty()) return emptyList()
+        return items.chunked(rowsPerColumn.coerceAtLeast(1))
+    }
+
+    /** Expands the progressive client-side window cleanly without ever shrinking or resetting scroll state. */
+    fun nextWindowSize(
+        currentLimit: Int,
+        totalAvailable: Int,
+        step: Int = PAGE_STEP,
+    ): Int = (currentLimit + step.coerceAtLeast(1)).coerceAtMost(totalAvailable.coerceAtLeast(0))
 }

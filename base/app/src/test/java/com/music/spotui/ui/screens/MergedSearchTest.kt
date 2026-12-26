@@ -153,4 +153,37 @@ class MergedSearchTest {
             assertTrue(mergeSearchRows(sampleSpotify, sampleYt, SearchSource.Radio, filter).isEmpty())
         }
     }
+
+    @Test fun stationsFilterBelongsToYouTubeAndBothAndExcludesSpotifyAndRadio() {
+        val ytLive = com.music.spotui.radio.RadioStation(
+            stationUuid = "ytlive-6iBCvRdXr80",
+            name = "Billy Joel: The Station",
+            streamUrl = "ytlive://6iBCvRdXr80",
+            homepage = "",
+            favicon = "",
+            tags = listOf("YT LIVE"),
+            country = "",
+            countryCode = "",
+            language = "",
+            codec = "HLS",
+            bitrateKbps = 0,
+            votes = 0,
+            clickCount = 0,
+            lastCheckOk = true,
+            source = com.music.spotui.radio.RadioSource.YOUTUBE,
+            youtubeVideoId = "6iBCvRdXr80",
+            channelName = "Billy Joel",
+        )
+        val ytWithLive = sampleYt.copy(liveStations = listOf(ytLive))
+
+        val ytStations = mergeSearchRows(sampleSpotify, ytWithLive, SearchSource.YouTube, SearchFilter.Stations)
+        assertEquals(1, ytStations.size)
+        assertTrue(ytStations.first() is SearchRow.YtLiveStation)
+
+        val bothStations = mergeSearchRows(sampleSpotify, ytWithLive, SearchSource.Both, SearchFilter.Stations)
+        assertEquals(1, bothStations.size)
+
+        assertTrue(mergeSearchRows(sampleSpotify, ytWithLive, SearchSource.Spotify, SearchFilter.Stations).isEmpty())
+        assertTrue(mergeSearchRows(sampleSpotify, ytWithLive, SearchSource.Radio, SearchFilter.Stations).isEmpty())
+    }
 }

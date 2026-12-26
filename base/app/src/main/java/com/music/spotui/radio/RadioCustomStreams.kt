@@ -42,6 +42,12 @@ object RadioCustomStreams {
 
     fun list(): List<RadioStation> = streams.toList()
 
+    /** Custom traditional live radio streams only (MP3/AAC, HLS .m3u8, HTTP proxy, SXM). */
+    fun traditionalList(): List<RadioStation> = list().filter(RadioBrowserApi::isTraditionalRadio)
+
+    /** Saved YouTube Live broadcasts and YouTube Music station mixes only. */
+    fun youtubeStationsList(): List<RadioStation> = list().filterNot(RadioBrowserApi::isTraditionalRadio)
+
     /** Validates and adds a custom stream (MP3/AAC, HLS .m3u8, or HTTP cleartext URL). */
     fun add(
         name: String,

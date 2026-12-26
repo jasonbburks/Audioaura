@@ -130,14 +130,67 @@ fun episodeRoute(id: String, name: String = ""): String =
     })}?name=${android.net.Uri.encode(name)}"
 
 /**
- * Builds an artist route. When the exact Spotify artist id is known it is
- * carried along so the artist page opens the exact artist instead of
- * re-resolving the name via a fuzzy search ("RAM" must not open "Rammstein").
+ * Source-agnostic unified Artist Profile route. Carries [artistName], optional
+ * [spotifyArtistId], optional [youtubeBrowseId] (`UC...`), and optional [initialSource].
  */
-fun artistRoute(name: String, id: String = ""): String {
-    val base = "${Routes.Artist.route}/${android.net.Uri.encode(name)}"
-    return if (id.isBlank()) base
-    else "$base?id=${android.net.Uri.encode(id)}"
+fun artistRoute(
+    artistName: String,
+    spotifyArtistId: String? = null,
+    youtubeBrowseId: String? = null,
+    initialSource: com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource? = null,
+): String {
+    val cleanName = artistName.ifBlank { "Artist" }
+    val params = ArrayList<String>(3)
+    val sp = spotifyArtistId?.trim().orEmpty()
+    val yt = youtubeBrowseId?.trim().orEmpty()
+    when {
+        yt.isNotBlank() -> {
+            if (sp.isNotBlank()) params += "id=${android.net.Uri.encode(sp)}"
+            params += "ytId=${android.net.Uri.encode(yt.removePrefix("ytmusic:artist:"))}"
+        }
+        sp.startsWith("ytmusic:artist:") || (sp.startsWith("UC") && sp.length >= 20) -> {
+            params += "ytId=${android.net.Uri.encode(sp.removePrefix("ytmusic:artist:"))}"
+        }
+        sp.isNotBlank() -> {
+            params += "id=${android.net.Uri.encode(sp)}"
+        }
+    }
+    if (initialSource != null) {
+        params += "source=${android.net.Uri.encode(initialSource.name)}"
+    }
+    val base = "${Routes.Artist.route}/${android.net.Uri.encode(cleanName)}"
+    return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
+}
+
+/** Classifies a raw artist ID or URI (`spotify:artist:...`, `ytmusic:artist:UC...`, `local:...`, `UC...`) into the unified route. */
+fun artistRouteFromRef(name: String, rawIdOrUri: String?): String {
+    val raw = rawIdOrUri?.trim().orEmpty()
+    return when {
+        raw.startsWith("ytmusic:artist:") || (raw.startsWith("UC") && raw.length >= 20) -> artistRoute(
+            artistName = name,
+            youtubeBrowseId = raw.removePrefix("ytmusic:artist:"),
+            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE,
+        )
+        raw.startsWith("local:") -> artistRoute(
+            artistName = name,
+            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.LOCAL,
+        )
+        raw.startsWith("spotify:artist:") -> artistRoute(
+            artistName = name,
+            spotifyArtistId = raw.substringAfterLast(':'),
+            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY,
+        )
+        raw.isNotBlank() && !raw.contains(':') -> artistRoute(
+            artistName = name,
+            spotifyArtistId = raw,
+            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.SPOTIFY,
+        )
+        else -> artistRoute(
+            artistName = name,
+            spotifyArtistId = raw.takeIf { it.isNotBlank() },
+            initialSource = null,
+        )
+    }
 }
 
 /**
