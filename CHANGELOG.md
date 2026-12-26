@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.7
+
+- **YouTube Live & Station Playback**: Added multi-client InnerTube live-stream fallback with timeouts, uncached `HlsMediaSource` / `DashMediaSource` routing, live-edge startup (`C.TIME_UNSET`), clamped `LiveConfiguration`, live buffer calculation fix (eliminating multi-day buffer offsets), buffering timeout watchdog, and `/youtubei/v1/next` now-playing artist/song polling.
+- **Save Stations & Accurate Source Stats**: Added one-tap **Save / Bookmark Station** on Now Playing and the 3-dot menu backed by WAL `SQLiteOpenHelper` (`saved_stations` in `ListenLedgerDb`), fixed Stats for Nerds source labeling (`YouTube Live`, `YouTube Radio`, `YouTube`, `Live Radio`, reserving `"File on this phone"` strictly for `file://`/`content://`), hid redundant switcher chevrons on live stations, and replaced missing device/cast icons with valid Material vector icons (`Icons.Rounded.Cast` / `Icons.Rounded.Devices`).
+- **Liquid Glass, Sticky Headers & Broadcast Icons**: Raised smoked-glass opacity on the floating Mini-Player, Bottom Navigation Bar, and thermal cool-down fallback so underlying text never bleeds through; added `zIndex` frosted gradient fades on Home and Search sticky headers; kept modern broadcast-wave radio icons across nav and hub surfaces.
+- **Strict Source Ownership & Spelled-Out Badges**: Added persisted opt-in toggles in Settings → Playback (`Allow YouTube Fallback / Higher-Quality Match` and `Prefer Music Video`, both **Off** by default) and gated `SongPlayer` fallback so Spotify failures never silently swap to YouTube. Updated `SourceBadgePill` to spelled-out labels (`Spotify`, `YouTube Music`, `● YouTube Live`, `YouTube Video`, `Live Radio`, `On Phone` / compact `Local`).
+- **Search & Multi-Page Library Hub**: Simplified Search to sources-only filter pills (`All | Spotify | YouTube | Live Radio | On Phone`) with the sliders button on the right; added `SearchOrganizer` enforcing exact section ordering (`Top Result → Stations → Albums → Songs → Playlists → Videos & Concerts`) and zero-repeat deduplication (`YouTube Music` beats `YouTube Video`, `YouTube Live` stays in `Stations` only, `Top Result` never repeats below). Shipped the multi-page Liquid Glass Library Hub with global `Grid | List | Compact` view mode, independent per-source sorting, stacked tinted banners with `Show All →`, and expandable 4-column `Genre`/`Country`/`Language` Live Radio tag grids.
+
 ## 1.5.4
 
 - **Tier 5 Deep Implementation**: Unified cross-source audiobooks (`UnifiedAudiobookCard`) with title/author deduplication across Local, Spotify, LibriVox, Lit2Go (w/ FCIT attribution), Loyal Books, Internet Archive (excluding borrow-only), and YouTube (playlist-first, `>= 25 min` duration filter, numeric chapter sort).
