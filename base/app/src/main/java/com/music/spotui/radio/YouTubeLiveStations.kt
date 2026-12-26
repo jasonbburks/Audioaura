@@ -10,6 +10,17 @@ import com.music.spotui.video.YouTubeSource
 import com.music.spotui.video.YouTubeUrlKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
@@ -24,6 +35,7 @@ import java.net.URLDecoder
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Helpers and extractor bridge for **YouTube 24/7 Live Stations** integrated into Audioaura's
@@ -41,6 +53,22 @@ object YouTubeLiveStations {
 
     private val VIDEO_ID_REGEX = Regex("[A-Za-z0-9_-]{11}")
     private val PLAYLIST_ID_REGEX = Regex("[A-Za-z0-9_-]{10,64}")
+
+    data class LiveNowPlaying(
+        val title: String,
+        val artist: String,
+        val rawSubtitle: String = "",
+    )
+
+    private val nextJson = Json { ignoreUnknownKeys = true }
+    private val nextHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+    private val NEXT_JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    private val SUBTITLE_SEPARATORS = listOf(" - ", " – ", " — ")
 
     data class ResolvedLiveManifest(
         val videoId: String,
@@ -385,8 +413,8 @@ object YouTubeLiveStations {
                     dashUrl.startsWith("http", ignoreCase = true) ->
                         Quad(dashUrl, MimeTypes.APPLICATION_MPD, false, true)
                     else -> {
-                        val fallback = info.videoStreams.firstOrNull { it.content.startsWith("http", true) }?.content
-                            ?: info.audioStreams.firstOrNull { it.content.startsWith("http", true) }?.content
+                        val fallback = info.audioStreams.firstOrNull { it.content.startsWith("http", true) }?.content
+                            ?: info.videoStreams.firstOrNull { it.content.startsWith("http", true) }?.content
                             ?: ""
                         if (fallback.isBlank()) {
                             return LiveCheckResult.Failed(ErrorKind.OTHER, "No live manifest available")
@@ -484,6 +512,72 @@ object YouTubeLiveStations {
             skippedUnavailable = filtered.skippedUnavailable,
             skippedDuplicate = filtered.skippedDuplicate,
         )
+    }
+
+    /**
+     * Parses YouTube's live station subtitle (`"Artist - Song (and everything else)"`) into
+     * separate [LiveNowPlaying.artist] and [LiveNowPlaying.title] fields.
+     */
+    fun parseLiveSubtitle(subtitle: String): LiveNowPlaying? {
+        val clean = subtitle.trim()
+        if (clean.isEmpty()) return null
+        val sep = SUBTITLE_SEPARATORS.firstOrNull { clean.contains(it) }
+        if (sep == null) {
+            return LiveNowPlaying(title = clean, artist = "", rawSubtitle = clean)
+        }
+        val artist = clean.substringBefore(sep).trim()
+        val title = clean.substringAfter(sep).trim()
+        if (title.isEmpty()) {
+            return LiveNowPlaying(title = clean, artist = "", rawSubtitle = clean)
+        }
+        return LiveNowPlaying(title = title, artist = artist, rawSubtitle = clean)
+    }
+
+    /**
+     * Extracts `videoPrimaryInfoRenderer.subtitle` (`simpleText` or joined `runs[*].text`)
+     * from a YouTube InnerTube `/youtubei/v1/next` JSON payload.
+     */
+    fun extractLiveSubtitleFromNextJson(jsonBody: String): String? = runCatching {
+        val root = nextJson.parseToJsonElement(jsonBody).jsonObject
+        val contents = root["contents"]
+            ?.jsonObject?.get("twoColumnWatchNextResults")
+            ?.jsonObject?.get("results")
+            ?.jsonObject?.get("results")
+            ?.jsonObject?.get("contents")
+            ?.jsonArray ?: return@runCatching null
+        for (item in contents) {
+            val primary = (item as? JsonObject)?.get("videoPrimaryInfoRenderer") as? JsonObject ?: continue
+            val subtitleObj = primary["subtitle"] as? JsonObject ?: continue
+            val simple = subtitleObj["simpleText"]?.jsonPrimitive?.contentOrNull?.trim()
+            if (!simple.isNullOrBlank()) return@runCatching simple
+            val runs = subtitleObj["runs"] as? JsonArray
+            val joined = runs?.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull }
+                ?.joinToString("")
+                ?.trim()
+            if (!joined.isNullOrBlank()) return@runCatching joined
+        }
+        null
+    }.getOrNull()
+
+    /**
+     * Fetches the current song/artist subtitle for a 24/7 YouTube Live station via InnerTube
+     * `/youtubei/v1/next` (no auth required). Returns `null` when unavailable or on error.
+     */
+    suspend fun fetchLiveNowPlaying(videoId: String): LiveNowPlaying? = withContext(Dispatchers.IO) {
+        if (!VIDEO_ID_REGEX.matches(videoId)) return@withContext null
+        runCatching {
+            val payload = """{"videoId":"$videoId","context":{"client":{"clientName":"WEB","clientVersion":"2.20250101.00.00","hl":"en","gl":"US"}}}"""
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/next")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                .post(payload.toRequestBody(NEXT_JSON_MEDIA_TYPE))
+                .build()
+            nextHttpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body.string()
+                extractLiveSubtitleFromNextJson(body)?.let(::parseLiveSubtitle)
+            }
+        }.getOrNull()
     }
 
     private fun queryParam(rawQuery: String?, key: String): String? {

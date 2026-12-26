@@ -1971,7 +1971,19 @@ fun PlayerConnectRow(
                 contentDescription = stringResource(R.string.mr_user_route_category_name),
             )
             Spacer(Modifier.width(8.dp))
-            val sourceText = com.music.spotui.ui.components.playingSourceLabel().ifBlank { "Spotify" }
+            val sourceText = com.music.spotui.ui.components.playingSourceLabel().ifBlank {
+                val activeRadio = com.music.spotui.radio.RadioPlayer.current()
+                val localTrack = com.music.spotui.di.LocalPlayer.current()
+                when {
+                    activeRadio?.isYouTubeLive == true ||
+                        localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME -> "YT Live"
+                    activeRadio != null || localTrack?.isRadio == true -> "Live Radio"
+                    SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
+                        com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null -> "YouTube"
+                    com.music.spotui.di.LocalPlayer.active.value -> "Local"
+                    else -> "Spotify"
+                }
+            }
             var nerd by remember { mutableStateOf(false) }
             if (nerd) com.music.spotui.ui.components.StatsForNerdsSheet { nerd = false }
             Row(

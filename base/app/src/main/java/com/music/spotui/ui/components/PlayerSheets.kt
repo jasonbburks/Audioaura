@@ -149,16 +149,67 @@ fun activeDeviceIcon(): ImageVector {
  * name and the quality it announced; a download; Spotify's codec and bitrate), shown under the
  * output device. Spotify music has a label even before codec and bitrate are known.
  */
+/** Pure label resolver for non-Spotify local playback (YT Live, Live Radio, YouTube, extension, or downloaded). */
+internal fun resolveLocalPlaybackSourceLabel(
+    isYouTubeLive: Boolean,
+    isRadio: Boolean,
+    isHls: Boolean = false,
+    bitrateKbps: Int = 0,
+    isYouTubeStream: Boolean = false,
+    isYouTubeVideo: Boolean = false,
+    extensionOrDownloadLabel: String = "",
+): String = when {
+    isYouTubeLive -> "YT Live"
+    isRadio && isHls && bitrateKbps > 0 -> "HLS • ${bitrateKbps}k"
+    isRadio && isHls -> "HLS • Live"
+    isRadio && bitrateKbps > 0 -> "Live Radio • ${bitrateKbps}k"
+    isRadio -> "Live Radio"
+    isYouTubeStream && isYouTubeVideo -> "YouTube Video"
+    isYouTubeStream -> "YouTube"
+    extensionOrDownloadLabel.isNotBlank() -> extensionOrDownloadLabel
+    else -> ""
+}
+
 @Composable
 fun playingSourceLabel(): String {
     val uri = SongPlayer.nowPlaying.value.uri
     val answers = com.music.spotui.extensions.ExtensionAudio.answers.intValue
     val downloaded = stringResource(R.string.player_source_downloaded)
+    // Read songId/local active/ytId so Compose recomposes on track or radio transitions.
+    com.music.spotui.di.Graph.currentSongState.songId.value
+    val localActive = com.music.spotui.di.LocalPlayer.active.value
+    val ytVideoId = SongPlayer.currentYouTubeVideoId.value
     // A source picked in the quality sheet for this session: said, discreetly, at the line's end.
     val temporary = com.music.spotui.extensions.Extensions.sessionSource.collectAsState().value?.let { stringResource(R.string.source_pick_tag) }
     if (SongPlayer.routing) return ""
-    val label = if (!com.music.spotui.di.LocalPlayer.active.value) spotifyQualityLabel(uri) else remember(uri, answers, downloaded) {
-        com.music.spotui.di.LocalPlayer.current()?.let { com.music.spotui.extensions.ExtensionAudio.sourceLabel(it, downloaded) }.orEmpty()
+    val label = if (!localActive) {
+        spotifyQualityLabel(uri)
+    } else {
+        val localTrack = com.music.spotui.di.LocalPlayer.current()
+        val radio = com.music.spotui.radio.RadioPlayer.current()
+        val isYtLive = radio?.isYouTubeLive == true ||
+            localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME ||
+            uri.startsWith("ytlive://", ignoreCase = true) ||
+            uri.startsWith("ytplaylist://", ignoreCase = true)
+        val isRadio = radio != null || localTrack?.isRadio == true || uri.startsWith("radio:")
+        val isYtStream = !isYtLive && (
+            ytVideoId.isNotBlank() ||
+                com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null ||
+                com.music.spotui.video.YouTubeStreamPlayback.isYouTubeUrl(uri)
+            )
+        val isYtVideo = com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(localTrack?.uri)
+        val extLabel = remember(uri, answers, downloaded) {
+            localTrack?.let { com.music.spotui.extensions.ExtensionAudio.sourceLabel(it, downloaded) }.orEmpty()
+        }
+        resolveLocalPlaybackSourceLabel(
+            isYouTubeLive = isYtLive,
+            isRadio = isRadio,
+            isHls = radio?.hls == true,
+            bitrateKbps = radio?.bitrateKbps ?: 0,
+            isYouTubeStream = isYtStream,
+            isYouTubeVideo = isYtVideo,
+            extensionOrDownloadLabel = extLabel,
+        )
     }
     return if (temporary == null || label.isBlank() || uri.startsWith("spotify:episode:")) label else "$label · $temporary"
 }

@@ -228,11 +228,13 @@ object InnerTubeStationRepository {
                 val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
                 val streamingData = playerResponse.streamingData ?: return@withContext null
 
+                val hlsUrl = streamingData.hlsManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
                 val bestAudio = streamingData.adaptiveFormats
                     .filter { it.isAudio || it.mimeType?.startsWith("audio/", ignoreCase = true) == true }
                     .maxByOrNull { it.bitrate }
 
-                val url = bestAudio?.url ?: streamingData.hlsManifestUrl
+                // Prefer HLS manifest for live broadcasts; fall back to highest-bitrate adaptive audio.
+                val url = hlsUrl ?: bestAudio?.url
                 url?.takeIf { it.startsWith("http", ignoreCase = true) }
             } catch (_: Throwable) {
                 null

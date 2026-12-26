@@ -214,22 +214,35 @@ fun BehindVideoScrimOverlay(modifier: Modifier = Modifier) {
     )
 }
 
-/** Compact tappable chip beneath the Now Playing title (`Spotify`, `YouTube`, `HLS • 128k`, etc.). */
+/** Compact tappable chip beneath the Now Playing title (`Spotify`, `YouTube`, `YT Live`, `HLS • 128k`, etc.). */
 @Composable
 fun SourceQualityChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    com.music.spotui.di.Graph.currentSongState.songId.value
+    val localActive = com.music.spotui.di.LocalPlayer.active.value
+    val localTrack = if (localActive) com.music.spotui.di.LocalPlayer.current() else null
     val radio = RadioPlayer.current()
     val npUri = SongPlayer.nowPlaying.value.uri
-    val isYt = YouTubeStreamPlayback.isYouTubeUrl(npUri)
+    val isYtLive = radio?.isYouTubeLive == true ||
+        localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME ||
+        npUri.startsWith("ytlive://", ignoreCase = true) ||
+        npUri.startsWith("ytplaylist://", ignoreCase = true)
+    val isRadio = radio != null || localTrack?.isRadio == true || npUri.startsWith("radio:")
+    val isYt = !isYtLive && (
+        YouTubeStreamPlayback.isYouTubeUrl(npUri) ||
+            SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
+            YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null
+        )
     val label = when {
-        radio != null && radio.isYouTubeLive -> "YT Live"
-        radio != null && radio.hls && radio.bitrateKbps > 0 -> "HLS • ${radio.bitrateKbps}k"
-        radio != null && radio.hls -> "HLS • Live"
-        radio != null && radio.bitrateKbps > 0 -> "Live Radio • ${radio.bitrateKbps}k"
-        radio != null -> "Live Radio"
+        isYtLive -> "YT Live"
+        isRadio && radio?.hls == true && radio.bitrateKbps > 0 -> "HLS • ${radio.bitrateKbps}k"
+        isRadio && radio?.hls == true -> "HLS • Live"
+        isRadio && (radio?.bitrateKbps ?: 0) > 0 -> "Live Radio • ${radio!!.bitrateKbps}k"
+        isRadio -> "Live Radio"
         isYt -> "YouTube"
+        localActive -> "Local"
         else -> "Spotify"
     }
     Row(
@@ -265,9 +278,20 @@ fun SourceSwitcherSheet(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    com.music.spotui.di.Graph.currentSongState.songId.value
+    val localTrack = if (com.music.spotui.di.LocalPlayer.active.value) com.music.spotui.di.LocalPlayer.current() else null
     val radio = RadioPlayer.current()
     val npUri = SongPlayer.nowPlaying.value.uri
-    val isYt = YouTubeStreamPlayback.isYouTubeUrl(npUri)
+    val isYtLive = radio?.isYouTubeLive == true ||
+        localTrack?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME ||
+        npUri.startsWith("ytlive://", ignoreCase = true) ||
+        npUri.startsWith("ytplaylist://", ignoreCase = true)
+    val isRadio = radio != null || localTrack?.isRadio == true || npUri.startsWith("radio:") || isYtLive
+    val isYt = !isYtLive && (
+        YouTubeStreamPlayback.isYouTubeUrl(npUri) ||
+            SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
+            YouTubeStreamPlayback.videoIdOf(localTrack?.uri) != null
+        )
     LookSheet(onDismissRequest = onDismiss, containerColor = AppSurface) {
         Column(
             modifier = Modifier
@@ -283,7 +307,7 @@ fun SourceSwitcherSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 10.dp),
             )
-            if (radio == null && title.isNotBlank()) {
+            if (!isRadio && title.isNotBlank()) {
                 SheetActionRow(
                     icon = Icons.Outlined.SwapHoriz,
                     label = stringResource(if (isYt) R.string.aa_np_switch_to_spotify else R.string.aa_np_switch_to_youtube),

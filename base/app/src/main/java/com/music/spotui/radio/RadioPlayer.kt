@@ -7,7 +7,9 @@ import com.music.spotui.di.Graph
 import com.music.spotui.di.LocalPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -42,6 +44,44 @@ object RadioPlayer {
      * Forced to `false` while `AndroidAutoPrefs.carConnected` is `true` or when leaving a station.
      */
     val videoModeEnabled = androidx.compose.runtime.mutableStateOf(false)
+
+    /** Dynamic currently-playing song/artist parsed from YouTube Live's `/youtubei/v1/next` subtitle. */
+    val liveNowPlaying = androidx.compose.runtime.mutableStateOf<YouTubeLiveStations.LiveNowPlaying?>(null)
+
+    private var metadataPollJob: Job? = null
+    private const val LIVE_METADATA_POLL_MS = 15_000L
+
+    /** Returns the parsed live song/artist only when [trackId] is the active YouTube Live station. */
+    fun liveNowPlayingFor(trackId: Long): YouTubeLiveStations.LiveNowPlaying? {
+        val station = current()?.takeIf { it.isYouTubeLive } ?: return null
+        return liveNowPlaying.value?.takeIf { stableId(station) == trackId }
+    }
+
+    private fun stopMetadataPolling() {
+        metadataPollJob?.cancel()
+        metadataPollJob = null
+        liveNowPlaying.value = null
+    }
+
+    private fun startLiveMetadataPolling(station: RadioStation, requestId: Int) {
+        metadataPollJob?.cancel()
+        liveNowPlaying.value = null
+        metadataPollJob = scope.launch {
+            while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                val parsed = YouTubeLiveStations.fetchLiveNowPlaying(station.youtubeVideoId)
+                if (playRequest != requestId) break
+                if (parsed != null && parsed != liveNowPlaying.value) {
+                    withContext(Dispatchers.Main) {
+                        if (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                            liveNowPlaying.value = parsed
+                            com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
+                        }
+                    }
+                }
+                delay(LIVE_METADATA_POLL_MS)
+            }
+        }
+    }
 
     /** True if the active station has already attempted one automatic manifest re-resolution. */
     fun hasRetriedManifest(): Boolean = ytLiveReResolved
@@ -135,6 +175,7 @@ object RadioPlayer {
             )
             started = canonical
             ytLiveReResolved = false
+            stopMetadataPolling()
             val req = ++playRequest
             streamStatus.value = StreamStatus.CONNECTING
             startYouTubeLive(canonical, req)
@@ -147,6 +188,7 @@ object RadioPlayer {
         }
         started = station
         ytLiveReResolved = false
+        stopMetadataPolling()
         playRequest++
         streamStatus.value = StreamStatus.CONNECTING
         RadioStreamInfo.begin(station.streamUrl)
@@ -159,25 +201,57 @@ object RadioPlayer {
 
     private fun startYouTubeLive(station: RadioStation, requestId: Int) {
         scope.launch {
-            val innerTubeAudioUrl = InnerTubeStationRepository.resolveAudioStreamUrl(station.youtubeVideoId)
-            val check = if (innerTubeAudioUrl != null) {
-                val resolved = YouTubeLiveStations.ResolvedLiveManifest(
-                    videoId = station.youtubeVideoId,
-                    url = innerTubeAudioUrl,
-                    mimeType = if (RadioBrowserApi.looksHls(innerTubeAudioUrl)) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else null,
-                    isHls = RadioBrowserApi.looksHls(innerTubeAudioUrl),
-                    isDash = false,
-                    title = station.name,
-                    channelName = station.channelName,
-                    thumbnailUrl = station.favicon,
-                )
-                YouTubeLiveStations.LiveCheckResult.Live(station = station.copy(hls = resolved.isHls), resolved = resolved)
+            val freshCached = if (!ytLiveReResolved) {
+                YouTubeLiveStations.cachedManifest(station.youtubeVideoId)
+                    ?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < 60_000L && it.url.startsWith("http", ignoreCase = true) }
             } else {
-                YouTubeLiveStations.resolveLive(
+                null
+            }
+            val check = if (freshCached != null) {
+                YouTubeLiveStations.LiveCheckResult.Live(
+                    station = station.copy(
+                        hls = freshCached.isHls,
+                        codec = if (freshCached.isHls) "HLS" else if (freshCached.isDash) "DASH" else "LIVE",
+                    ),
+                    resolved = freshCached,
+                )
+            } else {
+                // Prefer NewPipeExtractor live resolution first (checks live vs VOD, selects HLS/DASH manifest, sets headers & cache).
+                val primary = YouTubeLiveStations.resolveLive(
                     videoId = station.youtubeVideoId,
                     fresh = true,
                     existing = station,
                 )
+                if (primary is YouTubeLiveStations.LiveCheckResult.Failed) {
+                    val innerTubeAudioUrl = InnerTubeStationRepository.resolveAudioStreamUrl(station.youtubeVideoId)
+                    if (innerTubeAudioUrl != null) {
+                        val isHls = RadioBrowserApi.looksHls(innerTubeAudioUrl)
+                        val isDash = innerTubeAudioUrl.contains("mpd", ignoreCase = true) || innerTubeAudioUrl.contains("dash", ignoreCase = true)
+                        val resolved = YouTubeLiveStations.ResolvedLiveManifest(
+                            videoId = station.youtubeVideoId,
+                            url = innerTubeAudioUrl,
+                            mimeType = when {
+                                isHls -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
+                                isDash -> androidx.media3.common.MimeTypes.APPLICATION_MPD
+                                else -> null
+                            },
+                            isHls = isHls,
+                            isDash = isDash,
+                            title = station.name,
+                            channelName = station.channelName,
+                            thumbnailUrl = station.favicon,
+                            headers = com.music.spotui.video.MusicVideoController.streamHeaders(innerTubeAudioUrl),
+                        )
+                        YouTubeLiveStations.LiveCheckResult.Live(
+                            station = station.copy(hls = isHls, codec = if (isHls) "HLS" else if (isDash) "DASH" else "LIVE"),
+                            resolved = resolved,
+                        )
+                    } else {
+                        primary
+                    }
+                } else {
+                    primary
+                }
             }
             withContext(Dispatchers.Main) {
                 if (playRequest != requestId) return@withContext
@@ -191,6 +265,7 @@ object RadioPlayer {
                             context = Graph.app.getString(app.myspoti.engine.R.string.live_radio_title),
                             contextUri = "",
                         )
+                        startLiveMetadataPolling(check.station, requestId)
                     }
                     is YouTubeLiveStations.LiveCheckResult.NotLiveVod -> {
                         markYouTubeLiveFailure(YouTubeLiveStations.ErrorKind.VOD_NOT_LIVE)
@@ -228,6 +303,7 @@ object RadioPlayer {
     /** Leaves radio: only actually stops LocalPlayer if it is still on the station (not, say, a song since played). */
     fun stop() {
         playRequest++
+        stopMetadataPolling()
         if (LocalPlayer.current()?.isRadio == true) LocalPlayer.stop()
         started = null
         ytLiveReResolved = false
@@ -293,7 +369,7 @@ object RadioPlayer {
             uri = android.net.Uri.parse(playUri),
             title = station.name,
             artist = artist,
-            album = Graph.app.getString(app.myspoti.engine.R.string.live_radio_title),
+            album = if (station.isYouTubeLive) station.name else Graph.app.getString(app.myspoti.engine.R.string.live_radio_title),
             durationMs = 0L,
             artUri = resolveArtUri(station),
             isRadio = true,

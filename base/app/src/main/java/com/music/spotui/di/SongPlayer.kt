@@ -4641,11 +4641,27 @@ object SongPlayer {
     private fun streamedTrackId(t: com.music.spotui.data.local.LocalTrack) =
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
 
+    /** Re-publishes the active local track's metadata (e.g., when a live YouTube station's song changes). */
+    fun refreshCurrentLocalMeta() {
+        val t = LocalPlayer.current() ?: return
+        if (!LocalPlayer.active.value) return
+        onLocalState(t, playing, getCurrentPosition(), durationMs)
+    }
+
     private fun localSong(t: com.music.spotui.data.local.LocalTrack, dur: Long = t.durationMs): SongsModel {
         com.music.spotui.data.offline.OfflineStore.byLocalId(t.id)?.let { return com.music.spotui.data.offline.OfflineStore.toSong(it).copy(durationMs = dur.toInt()) }
         val trackId = streamedTrackId(t)
-        return SongsModel(id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff, title = t.title, album = t.album,
-            singer = t.artist, coverUri = t.artUri.toString(), url = "local:${t.uri}", durationMs = dur.toInt(), spotifyTrackId = trackId)
+        val liveNp = if (t.isRadio) com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(t.id) else null
+        return SongsModel(
+            id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff,
+            title = liveNp?.title?.ifBlank { t.title } ?: t.title,
+            album = t.album,
+            singer = liveNp?.artist?.ifBlank { t.artist } ?: t.artist,
+            coverUri = t.artUri.toString(),
+            url = "local:${t.uri}",
+            durationMs = dur.toInt(),
+            spotifyTrackId = trackId,
+        )
     }
 
     /**

@@ -48,6 +48,32 @@ enum class SourceBadgeType(
                 else -> SPOTIFY
             }
         }
+
+        /** Pure resolver for the active playback badge across MiniPlayer and Now Playing surfaces. */
+        fun resolveNowPlaying(
+            npUri: String,
+            isRadioActive: Boolean,
+            isYouTubeLive: Boolean,
+            isYouTubeStream: Boolean,
+            isLocalActive: Boolean = false,
+        ): SourceBadgeType = when {
+            isYouTubeLive ||
+                npUri.startsWith("ytlive://", ignoreCase = true) ||
+                npUri.startsWith("ytplaylist://", ignoreCase = true) -> YT_LIVE
+            isRadioActive ||
+                npUri.startsWith("radio:", ignoreCase = true) ||
+                npUri.startsWith("audioaura:radio:", ignoreCase = true) -> LIVE_RADIO
+            isYouTubeStream ||
+                npUri.startsWith("ytstream:", ignoreCase = true) ||
+                npUri.startsWith("ytvideo:", ignoreCase = true) ||
+                npUri.contains("youtube", ignoreCase = true) ||
+                npUri.contains("youtu.be", ignoreCase = true) -> YTM_STATION
+            isLocalActive ||
+                npUri.startsWith("local:") ||
+                npUri.startsWith("file:") ||
+                npUri.startsWith("content:") -> LOCAL_FILE
+            else -> SPOTIFY
+        }
     }
 }
 

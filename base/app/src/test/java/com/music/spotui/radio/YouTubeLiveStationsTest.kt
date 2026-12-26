@@ -233,4 +233,81 @@ class YouTubeLiveStationsTest {
             ),
         )
     }
+
+    @Test
+    fun parsesLiveSubtitleIntoArtistAndTitlePreservingEverythingAfterSeparator() {
+        val elton = YouTubeLiveStations.parseLiveSubtitle(
+            "Elton John, Kiki Dee - Don’t Go Breaking My Heart (Live at Empire Pool, Wembley, 1977)",
+        )
+        assertEquals("Elton John, Kiki Dee", elton?.artist)
+        assertEquals("Don’t Go Breaking My Heart (Live at Empire Pool, Wembley, 1977)", elton?.title)
+
+        val extraDash = YouTubeLiveStations.parseLiveSubtitle("Artist Name - Song Title - Acoustic Version")
+        assertEquals("Artist Name", extraDash?.artist)
+        assertEquals("Song Title - Acoustic Version", extraDash?.title)
+
+        val enDash = YouTubeLiveStations.parseLiveSubtitle("Billy Joel – Piano Man (Live)")
+        assertEquals("Billy Joel", enDash?.artist)
+        assertEquals("Piano Man (Live)", enDash?.title)
+
+        val noSeparator = YouTubeLiveStations.parseLiveSubtitle("Rocket Man (Live)")
+        assertEquals("", noSeparator?.artist)
+        assertEquals("Rocket Man (Live)", noSeparator?.title)
+
+        assertNull(YouTubeLiveStations.parseLiveSubtitle("   "))
+    }
+
+    @Test
+    fun extractsLiveSubtitleFromInnerTubeNextJsonSimpleTextAndRuns() {
+        val simpleJson = """
+            {
+              "contents": {
+                "twoColumnWatchNextResults": {
+                  "results": {
+                    "results": {
+                      "contents": [
+                        {
+                          "videoPrimaryInfoRenderer": {
+                            "title": { "runs": [{ "text": "Elton John TV | The Official Station" }] },
+                            "subtitle": { "simpleText": "Elton John, Kiki Dee - Don’t Go Breaking My Heart (Live at Empire Pool, Wembley, 1977)" }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedSimple = YouTubeLiveStations.extractLiveSubtitleFromNextJson(simpleJson)
+            ?.let(YouTubeLiveStations::parseLiveSubtitle)
+        assertEquals("Elton John, Kiki Dee", parsedSimple?.artist)
+        assertEquals("Don’t Go Breaking My Heart (Live at Empire Pool, Wembley, 1977)", parsedSimple?.title)
+
+        val runsJson = """
+            {
+              "contents": {
+                "twoColumnWatchNextResults": {
+                  "results": {
+                    "results": {
+                      "contents": [
+                        {
+                          "videoPrimaryInfoRenderer": {
+                            "subtitle": { "runs": [{ "text": "Elton John" }, { "text": " - " }, { "text": "Tiny Dancer" }] }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val parsedRuns = YouTubeLiveStations.extractLiveSubtitleFromNextJson(runsJson)
+            ?.let(YouTubeLiveStations::parseLiveSubtitle)
+        assertEquals("Elton John", parsedRuns?.artist)
+        assertEquals("Tiny Dancer", parsedRuns?.title)
+
+        assertNull(YouTubeLiveStations.extractLiveSubtitleFromNextJson("{}"))
+    }
 }

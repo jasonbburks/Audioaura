@@ -422,13 +422,22 @@ fun MiniPlayer() {
                                     modifier = Modifier.weight(1f, fill = false).titleMarquee(iterations = 1),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
+                                val miniRadio = com.music.spotui.radio.RadioPlayer.current()
+                                val miniLocal = com.music.spotui.di.LocalPlayer.current()
+                                val miniIsYtLive = miniRadio?.isYouTubeLive == true ||
+                                    miniLocal?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME
+                                val miniIsYt = !miniIsYtLive && (
+                                    com.music.spotui.di.SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
+                                        com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(miniLocal?.uri) != null
+                                    )
                                 SourceBadgePill(
-                                    source = when {
-                                        com.music.spotui.radio.RadioPlayer.isActive() || np.uri.startsWith("radio:") -> SourceBadgeType.LIVE_RADIO
-                                        np.uri.contains("youtube") || np.uri.contains("yt") -> SourceBadgeType.YTM_STATION
-                                        np.uri.startsWith("local:") || np.uri.startsWith("file:") || np.uri.startsWith("content:") -> SourceBadgeType.LOCAL_FILE
-                                        else -> SourceBadgeType.SPOTIFY
-                                    },
+                                    source = SourceBadgeType.resolveNowPlaying(
+                                        npUri = np.uri,
+                                        isRadioActive = com.music.spotui.radio.RadioPlayer.isActive() || miniLocal?.isRadio == true,
+                                        isYouTubeLive = miniIsYtLive,
+                                        isYouTubeStream = miniIsYt,
+                                        isLocalActive = com.music.spotui.di.LocalPlayer.active.value,
+                                    ),
                                     fontSize = 8.sp,
                                     paddingHorizontal = 4.dp,
                                     paddingVertical = 1.dp,
@@ -454,13 +463,22 @@ fun MiniPlayer() {
                                 Icon(androidx.compose.ui.res.painterResource(id = R.drawable.ic_volume), contentDescription = null, tint = com.music.spotui.ui.theme.AppAccent, modifier = Modifier.size(14.dp))
                                 Text(remote.name, color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
+                                val miniRadio = com.music.spotui.radio.RadioPlayer.current()
+                                val miniLocal = com.music.spotui.di.LocalPlayer.current()
+                                val miniIsYtLive = miniRadio?.isYouTubeLive == true ||
+                                    miniLocal?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME
+                                val miniIsYt = !miniIsYtLive && (
+                                    com.music.spotui.di.SongPlayer.currentYouTubeVideoId.value.isNotBlank() ||
+                                        com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(miniLocal?.uri) != null
+                                    )
                                 SourceBadgePill(
-                                    source = when {
-                                        com.music.spotui.radio.RadioPlayer.isActive() || np.uri.startsWith("radio:") -> SourceBadgeType.LIVE_RADIO
-                                        np.uri.contains("youtube") || np.uri.contains("yt") -> SourceBadgeType.YTM_STATION
-                                        np.uri.startsWith("local:") || np.uri.startsWith("file:") || np.uri.startsWith("content:") -> SourceBadgeType.LOCAL_FILE
-                                        else -> SourceBadgeType.SPOTIFY
-                                    },
+                                    source = SourceBadgeType.resolveNowPlaying(
+                                        npUri = np.uri,
+                                        isRadioActive = com.music.spotui.radio.RadioPlayer.isActive() || miniLocal?.isRadio == true,
+                                        isYouTubeLive = miniIsYtLive,
+                                        isYouTubeStream = miniIsYt,
+                                        isLocalActive = com.music.spotui.di.LocalPlayer.active.value,
+                                    ),
                                     fontSize = 8.sp,
                                     paddingHorizontal = 4.dp,
                                     paddingVertical = 1.dp,
