@@ -1316,8 +1316,9 @@ internal fun SearchAudiobookRow(book: com.music.spotui.data.entity.PodcastModel,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            val meta = if (book.publisher.isNotBlank()) {
-                "${stringResource(R.string.search_audiobook_badge)} • ${book.publisher}"
+            val bylineText = book.byline.ifBlank { book.publisher }
+            val meta = if (bylineText.isNotBlank()) {
+                "${stringResource(R.string.search_audiobook_badge)} • $bylineText"
             } else {
                 stringResource(R.string.search_audiobook_badge)
             }
@@ -2425,14 +2426,14 @@ fun SearchBySourceCards(
             modifier = Modifier.fillMaxWidth(),
         ) {
             SourceCard(
-                title = "Spotify",
+                title = "Spotify Music",
                 subtitle = "Playlists, albums & tracks",
                 sourceType = com.music.spotui.ui.components.SourceBadgeType.SPOTIFY,
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectSource(SearchSource.Spotify) },
             )
             SourceCard(
-                title = "YouTube",
+                title = "YouTube Videos",
                 subtitle = "Live stations, videos & mixes",
                 sourceType = com.music.spotui.ui.components.SourceBadgeType.YT_LIVE,
                 modifier = Modifier.weight(1f),
@@ -2445,14 +2446,14 @@ fun SearchBySourceCards(
             modifier = Modifier.fillMaxWidth(),
         ) {
             SourceCard(
-                title = "Radio",
+                title = "Radio Streams",
                 subtitle = "FM, global & custom streams",
                 sourceType = com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO,
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectSource(SearchSource.Radio) },
             )
             SourceCard(
-                title = "Audiobooks",
+                title = "Audiobooks Catalog",
                 subtitle = "Local, LibriVox & public domain",
                 sourceType = com.music.spotui.ui.components.SourceBadgeType.LOCAL_FILE,
                 modifier = Modifier.weight(1f),

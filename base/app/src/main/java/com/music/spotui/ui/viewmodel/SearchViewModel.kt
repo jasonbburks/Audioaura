@@ -458,6 +458,7 @@ class SearchViewModel constructor(
             return
         }
 
+        triggerLocalAudiobooksSearch(q, gen)
         triggerSpotifySearch(q, immediate, gen)
         triggerYtSearch(q, immediate, gen)
     }

@@ -280,4 +280,8 @@
     <string name="aa_spotify_automix_handoff_detail">Spotify Web Player only supports volume fades; open eligible playlists in the Spotify app when installed</string>
     <string name="aa_spotify_automix_handoff_missing">Spotify app is not installed on this device</string>
     <string name="aa_kw_automix_handoff">automix crossfade spotify app remote handoff</string>
+
+    <!-- Search Screen -->
+    <string name="search_recent_searches_title">Recent searches</string>
+    <string name="search_clear_recent_button">Clear</string>
 </resources>

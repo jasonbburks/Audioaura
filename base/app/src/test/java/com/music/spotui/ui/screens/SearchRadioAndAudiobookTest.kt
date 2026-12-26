@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -274,7 +275,7 @@ class SearchRadioAndAudiobookTest {
         rule.onNodeWithText(radioText).assertIsDisplayed()
 
         vm.query = "groove"
-        rule.onNodeWithText(radioText).performClick()
+        rule.onAllNodesWithText(radioText)[0].performClick()
 
         val deadline = System.currentTimeMillis() + 2_000L
         while (vm.radioResults.value.isEmpty() && System.currentTimeMillis() < deadline) {
@@ -340,7 +341,7 @@ class SearchRadioAndAudiobookTest {
         rule.onNodeWithText("Local Audiobook • Andy Weir").assertIsDisplayed()
 
         // Tap Spotify audiobook -> ShowScreen audiobook route
-        rule.onAllNodesWithText("Dune").onLast().performClick()
+        rule.onAllNodesWithText("Dune")[0].performClick()
         rule.waitForIdle()
         assertEquals("spotify:audiobook:ab123", Uri.decode(navigatedToShow))
     }
