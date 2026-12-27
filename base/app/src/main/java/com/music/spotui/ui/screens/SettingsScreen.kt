@@ -722,7 +722,7 @@ fun SettingsScreen(
                     onChecked = { com.music.spotui.radio.RadioCoverPrefs.setSmartLogoLookup(ctx, it) },
                 )
                 SettingsCardDivider()
-                var showSxmDialog by remember { mutableStateOf(false) }
+                var sxmExpanded by remember { mutableStateOf(false) }
                 val sxmEnabled = com.music.spotui.radio.SiriusXmProxyClient.enabled
                 val sxmChannelsCount = com.music.spotui.radio.SiriusXmProxyClient.channels.size
                 val sxmWakeState = com.music.spotui.radio.SiriusXmProxyClient.wakeState
@@ -732,101 +732,112 @@ fun SettingsScreen(
                     sxmChannelsCount > 0 -> "Enabled · $sxmChannelsCount channels · ${com.music.spotui.radio.SiriusXmProxyClient.activeProxyUrl()}"
                     else -> com.music.spotui.radio.SiriusXmProxyClient.activeProxyUrl()
                 }
-                OptionRow(
-                    label = "SiriusXM",
-                    detail = sxmDetail,
-                    checked = sxmEnabled,
-                    onChecked = { checked ->
-                        com.music.spotui.radio.SiriusXmProxyClient.setEnabled(ctx, checked)
-                        if (checked) showSxmDialog = true
-                    },
-                )
-                Column(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showSxmDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .clickable { sxmExpanded = !sxmExpanded }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 ) {
-                    Text("Configure SiriusXM Proxy", color = AppText, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Proxy base URL, region, Test Connection & open channels",
-                        color = AppMuted,
-                        fontSize = 12.5.sp,
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "SiriusXM Proxy Configuration",
+                            color = AppText,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = sxmDetail,
+                            color = AppMuted,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (sxmExpanded) {
+                            androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp
+                        } else {
+                            androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown
+                        },
+                        contentDescription = null,
+                        tint = AppMuted,
                     )
                 }
-                if (showSxmDialog) {
-                    var inputUrl by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.activeProxyUrl()) }
-                    var inputEnabled by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.enabled) }
-                    var inputRegion by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.region) }
-                    var testing by remember { mutableStateOf(false) }
-                    var testMessage by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.wakeMessage) }
-                    val dialogScope = rememberCoroutineScope()
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { showSxmDialog = false },
-                        title = { Text("SiriusXM Proxy", color = AppText) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Enable SiriusXM", color = AppText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    androidx.compose.material3.Switch(
-                                        checked = inputEnabled,
-                                        onCheckedChange = { inputEnabled = it },
-                                    )
-                                }
-                                OutlinedTextField(
-                                    value = inputUrl,
-                                    onValueChange = { inputUrl = it },
-                                    label = { Text("Proxy Base URL") },
-                                    placeholder = { Text(com.music.spotui.radio.SiriusXmProxyClient.DEFAULT_PROXY_URL) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Region:", color = AppText, fontSize = 13.sp)
-                                    listOf(
-                                        com.music.spotui.radio.SiriusXmProxyClient.Region.US,
-                                        com.music.spotui.radio.SiriusXmProxyClient.Region.CANADA,
-                                    ).forEach { reg ->
-                                        val sel = inputRegion == reg
-                                        Button(
-                                            onClick = { inputRegion = reg },
-                                            colors = ButtonDefaults.buttonColors(containerColor = if (sel) AppAccent else AppSurfaceElevated),
-                                        ) {
-                                            Text(reg.name, color = if (sel) Color.Black else AppText)
-                                        }
-                                    }
-                                }
-                                if (testMessage.isNotBlank()) {
-                                    Text(
-                                        text = testMessage,
-                                        color = if (testMessage.startsWith("Connected")) Color(0xFF34D399) else Color(0xFF93C5FD),
-                                        fontSize = 12.sp,
-                                    )
-                                }
-                                TextButton(
+                androidx.compose.animation.AnimatedVisibility(visible = sxmExpanded) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        OptionRow(
+                            label = "Enable SiriusXM",
+                            detail = "Show SiriusXM channels in app search and Live Radio",
+                            checked = sxmEnabled,
+                            onChecked = { checked ->
+                                com.music.spotui.radio.SiriusXmProxyClient.setEnabled(ctx, checked)
+                            },
+                        )
+                        SettingsCardDivider()
+                        var inputUrl by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.activeProxyUrl()) }
+                        var inputRegion by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.region) }
+                        var testing by remember { mutableStateOf(false) }
+                        var testMessage by remember { mutableStateOf(com.music.spotui.radio.SiriusXmProxyClient.wakeMessage) }
+                        val scope = rememberCoroutineScope()
+
+                        OutlinedTextField(
+                            value = inputUrl,
+                            onValueChange = {
+                                inputUrl = it
+                                com.music.spotui.radio.SiriusXmProxyClient.setProxyUrl(ctx, it)
+                            },
+                            label = { Text("Proxy Base URL") },
+                            placeholder = { Text(com.music.spotui.radio.SiriusXmProxyClient.DEFAULT_PROXY_URL) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Region:", color = AppText, fontSize = 13.sp)
+                            listOf(
+                                com.music.spotui.radio.SiriusXmProxyClient.Region.US,
+                                com.music.spotui.radio.SiriusXmProxyClient.Region.CANADA,
+                            ).forEach { reg ->
+                                val sel = inputRegion == reg
+                                Button(
                                     onClick = {
-                                        showSxmDialog = false
-                                        navController.navigate(com.music.spotui.ui.navigation.Routes.SiriusXm.route)
+                                        inputRegion = reg
+                                        com.music.spotui.radio.SiriusXmProxyClient.setRegion(ctx, reg)
                                     },
+                                    colors = ButtonDefaults.buttonColors(containerColor = if (sel) AppAccent else AppSurfaceElevated),
                                 ) {
-                                    Text("Open SiriusXM Channels →")
+                                    Text(reg.name, color = if (sel) Color.Black else AppText)
                                 }
                             }
-                        },
-                        confirmButton = {
+                        }
+                        if (testMessage.isNotBlank()) {
+                            Text(
+                                text = testMessage,
+                                color = if (testMessage.startsWith("Connected")) Color(0xFF34D399) else Color(0xFF93C5FD),
+                                fontSize = 12.sp,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Button(
                                 onClick = {
-                                    dialogScope.launch {
+                                    scope.launch {
                                         testing = true
                                         testMessage = "Waking up Render proxy…"
                                         com.music.spotui.radio.SiriusXmProxyClient.configure(
                                             context = ctx,
                                             url = inputUrl,
-                                            isEnabled = inputEnabled,
+                                            isEnabled = sxmEnabled,
                                             regionChoice = inputRegion,
                                         )
                                         val res = com.music.spotui.radio.SiriusXmProxyClient.testAndRefresh()
@@ -839,23 +850,17 @@ fun SettingsScreen(
                                 },
                                 enabled = !testing,
                             ) {
-                                Text(if (testing) "Testing…" else "Test Connection / Refresh")
+                                Text(if (testing) "Testing…" else "Test Connection")
                             }
-                        },
-                        dismissButton = {
                             TextButton(
                                 onClick = {
-                                    com.music.spotui.radio.SiriusXmProxyClient.configure(
-                                        context = ctx,
-                                        url = inputUrl,
-                                        isEnabled = inputEnabled,
-                                        regionChoice = inputRegion,
-                                    )
-                                    showSxmDialog = false
+                                    navController.navigate(com.music.spotui.ui.navigation.Routes.SiriusXm.route)
                                 },
-                            ) { Text("Save & Close") }
-                        },
-                    )
+                            ) {
+                                Text("Open Channels →")
+                            }
+                        }
+                    }
                 }
             }
             val syncEnabled by com.music.spotui.data.sync.LikedMusicSync.enabled.collectAsStateWithLifecycle()

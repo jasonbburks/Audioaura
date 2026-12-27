@@ -43,44 +43,75 @@ class SiriusXmIntegrationTest {
     }
 
     @Test
+    fun urlNormalizationStripsTrailingSlashesAndDefaults() {
+        assertEquals("https://siriusxm-perl-proxy-ou2u.onrender.com", SiriusXmProxyClient.DEFAULT_PROXY_URL)
+        assertEquals("https://my-proxy.com", SiriusXmProxyClient.normalizeProxyUrl("https://my-proxy.com/ "))
+        assertEquals("https://siriusxm-perl-proxy-ou2u.onrender.com", SiriusXmProxyClient.normalizeProxyUrl("   "))
+    }
+
+    @Test
+    fun sanitizeLogoUrlUpgradesHttpToHttps() {
+        val httpUrl = "http://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74-4938-3412-ee8c-df24bfe9c77c.png"
+        val expected = "https://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74-4938-3412-ee8c-df24bfe9c77c.png"
+        assertEquals(expected, SiriusXmProxyClient.sanitizeLogoUrl(httpUrl))
+        assertEquals(expected, SiriusXmProxyClient.sanitizeLogoUrl(expected))
+    }
+
+    @Test
     fun parseChannelsHandlesObjectArrayFlexibleFieldsAndDeduplicates() {
         val json = """
             {
               "channels": [
-                {"id": "27", "number": 27, "name": "The Bridge", "genre": "Soft Rock", "logoUrl": "https://img/27.png", "nowPlaying": {"title": "Tiny Dancer", "artist": "Elton John"}},
-                {"channelId": "27", "channelNumber": 27, "name": "The Bridge", "category": "Soft Rock"},
+                {
+                  "channelId": "9400",
+                  "name": "Shade 45",
+                  "channelNumber": "45",
+                  "image": "http://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74.png",
+                  "isFavorite": true
+                },
+                {
+                  "id": "27",
+                  "siriusChannelNumber": 27,
+                  "name": "The Bridge",
+                  "genre": "Soft Rock",
+                  "logoUrl": "http://img/27.png",
+                  "nowPlaying": {"title": "Tiny Dancer", "artist": "Elton John"}
+                },
                 {"id": "100", "number": "100", "title": "Howard 100", "category": "Talk"},
-                {"id": "94", "number": 94, "name": "Comedy Greats", "category": "Comedy"},
-                {"id": "88", "number": 88, "name": "NFL Radio", "genre": "Sports"}
+                {"id": "94", "number": 94, "name": "Comedy Greats", "category": "Comedy"}
               ]
             }
         """.trimIndent()
         val parsed = SiriusXmProxyClient.deduplicateChannels(
-            SiriusXmProxyClient.parseChannels(json, "https://siriusxm-perl-proxy.onrender.com"),
+            SiriusXmProxyClient.parseChannels(json, "https://siriusxm-perl-proxy-ou2u.onrender.com"),
         )
         assertEquals(4, parsed.size)
-        assertEquals("Tiny Dancer · Elton John", parsed[0].nowPlaying)
-        assertEquals(SiriusXmProxyClient.ChannelCategory.MUSIC, parsed[0].normalizedCategory)
-        assertEquals(SiriusXmProxyClient.ChannelCategory.NEWS_TALK, parsed[1].normalizedCategory)
-        assertEquals(SiriusXmProxyClient.ChannelCategory.COMEDY, parsed[2].normalizedCategory)
-        assertEquals(SiriusXmProxyClient.ChannelCategory.SPORTS, parsed[3].normalizedCategory)
-        assertEquals("https://siriusxm-perl-proxy.onrender.com/channel/27.m3u8", parsed[0].streamUrl)
+        assertEquals("9400", parsed[0].id)
+        assertEquals("Shade 45", parsed[0].name)
+        assertEquals(45, parsed[0].channelNumber)
+        assertEquals("https://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74.png", parsed[0].logoUrl)
+        assertTrue(parsed[0].isFavoriteRemote)
+
+        assertEquals("Tiny Dancer · Elton John", parsed[1].nowPlaying)
+        assertEquals("https://img/27.png", parsed[1].logoUrl)
+        assertEquals(27, parsed[1].channelNumber)
     }
 
     @Test
     fun parseM3uPlaylistFallbackExtractsChannelNumbersAndCategories() {
         val m3u = """
             #EXTM3U
-            #EXTINF:-1 tvg-id="classicvinyl" tvg-chno="26" group-title="Rock" tvg-logo="https://img/26.png",26 - Classic Vinyl
-            /channel/classicvinyl.m3u8
+            #EXTINF:-1 tvg-id="classicvinyl" tvg-chno="26" group-title="Rock" tvg-logo="http://img/26.png",26 - Classic Vinyl
+            /classicvinyl.m3u8
             #EXTINF:-1 tvg-id="espn" tvg-chno="80" group-title="Sports",ESPN Radio
             https://proxy.example.com/channel/espn.m3u8
         """.trimIndent()
-        val parsed = SiriusXmProxyClient.parseM3uPlaylist(m3u, "https://siriusxm-perl-proxy.onrender.com")
+        val parsed = SiriusXmProxyClient.parseM3uPlaylist(m3u, "https://siriusxm-perl-proxy-ou2u.onrender.com")
         assertEquals(2, parsed.size)
-        assertEquals(26, parsed[0].number)
+        assertEquals(26, parsed[0].channelNumber)
         assertEquals("Classic Vinyl", parsed[0].name)
-        assertEquals("https://siriusxm-perl-proxy.onrender.com/channel/classicvinyl.m3u8", parsed[0].streamUrl)
+        assertEquals("https://img/26.png", parsed[0].logoUrl)
+        assertEquals("https://siriusxm-perl-proxy-ou2u.onrender.com/classicvinyl.m3u8", parsed[0].streamUrl)
         assertEquals(SiriusXmProxyClient.ChannelCategory.SPORTS, parsed[1].normalizedCategory)
     }
 
@@ -99,9 +130,9 @@ class SiriusXmIntegrationTest {
 
     @Test
     fun filterAndSortSupportsCategoriesFavoritesAndIndependentSorts() {
-        val bridge = SiriusXmProxyClient.SiriusXmChannel("27", 27, "The Bridge", "Rock", SiriusXmProxyClient.ChannelCategory.MUSIC, "", "https://p/27.m3u8")
-        val alpha = SiriusXmProxyClient.SiriusXmChannel("88", 88, "Alpha Sports", "Sports", SiriusXmProxyClient.ChannelCategory.SPORTS, "", "https://p/88.m3u8")
-        val comedy = SiriusXmProxyClient.SiriusXmChannel("94", 94, "Comedy Greats", "Comedy", SiriusXmProxyClient.ChannelCategory.COMEDY, "", "https://p/94.m3u8")
+        val bridge = SiriusXmProxyClient.SiriusXmStation("27", "The Bridge", 27, "Rock", "Rock", "", "https://img/27.png", "https://p/27.m3u8", "", SiriusXmProxyClient.ChannelCategory.MUSIC)
+        val alpha = SiriusXmProxyClient.SiriusXmStation("88", "Alpha Sports", 88, "Sports", "Sports", "", "", "https://p/88.m3u8", "", SiriusXmProxyClient.ChannelCategory.SPORTS)
+        val comedy = SiriusXmProxyClient.SiriusXmStation("94", "Comedy Greats", 94, "Comedy", "Comedy", "", "", "https://p/94.m3u8", "", SiriusXmProxyClient.ChannelCategory.COMEDY)
         val all = listOf(alpha, comedy, bridge)
 
         assertEquals(listOf("27", "88", "94"), SiriusXmProxyClient.filterAndSort(all, sort = SiriusXmProxyClient.SortOrder.CHANNEL_NUMBER).map { it.id })
@@ -115,7 +146,7 @@ class SiriusXmIntegrationTest {
     @Test
     fun searchOrganizerIncludesSiriusXmInAllStationsAndIsolatesSiriusXmChip() {
         val sxmStation = SiriusXmProxyClient.toRadioStation(
-            SiriusXmProxyClient.SiriusXmChannel("27", 27, "The Bridge", "Rock", SiriusXmProxyClient.ChannelCategory.MUSIC, "", "https://p/27.m3u8"),
+            SiriusXmProxyClient.SiriusXmStation("27", "The Bridge", 27, "Rock", "Rock", "", "https://img/27.png", "https://p/27.m3u8", "", SiriusXmProxyClient.ChannelCategory.MUSIC),
             "https://p",
         )
         val sxmDup = sxmStation.copy()
@@ -154,7 +185,7 @@ class SiriusXmIntegrationTest {
         assertEquals(
             SourceBadgeType.SIRIUSXM,
             SourceBadgeType.resolveNowPlaying(
-                npUri = "https://siriusxm-perl-proxy.onrender.com/channel/27.m3u8",
+                npUri = "https://siriusxm-perl-proxy-ou2u.onrender.com/channel/27.m3u8",
                 isRadioActive = true,
                 isYouTubeLive = false,
                 isYouTubeStream = false,

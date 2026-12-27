@@ -43,12 +43,12 @@ object SiriusXmProxyClient {
     private const val K_RECENTS_JSON = "recents_json"
     private const val K_LAST_UPDATED_MS = "last_updated_ms"
 
-    const val DEFAULT_PROXY_URL = "https://siriusxm-perl-proxy.onrender.com"
+    const val DEFAULT_PROXY_URL = "https://siriusxm-perl-proxy-ou2u.onrender.com"
     const val SOURCE_TYPE = "SIRIUSXM"
     const val STATION_PREFIX = "sxm-"
 
-    private const val CONNECT_TIMEOUT_SEC = 25L
-    private const val READ_TIMEOUT_SEC = 25L
+    private const val CONNECT_TIMEOUT_SEC = 45L
+    private const val READ_TIMEOUT_SEC = 60L
 
     enum class Region { US, CANADA }
 
@@ -70,20 +70,27 @@ object SiriusXmProxyClient {
         COMEDY("Comedy"),
     }
 
-    data class SiriusXmChannel(
+    data class SiriusXmStation(
         val id: String,
-        val number: Int,
         val name: String,
-        val rawCategory: String,
-        val normalizedCategory: ChannelCategory,
-        val logoUrl: String,
-        val streamUrl: String,
-        val nowPlaying: String = "",
+        val channelNumber: Int = 0,
+        val category: String = "",
+        val genre: String = "",
         val description: String = "",
+        val logoUrl: String = "",
+        val streamUrl: String = "",
+        val nowPlaying: String = "",
+        val normalizedCategory: ChannelCategory = ChannelCategory.ALL,
+        val isFavoriteRemote: Boolean = false,
     ) {
+        val number: Int get() = channelNumber
+        val rawCategory: String get() = category.ifBlank { genre }
+        val rawGenre: String get() = genre.ifBlank { category }
         val stationUuid: String get() = "$STATION_PREFIX$id"
-        val channelBadge: String get() = if (number > 0) "Ch. $number" else "SiriusXM"
+        val channelBadge: String get() = if (channelNumber > 0) "Ch. $channelNumber" else "SiriusXM"
     }
+
+    typealias SiriusXmChannel = SiriusXmStation
 
     var enabled by mutableStateOf(true)
         private set
@@ -244,15 +251,16 @@ object SiriusXmProxyClient {
         val id = station.stationUuid.removePrefix(STATION_PREFIX)
         if (id.isBlank()) return false
         val existing = channels.firstOrNull { it.id == id }
-        val ch = existing ?: SiriusXmChannel(
+        val ch = existing ?: SiriusXmStation(
             id = id,
-            number = station.channelNumber,
             name = station.name,
-            rawCategory = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
-            normalizedCategory = classifyCategory(station.tags.joinToString(" ")),
+            channelNumber = station.channelNumber,
+            category = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
+            genre = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
             logoUrl = station.favicon,
             streamUrl = station.streamUrl,
             nowPlaying = station.nowPlayingText,
+            normalizedCategory = classifyCategory(station.tags.joinToString(" ")),
         )
         return toggleFavorite(ch)
     }
@@ -283,6 +291,7 @@ object SiriusXmProxyClient {
         val candidateEndpoints = listOf(
             "$base/channels?region=${region.name.lowercase(Locale.ROOT)}",
             "$base/channels",
+            "$base/channels.json",
             "$base/api/channels",
             "$base/lineup",
             "$base/channels.m3u",
@@ -309,6 +318,22 @@ object SiriusXmProxyClient {
                     }
                     if (parsed.isNotEmpty()) {
                         val deduped = deduplicateChannels(parsed)
+                        for (ch in deduped) {
+                            if (ch.isFavoriteRemote && !isFavorite(ch.id)) {
+                                val key = ch.stationUuid
+                                val saved = ListenLedgerDb.SavedStation(
+                                    stationKey = key,
+                                    title = ch.name,
+                                    artistOrChannel = ch.channelBadge,
+                                    streamUrl = resolveStreamUrl(ch, base),
+                                    watchUrl = "$base/channel/${ch.id}",
+                                    coverUrl = ch.logoUrl,
+                                    sourceType = SOURCE_TYPE,
+                                )
+                                ListenLedgerDb.saveStation(saved)
+                            }
+                        }
+                        reloadSavedIds()
                         val now = System.currentTimeMillis()
                         channels = deduped
                         lastUpdatedMs = now
@@ -490,6 +515,15 @@ object SiriusXmProxyClient {
         }
     }
 
+    fun sanitizeLogoUrl(raw: String): String {
+        val trimmed = raw.trim()
+        return if (trimmed.startsWith("http://", ignoreCase = true)) {
+            "https://" + trimmed.substring(7)
+        } else {
+            trimmed
+        }
+    }
+
     internal fun parseChannels(json: String, baseUrl: String): List<SiriusXmChannel> {
         if (json.isBlank()) return emptyList()
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -511,12 +545,15 @@ object SiriusXmProxyClient {
             val id = c.firstNonBlank("id", "channelId", "channel_id", "slug", "key")
             val name = c.firstNonBlank("name", "title", "channelName", "channel_name").ifBlank { "SXM $id" }
             if (id.isBlank()) continue
-            val numStr = c.firstNonBlank("number", "channelNumber", "channel_number", "num")
+            val numStr = c.firstNonBlank("channelNumber", "channel_number", "siriusChannelNumber", "sirius_channel_number", "number", "num")
             val number = numStr.toIntOrNull() ?: id.toIntOrNull() ?: 0
-            val rawCat = c.firstNonBlank("category", "genre", "superCategory", "group", "shortCategory")
-            val logo = c.firstNonBlank("logoUrl", "largeLogoUrl", "logo_url", "logo", "image", "artwork", "icon")
+            val rawCat = c.firstNonBlank("category", "superCategory", "group", "genre", "shortCategory")
+            val rawGenre = c.firstNonBlank("genre", "category", "shortCategory")
+            val rawLogo = c.firstNonBlank("logoUrl", "image", "largeLogoUrl", "logo_url", "logo", "artwork", "icon", "coverUrl", "cover_url")
+            val logo = sanitizeLogoUrl(rawLogo)
             val rawStream = c.firstNonBlank("streamUrl", "stream_url", "hlsUrl", "hls_url", "url")
-            val stream = rawStream.ifBlank { "$cleanBase/channel/$id.m3u8" }
+            val stream = rawStream.ifBlank { "$cleanBase/$id.m3u8" }
+            val isFav = c.optBoolean("isFavorite", false) || c.optBoolean("is_favorite", false)
             val nowPlayingObj = c.optJSONObject("nowPlaying") ?: c.optJSONObject("now_playing")
             val nowPlaying = if (nowPlayingObj != null) {
                 listOfNotNull(
@@ -527,16 +564,18 @@ object SiriusXmProxyClient {
                 c.firstNonBlank("nowPlaying", "now_playing", "currentShow", "current_show", "subtitle")
             }
             val desc = c.firstNonBlank("description", "shortDescription", "short_description")
-            out += SiriusXmChannel(
+            out += SiriusXmStation(
                 id = id,
-                number = number,
                 name = name,
-                rawCategory = rawCat,
-                normalizedCategory = classifyCategory(rawCat.ifBlank { name }),
+                channelNumber = number,
+                category = rawCat,
+                genre = rawGenre,
+                description = desc,
                 logoUrl = logo,
                 streamUrl = stream,
                 nowPlaying = nowPlaying,
-                description = desc,
+                normalizedCategory = classifyCategory(rawCat.ifBlank { rawGenre }.ifBlank { name }),
+                isFavoriteRemote = isFav,
             )
         }
         return out
@@ -574,15 +613,17 @@ object SiriusXmProxyClient {
             }.ifBlank { title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-") }
             if (rawId.isBlank()) continue
             val rawCat = attrs["group-title"].orEmpty()
-            val logo = attrs["tvg-logo"].orEmpty()
-            out += SiriusXmChannel(
+            val rawLogo = attrs["tvg-logo"].orEmpty()
+            val logo = sanitizeLogoUrl(rawLogo)
+            out += SiriusXmStation(
                 id = rawId,
-                number = num,
                 name = title.replace(Regex("""^\d{1,3}\s*[-–:]\s*"""), "").ifBlank { "SXM $rawId" },
-                rawCategory = rawCat,
-                normalizedCategory = classifyCategory(rawCat.ifBlank { title }),
+                channelNumber = num,
+                category = rawCat,
+                genre = rawCat,
                 logoUrl = logo,
                 streamUrl = stream,
+                normalizedCategory = classifyCategory(rawCat.ifBlank { title }),
             )
         }
         return out
@@ -611,16 +652,17 @@ object SiriusXmProxyClient {
         cachedAtMs = cachedAtMs,
     )
 
-    private fun fromCached(c: ListenLedgerDb.CachedSiriusXmChannel) = SiriusXmChannel(
+    private fun fromCached(c: ListenLedgerDb.CachedSiriusXmChannel) = SiriusXmStation(
         id = c.channelId,
-        number = c.channelNumber,
         name = c.name,
-        rawCategory = c.category,
-        normalizedCategory = classifyCategory(c.category.ifBlank { c.name }),
+        channelNumber = c.channelNumber,
+        category = c.category,
+        genre = c.category,
         logoUrl = c.logoUrl,
         streamUrl = c.streamUrl,
         nowPlaying = c.nowPlaying,
         description = c.description,
+        normalizedCategory = classifyCategory(c.category.ifBlank { c.name }),
     )
 
     private fun JSONObject.firstNonBlank(vararg keys: String): String {

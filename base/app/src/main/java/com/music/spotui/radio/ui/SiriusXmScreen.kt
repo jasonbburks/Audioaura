@@ -3,9 +3,12 @@
  */
 package com.music.spotui.radio.ui
 
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,19 +37,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DensitySmall
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -65,8 +75,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,7 +97,7 @@ import com.music.spotui.di.Graph
 import com.music.spotui.radio.RadioPlayer
 import com.music.spotui.radio.SiriusXmProxyClient
 import com.music.spotui.radio.SiriusXmProxyClient.ChannelCategory
-import com.music.spotui.radio.SiriusXmProxyClient.SiriusXmChannel
+import com.music.spotui.radio.SiriusXmProxyClient.SiriusXmStation
 import com.music.spotui.radio.SiriusXmProxyClient.SortOrder
 import com.music.spotui.radio.SiriusXmProxyClient.WakeState
 import com.music.spotui.ui.components.PlayingBars
@@ -124,6 +136,7 @@ fun SiriusXmScreen(navController: NavController) {
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf(ChannelCategory.ALL) }
     var sortMenuOpen by remember { mutableStateOf(false) }
+    var infoDialogStation by remember { mutableStateOf<SiriusXmStation?>(null) }
 
     val viewMode = AudioauraFilterPrefs.libraryViewMode
     val sortOrder = SiriusXmProxyClient.sortOrder
@@ -427,83 +440,99 @@ fun SiriusXmScreen(navController: NavController) {
             }
         }
 
-        // ── Channel List / Grid ──
-        if (!isEnabled) {
-            SxmEmptyPlaceholder(
-                title = "SiriusXM is turned off",
-                subtitle = "Enable SiriusXM in Settings → Sources to browse and stream channels.",
-                ctaLabel = "Open Settings",
-                onCta = { navController.navigate(settingsRoute(category = 1)) },
-            )
-        } else if (displayed.isEmpty()) {
-            SxmEmptyPlaceholder(
-                title = when {
-                    wakeState == WakeState.WAKING -> "Waking up SiriusXM proxy…"
-                    selectedCategory == ChannelCategory.FAVORITES -> "No saved SiriusXM channels yet"
-                    query.isNotBlank() -> "No channels match \"$query\""
-                    else -> "No SiriusXM channels loaded"
-                },
-                subtitle = if (selectedCategory == ChannelCategory.FAVORITES) {
-                    "Tap the heart icon on any channel to bookmark it here."
-                } else {
-                    "Pull fresh channels from ${SiriusXmProxyClient.activeProxyUrl()}."
-                },
-                ctaLabel = if (wakeState == WakeState.WAKING) null else "Refresh Channels",
-                onCta = { scope.launch { SiriusXmProxyClient.testAndRefresh() } },
-            )
-        } else {
-            when (viewMode) {
-                LibraryViewMode.GRID -> {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 136.dp),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomBarsSpace()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        gridItems(displayed, key = { "sxm-grid-${it.id}" }) { ch ->
-                            SxmChannelGridCard(
-                                channel = ch,
-                                glass = glass,
-                                saved = ch.id in savedIds,
-                            )
+        // ── Channel List / Grid with PullToRefresh ──
+        PullToRefreshBox(
+            isRefreshing = wakeState == WakeState.WAKING,
+            onRefresh = { scope.launch { SiriusXmProxyClient.testAndRefresh() } },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (!isEnabled) {
+                SxmEmptyPlaceholder(
+                    title = "SiriusXM is turned off",
+                    subtitle = "Enable SiriusXM in Settings → SiriusXM Proxy Configuration to browse and stream channels.",
+                    ctaLabel = "Open Settings",
+                    onCta = { navController.navigate(settingsRoute(category = 1)) },
+                )
+            } else if (displayed.isEmpty()) {
+                SxmEmptyPlaceholder(
+                    title = when {
+                        wakeState == WakeState.WAKING -> "Waking up SiriusXM proxy…"
+                        selectedCategory == ChannelCategory.FAVORITES -> "No saved SiriusXM channels yet"
+                        query.isNotBlank() -> "No channels match \"$query\""
+                        else -> "No SiriusXM channels loaded"
+                    },
+                    subtitle = if (selectedCategory == ChannelCategory.FAVORITES) {
+                        "Tap the heart icon on any channel to bookmark it here."
+                    } else {
+                        "Pull fresh channels from ${SiriusXmProxyClient.activeProxyUrl()}."
+                    },
+                    ctaLabel = if (wakeState == WakeState.WAKING) null else "Refresh Channels",
+                    onCta = { scope.launch { SiriusXmProxyClient.testAndRefresh() } },
+                )
+            } else {
+                when (viewMode) {
+                    LibraryViewMode.GRID -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 136.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomBarsSpace()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            gridItems(displayed, key = { "sxm-grid-${it.id}" }) { ch ->
+                                SxmChannelGridCard(
+                                    channel = ch,
+                                    glass = glass,
+                                    saved = ch.id in savedIds,
+                                    onShowInfo = { infoDialogStation = ch },
+                                )
+                            }
                         }
                     }
-                }
-                LibraryViewMode.LIST -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(top = 6.dp, bottom = bottomBarsSpace()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        lazyItems(displayed, key = { "sxm-list-${it.id}" }) { ch ->
-                            SxmChannelRow(
-                                channel = ch,
-                                glass = glass,
-                                compact = false,
-                                saved = ch.id in savedIds,
-                            )
+                    LibraryViewMode.LIST -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 6.dp, bottom = bottomBarsSpace()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            lazyItems(displayed, key = { "sxm-list-${it.id}" }) { ch ->
+                                SxmChannelRow(
+                                    channel = ch,
+                                    glass = glass,
+                                    compact = false,
+                                    saved = ch.id in savedIds,
+                                    onShowInfo = { infoDialogStation = ch },
+                                )
+                            }
                         }
                     }
-                }
-                LibraryViewMode.COMPACT -> {
-                    LazyColumn(
-                        contentPadding = PaddingValues(top = 4.dp, bottom = bottomBarsSpace()),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        lazyItems(displayed, key = { "sxm-cmp-${it.id}" }) { ch ->
-                            SxmChannelRow(
-                                channel = ch,
-                                glass = glass,
-                                compact = true,
-                                saved = ch.id in savedIds,
-                            )
+                    LibraryViewMode.COMPACT -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 4.dp, bottom = bottomBarsSpace()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            lazyItems(displayed, key = { "sxm-cmp-${it.id}" }) { ch ->
+                                SxmChannelRow(
+                                    channel = ch,
+                                    glass = glass,
+                                    compact = true,
+                                    saved = ch.id in savedIds,
+                                    onShowInfo = { infoDialogStation = ch },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    infoDialogStation?.let { station ->
+        SxmStationInfoDialog(
+            channel = station,
+            onDismiss = { infoDialogStation = null },
+        )
     }
 }
 
@@ -555,6 +584,7 @@ private fun SxmSearchBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SxmViewToggleIcon(
     selected: Boolean,
@@ -562,13 +592,17 @@ private fun SxmViewToggleIcon(
     desc: String,
     onClick: () -> Unit,
 ) {
+    val context = LocalContext.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) SxmIndigo else Color.Transparent)
-            .pressable(0.92f) { onClick() },
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { Toast.makeText(context, desc, Toast.LENGTH_SHORT).show() },
+            ),
     ) {
         Icon(
             imageVector = icon,
@@ -581,9 +615,10 @@ private fun SxmViewToggleIcon(
 
 @Composable
 private fun SxmChannelGridCard(
-    channel: SiriusXmChannel,
+    channel: SiriusXmStation,
     glass: Boolean,
     saved: Boolean,
+    onShowInfo: () -> Unit,
 ) {
     val currentId by Graph.currentSongState.songId
     val current = currentId == RadioPlayer.songIdFor(SiriusXmProxyClient.toRadioStation(channel))
@@ -641,24 +676,36 @@ private fun SxmChannelGridCard(
             }
         }
         Spacer(Modifier.height(7.dp))
-        Text(
-            text = channel.name,
-            color = if (current) SxmBlue else AppText,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = listOfNotNull(
-                channel.channelBadge.takeIf { it.isNotBlank() },
-                channel.rawCategory.ifBlank { channel.normalizedCategory.label },
-            ).joinToString(" · "),
-            color = AppMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.name,
+                    color = if (current) SxmBlue else AppText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = listOfNotNull(
+                        channel.channelBadge.takeIf { it.isNotBlank() },
+                        channel.rawCategory.ifBlank { channel.normalizedCategory.label },
+                    ).joinToString(" · "),
+                    color = AppMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            SxmChannelOverflowMenu(
+                channel = channel,
+                saved = saved,
+                onShowInfo = onShowInfo,
+            )
+        }
         Spacer(Modifier.height(4.dp))
         SourceBadgePill(
             source = SourceBadgeType.SIRIUSXM,
@@ -671,10 +718,11 @@ private fun SxmChannelGridCard(
 
 @Composable
 private fun SxmChannelRow(
-    channel: SiriusXmChannel,
+    channel: SiriusXmStation,
     glass: Boolean,
     compact: Boolean,
     saved: Boolean,
+    onShowInfo: () -> Unit,
 ) {
     val currentId by Graph.currentSongState.songId
     val current = currentId == RadioPlayer.songIdFor(SiriusXmProxyClient.toRadioStation(channel))
@@ -754,27 +802,179 @@ private fun SxmChannelRow(
                 )
             }
         }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(if (compact) 30.dp else 36.dp)
-                .clip(CircleShape)
-                .pressable(0.9f) { SiriusXmProxyClient.toggleFavorite(channel) },
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Icon(
-                imageVector = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (saved) "Remove from favorites" else "Save channel",
-                tint = if (saved) SxmBlue else AppText.copy(alpha = 0.72f),
-                modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(if (compact) 30.dp else 36.dp)
+                    .clip(CircleShape)
+                    .pressable(0.9f) { SiriusXmProxyClient.toggleFavorite(channel) },
+            ) {
+                Icon(
+                    imageVector = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (saved) "Remove from favorites" else "Save channel",
+                    tint = if (saved) SxmBlue else AppText.copy(alpha = 0.72f),
+                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                )
+            }
+            SxmChannelOverflowMenu(
+                channel = channel,
+                saved = saved,
+                onShowInfo = onShowInfo,
             )
         }
     }
 }
 
+@Composable
+private fun SxmChannelOverflowMenu(
+    channel: SiriusXmStation,
+    saved: Boolean,
+    onShowInfo: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    Box {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .pressable(0.9f) { menuOpen = true },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Channel options",
+                tint = AppText.copy(alpha = 0.75f),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(if (saved) "Remove from Library" else "Save to Library") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (saved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = null,
+                        tint = if (saved) SxmBlue else AppText,
+                    )
+                },
+                onClick = {
+                    SiriusXmProxyClient.toggleFavorite(channel)
+                    menuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Copy Stream URL") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        tint = AppText,
+                    )
+                },
+                onClick = {
+                    val streamUrl = SiriusXmProxyClient.resolveStreamUrl(channel)
+                    clipboard.setText(AnnotatedString(streamUrl))
+                    Toast.makeText(context, "Stream URL copied to clipboard", Toast.LENGTH_SHORT).show()
+                    menuOpen = false
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Station Info") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = AppText,
+                    )
+                },
+                onClick = {
+                    onShowInfo()
+                    menuOpen = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SxmStationInfoDialog(
+    channel: SiriusXmStation,
+    onDismiss: () -> Unit,
+) {
+    val streamUrl = SiriusXmProxyClient.resolveStreamUrl(channel)
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp))) {
+                    SxmChannelLogo(channel = channel, compact = true, modifier = Modifier.fillMaxSize())
+                }
+                Column {
+                    Text(text = channel.name, color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(text = channel.channelBadge, color = SxmBlue, fontSize = 12.sp)
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (channel.rawCategory.isNotBlank()) {
+                    Text(text = "Category: ${channel.rawCategory}", color = AppText, fontSize = 13.sp)
+                }
+                if (channel.nowPlaying.isNotBlank()) {
+                    Text(text = "Now Playing: ${channel.nowPlaying}", color = AppText, fontSize = 13.sp)
+                }
+                if (channel.description.isNotBlank()) {
+                    Text(text = channel.description, color = AppMuted, fontSize = 12.5.sp)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(text = "Stream URL:", color = AppMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = streamUrl,
+                    color = SxmBlue,
+                    fontSize = 11.5.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    clipboard.setText(AnnotatedString(streamUrl))
+                    Toast.makeText(context, "Stream URL copied to clipboard", Toast.LENGTH_SHORT).show()
+                },
+            ) {
+                Text("Copy URL")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 internal fun SxmChannelLogo(
-    channel: SiriusXmChannel,
+    channel: SiriusXmStation,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
