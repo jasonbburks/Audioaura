@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.11
+
+- **First-Class SiriusXM Integration**: Added `SiriusXmProxyClient` (default proxy `https://siriusxm-perl-proxy.onrender.com`, no hardcoded credentials, 25s cold-start timeouts with `"Waking up SiriusXM proxy…"` status, JSON + M3U lineup fallback, deduplication, and category classification). Strictly isolated from `radio-browser.info` via `RadioSource.SIRIUSXM` and Media3 `HlsMediaSource` (`MimeTypes.APPLICATION_M3U8`) playback.
+- **WAL SQLite Channel Cache & Bookmarks**: Added `sxm_channels` cache table (`DB_VERSION = 3`) in `ListenLedgerDb` for instant cold-start loading while the proxy wakes up, plus one-tap **Heart / Save** bookmarks stored in `saved_stations` (`source_type = "SIRIUSXM"`).
+- **Dedicated Liquid Glass `SiriusXmScreen`**: Added full-screen `Routes.SiriusXm` destination with transparent ambient glass root, live status dot, inline scoped search, Refresh & Settings controls, filter chips (`All | Favorites | Music | News & Talk | Sports | Comedy`), global `libraryViewMode` (`Grid | List | Compact List`), and independent `sortOrder` (`Channel #`, `Alphabetical`, `Favorites First`, `Recents`).
+- **Library, Search, Settings, Mini-Player & Stats Wiring**: Added distinct satellite blue/indigo `SourceBadgeType.SIRIUSXM` pill across Library, Search, Mini-Player, and Now Playing; added `SiriusXM` source pill and banner (`Show All →` into `SiriusXmScreen`) in Library; added `SiriusXM` chip and deduped `Stations` integration in Search; modernized Settings → SiriusXM proxy configuration dialog; and reported `Source: SiriusXM` accurately in Stats for Nerds. Added 6 unit tests in `SiriusXmIntegrationTest`.
+
 ## 1.5.10
 
 - **Liquid Glass Live Radio Redesign**: Rebuilt `LiveRadioScreen` with a transparent root over the app-wide pinned ambient mesh glow (respecting thermal cool-down), a compact top bar with optional back button and overflow menu, a frosted search bar, equal-width single-line **Random** and **+ Custom Stream** glass action pills, horizontally scrollable glowing category filter chips (`All`, `Favorites`, `Local`, `Classic Rock`, `Classical`, `News`, `Custom`), a horizontal **Favorites** glass card carousel, and frosted **Browse Stations** rows with sorting (`Default`, `Name (A–Z)`, `Highest bitrate`, `Most popular`), favorite toggle, and station overflow menu. Added `countryCode` filtering (`&countrycode=`) in `RadioBrowserApi.search(...)` so `Local` matches stations accurately, plus unit tests in `LiveRadioStateTest`.
