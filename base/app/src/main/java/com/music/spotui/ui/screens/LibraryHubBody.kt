@@ -339,11 +339,15 @@ internal fun MultiPageLibraryBody(
         showYouTube = showYouTube,
         showRadio = showRadio,
         onSelect = { target ->
-            hub.openSource(
-                target = target,
-                currentAllScrollIndex = allListState.firstVisibleItemIndex,
-                currentAllScrollOffset = allListState.firstVisibleItemScrollOffset,
-            )
+            if (target == LibrarySourceTab.SIRIUSXM) {
+                navController.navigate(Routes.SiriusXm.route)
+            } else {
+                hub.openSource(
+                    target = target,
+                    currentAllScrollIndex = allListState.firstVisibleItemIndex,
+                    currentAllScrollOffset = allListState.firstVisibleItemScrollOffset,
+                )
+            }
         },
     )
 
@@ -363,6 +367,7 @@ internal fun MultiPageLibraryBody(
             LibrarySourceTab.SPOTIFY -> stringResource(R.string.aa_lib_source_search_hint, stringResource(R.string.aa_filter_spotify))
             LibrarySourceTab.YOUTUBE -> stringResource(R.string.aa_lib_source_search_hint, stringResource(R.string.aa_filter_youtube))
             LibrarySourceTab.RADIO -> stringResource(R.string.aa_lib_radio_search_hint)
+            LibrarySourceTab.SIRIUSXM -> stringResource(R.string.aa_lib_source_search_hint, stringResource(R.string.aa_filter_siriusxm))
             LibrarySourceTab.AUDIOBOOKS -> stringResource(R.string.aa_lib_source_search_hint, stringResource(R.string.aa_lib_audiobooks_local))
         }
         Row(
@@ -817,11 +822,15 @@ internal fun MultiPageLibraryBody(
     val onStationMenu: (RadioStation) -> Unit = { stationMenu = it }
 
     val openDrillDown: (LibrarySourceTab) -> Unit = { target ->
-        hub.openSource(
-            target = target,
-            currentAllScrollIndex = allListState.firstVisibleItemIndex,
-            currentAllScrollOffset = allListState.firstVisibleItemScrollOffset,
-        )
+        if (target == LibrarySourceTab.SIRIUSXM) {
+            navController.navigate(Routes.SiriusXm.route)
+        } else {
+            hub.openSource(
+                target = target,
+                currentAllScrollIndex = allListState.firstVisibleItemIndex,
+                currentAllScrollOffset = allListState.firstVisibleItemScrollOffset,
+            )
+        }
     }
 
     val spotifySubItems = listOf(
@@ -1033,6 +1042,58 @@ internal fun MultiPageLibraryBody(
                                     isLoadingMore = radioDirectoryLoadingMore,
                                     carouselKey = "radio:${hub.selectedRadioGenre}:${hub.selectedRadioCountry}:${hub.selectedRadioLanguage}",
                                     onLoadMore = { loadMoreRadio() },
+                                    onOpenEntry = onOpenEntry,
+                                    onEntryMenu = onEntryMenu,
+                                    onOpenArtist = onOpenArtist,
+                                    onPlayStation = onPlayStation,
+                                    onStationMenu = onStationMenu,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ── 3b. SiriusXM Banner & Hub (Favorites + Recents) ──
+                if (com.music.spotui.radio.SiriusXmProxyClient.enabled) {
+                    item(key = "hub:siriusxm") {
+                        val sxmSavedIds = com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds
+                        val sxmRecents = com.music.spotui.radio.SiriusXmProxyClient.recentPlayedMs
+                        val sxmAll = com.music.spotui.radio.SiriusXmProxyClient.channels
+                        val sxmPreview = remember(sxmAll, sxmSavedIds, sxmRecents) {
+                            val favs = sxmAll.filter { it.id in sxmSavedIds }
+                            val recent = sxmAll
+                                .filter { it.id !in sxmSavedIds && (sxmRecents[it.id] ?: 0L) > 0L }
+                                .sortedByDescending { sxmRecents[it.id] ?: 0L }
+                            (favs + recent).ifEmpty { sxmAll.take(12) }
+                                .map { HubDisplayItem.Station(com.music.spotui.radio.SiriusXmProxyClient.toRadioStation(it)) }
+                        }
+                        Column {
+                            SourceGlassBanner(
+                                title = stringResource(R.string.aa_filter_siriusxm),
+                                accent = LibraryHubColors.SiriusXm,
+                                onShowAll = { navController.navigate(Routes.SiriusXm.route) },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_radio_filled),
+                                    contentDescription = null,
+                                    tint = LibraryHubColors.SiriusXm,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            if (sxmPreview.isEmpty()) {
+                                HubEmptyActionRow(
+                                    text = stringResource(R.string.aa_lib_siriusxm_empty),
+                                    ctaLabel = "Open SiriusXM",
+                                    accent = LibraryHubColors.SiriusXm,
+                                    onCta = { navController.navigate(Routes.SiriusXm.route) },
+                                )
+                            } else {
+                                HubItemsSection(
+                                    items = sxmPreview,
+                                    viewMode = viewMode,
+                                    horizontal = true,
+                                    carouselKey = "siriusxm:all",
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -1413,6 +1474,7 @@ internal fun MultiPageLibraryBody(
                         }
                     }
 
+                    LibrarySourceTab.SIRIUSXM -> Unit
                     LibrarySourceTab.ALL -> Unit
                 }
             }

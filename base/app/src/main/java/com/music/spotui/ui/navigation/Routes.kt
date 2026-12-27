@@ -32,6 +32,8 @@ sealed class Routes(
         labelRes = R.string.live_radio_title,
         selectedIcon = R.drawable.ic_radio_filled,
     )
+    /** Dedicated SiriusXM proxy source screen. */
+    object SiriusXm : Routes(0, "SiriusXM", "siriusxm")
     object Downloads : Routes(0, "Downloads", "downloads")
     object HiddenSongs : Routes(0, "HiddenSongs", "hiddensongs")
     object Equalizer : Routes(0, "Equalizer", "equalizer")

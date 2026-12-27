@@ -227,12 +227,14 @@ internal fun SearchSourcesOnlyRow(
                 SearchSource.Spotify -> R.string.search_source_spotify
                 SearchSource.YouTube -> R.string.search_source_youtube
                 SearchSource.Radio -> R.string.search_source_live_radio
+                SearchSource.SiriusXm -> R.string.search_source_siriusxm
                 SearchSource.Audiobooks -> R.string.search_source_on_phone
             }
             val activeBg = when (src) {
                 SearchSource.YouTube -> Color(0xFFFF2438)
                 SearchSource.Spotify -> Color(0xFF1DB954)
                 SearchSource.Radio -> Color(0xFF00B8D4)
+                SearchSource.SiriusXm -> Color(0xFF1E2B5C)
                 SearchSource.Audiobooks -> Color(0xFFF59E0B)
                 SearchSource.Both -> Color.White.copy(alpha = 0.24f)
             }
@@ -240,11 +242,13 @@ internal fun SearchSourcesOnlyRow(
                 SearchSource.YouTube -> Color(0xFFFF6B7A)
                 SearchSource.Spotify -> Color(0xFF5CF28D)
                 SearchSource.Radio -> Color(0xFF67E8F9)
+                SearchSource.SiriusXm -> Color(0xFF93C5FD)
                 SearchSource.Audiobooks -> Color(0xFFFCD34D)
                 SearchSource.Both -> Color.White.copy(alpha = 0.55f)
             }
             val activeText = when (src) {
                 SearchSource.Spotify, SearchSource.Radio, SearchSource.Audiobooks -> Color(0xFF06080B)
+                SearchSource.SiriusXm -> Color(0xFFEFF6FF)
                 else -> Color.White
             }
             val shape = RoundedCornerShape(50)
@@ -295,6 +299,7 @@ internal fun SearchFilteredCaption(source: SearchSource) {
         SearchSource.Spotify -> "SPOTIFY"
         SearchSource.YouTube -> "YOUTUBE"
         SearchSource.Radio -> "LIVE RADIO"
+        SearchSource.SiriusXm -> "SIRIUSXM"
         SearchSource.Audiobooks -> "ON PHONE"
         SearchSource.Both -> ""
     }

@@ -94,6 +94,9 @@ fun MyNavHost(
         page(Routes.LiveRadio.route){
             com.music.spotui.radio.ui.LiveRadioScreen(navHostController)
         }
+        page(Routes.SiriusXm.route) {
+            com.music.spotui.radio.ui.SiriusXmScreen(navHostController)
+        }
 
         page(Routes.Downloads.route){
             com.music.spotui.ui.screens.DownloadsScreen(navHostController)

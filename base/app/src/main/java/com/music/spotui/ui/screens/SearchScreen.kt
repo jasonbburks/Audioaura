@@ -204,8 +204,14 @@ fun SumUpSearchScreen(
     val audiobookLoadingMore by searchViewModel.audiobookLoadingMore.collectAsState()
     val savedSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filter { it.saved } }
     val catalogSpotifyBooks = remember(audiobookCatalog) { audiobookCatalog.filterNot { it.saved } }
-    val organized = remember(text, results, ytResults, source, radioResults) {
-        SearchOrganizer.organize(text, results, ytResults, source, radioResults)
+    val sxmEnabled = com.music.spotui.radio.SiriusXmProxyClient.enabled
+    val sxmChannels = com.music.spotui.radio.SiriusXmProxyClient.channels
+    val sxmSavedIds = com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds
+    val siriusXmResults = remember(text, sxmChannels, sxmEnabled) {
+        if (sxmEnabled) com.music.spotui.radio.SiriusXmProxyClient.searchLocal(text) else emptyList()
+    }
+    val organized = remember(text, results, ytResults, source, radioResults, siriusXmResults) {
+        SearchOrganizer.organize(text, results, ytResults, source, radioResults, siriusXmResults)
     }
     val orderedSections = remember(organized) { organized.orderedSections() }
     val mixed = remember(organized) { organized.flatten() }
@@ -231,13 +237,13 @@ fun SumUpSearchScreen(
     // Profiles are searched only when their chip is on (Spotify keeps them out of Top).
     val profiles by androidx.compose.runtime.produceState(emptyList<app.myspoti.api.MediaCard>(), text, filter, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.SiriusXm || source == SearchSource.Audiobooks || filter != SearchFilter.Profiles || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(250)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.users(text.trim(), limit = 30).items }.getOrDefault(emptyList())
     }
     val suggestions by androidx.compose.runtime.produceState(emptyList<String>(), text, source) {
         value = emptyList()
-        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.Audiobooks || text.isBlank()) return@produceState
+        if (source == SearchSource.YouTube || source == SearchSource.Radio || source == SearchSource.SiriusXm || source == SearchSource.Audiobooks || text.isBlank()) return@produceState
         kotlinx.coroutines.delay(300)
         value = runCatching { app.myspoti.host.android.MyspotiRuntime.api.search.suggestions(text.trim(), 6) }.getOrDefault(emptyList())
             .filter { !it.equals(text.trim(), ignoreCase = true) }
@@ -287,6 +293,7 @@ fun SumUpSearchScreen(
                     SearchSource.Spotify -> R.string.search_header_field_hint
                     SearchSource.YouTube -> R.string.search_hint_youtube
                     SearchSource.Radio -> R.string.search_hint_radio
+                    SearchSource.SiriusXm -> R.string.search_hint_radio
                     SearchSource.Audiobooks -> R.string.search_hint_audiobooks
                 }
                 GlassSearchHeaderBar(
@@ -301,13 +308,14 @@ fun SumUpSearchScreen(
                 val showYouTube = com.music.spotui.data.preferences.AudioauraFilterPrefs.showYouTube
                 val showRadio = com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio
                 val offlineOnly = com.music.spotui.data.preferences.AudioauraFilterPrefs.offlineOnly
-                val availableSources = remember(showSpotify, showYouTube, showRadio, offlineOnly) {
+                val availableSources = remember(showSpotify, showYouTube, showRadio, sxmEnabled, offlineOnly) {
                     buildList {
                         if (!offlineOnly) {
                             add(SearchSource.Both)
                             if (showSpotify) add(SearchSource.Spotify)
                             if (showYouTube) add(SearchSource.YouTube)
                             if (showRadio) add(SearchSource.Radio)
+                            if (sxmEnabled) add(SearchSource.SiriusXm)
                         }
                         add(SearchSource.Audiobooks)
                     }
@@ -465,6 +473,7 @@ fun SumUpSearchScreen(
                             text = stringResource(
                                 when (source) {
                                     SearchSource.Radio -> R.string.search_hint_radio
+                                    SearchSource.SiriusXm -> R.string.search_source_siriusxm
                                     SearchSource.Audiobooks -> R.string.search_hint_audiobooks
                                     else -> R.string.search_hint_youtube
                                 },
@@ -478,6 +487,7 @@ fun SumUpSearchScreen(
                         Text(
                             text = when (source) {
                                 SearchSource.Radio -> stringResource(R.string.live_radio_subtitle)
+                                SearchSource.SiriusXm -> "Search SiriusXM channels by name, number, or genre"
                                 SearchSource.Audiobooks -> stringResource(R.string.search_audiobooks_subtitle)
                                 else -> stringResource(R.string.youtube_videos_section_title) + " • " + stringResource(R.string.youtube_station_button)
                             },
@@ -595,6 +605,35 @@ fun SumUpSearchScreen(
                     onQuickPlay = {
                         dismissKeyboard()
                         com.music.spotui.data.audiobooks.OpenAudiobookPlayback.playBook(context, book)
+                    },
+                )
+            }
+        } else if (source == SearchSource.SiriusXm) {
+            if (siriusXmResults.isEmpty()) item {
+                SearchStatus(text, false, false) { }
+            }
+            items(siriusXmResults.size, key = { i -> "sxm:${siriusXmResults[i].stationUuid}:$i" }) { i ->
+                val station = siriusXmResults[i]
+                val isSaved = station.stationUuid.removePrefix(com.music.spotui.radio.SiriusXmProxyClient.STATION_PREFIX) in sxmSavedIds
+                val sub = listOfNotNull(
+                    station.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                    station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }?.takeIf { it.isNotBlank() },
+                    station.nowPlayingText.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { "SiriusXM" }
+                SearchGlassResultCard(
+                    title = station.name,
+                    subtitle = sub,
+                    imageUrl = station.favicon,
+                    badge = com.music.spotui.ui.components.SourceBadgeType.SIRIUSXM,
+                    inLibrary = isSaved,
+                    isSaved = isSaved,
+                    isRadioFallback = false,
+                    onClick = {
+                        dismissKeyboard()
+                        com.music.spotui.radio.RadioPlayer.play(station)
+                    },
+                    onSaveClick = {
+                        com.music.spotui.radio.SiriusXmProxyClient.toggleFavoriteByStation(station)
                     },
                 )
             }
@@ -993,19 +1032,30 @@ fun SumUpSearchScreen(
                             )
                         }
                         is SearchRow.YtLiveStation -> {
-                            val isYtMix = !row.station.isYouTubeLive &&
+                            val isSxm = row.station.isSiriusXm
+                            val isYtMix = !isSxm && !row.station.isYouTubeLive &&
                                 (row.station.source == com.music.spotui.radio.RadioSource.YOUTUBE || row.station.streamUrl.startsWith("ytplaylist://", ignoreCase = true))
                             val stBadge = when {
+                                isSxm -> com.music.spotui.ui.components.SourceBadgeType.SIRIUSXM
                                 row.station.isYouTubeLive -> com.music.spotui.ui.components.SourceBadgeType.YT_LIVE
                                 isYtMix -> com.music.spotui.ui.components.SourceBadgeType.YTM_STATION
                                 else -> com.music.spotui.ui.components.SourceBadgeType.LIVE_RADIO
                             }
                             val sub = when {
+                                isSxm -> listOfNotNull(
+                                    row.station.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                                    row.station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }?.takeIf { it.isNotBlank() },
+                                    row.station.nowPlayingText.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ").ifBlank { "SiriusXM" }
                                 row.station.isYouTubeLive -> "24/7 Live Broadcast"
                                 isYtMix -> row.station.channelName.ifBlank { "YouTube Station / Mix" }
                                 else -> com.music.spotui.radio.ui.stationSubtitle(row.station).ifBlank { stringResource(R.string.live_radio_title) }
                             }
-                            val isSaved = savedStations.containsKey(row.station.stationUuid)
+                            val isSaved = if (isSxm) {
+                                row.station.stationUuid.removePrefix(com.music.spotui.radio.SiriusXmProxyClient.STATION_PREFIX) in sxmSavedIds
+                            } else {
+                                savedStations.containsKey(row.station.stationUuid)
+                            }
                             SearchGlassResultCard(
                                 title = row.station.name,
                                 subtitle = sub,
@@ -1013,13 +1063,17 @@ fun SumUpSearchScreen(
                                 badge = stBadge,
                                 inLibrary = isSaved,
                                 isSaved = isSaved,
-                                isRadioFallback = !row.station.isYouTubeLive && !isYtMix,
+                                isRadioFallback = !isSxm && !row.station.isYouTubeLive && !isYtMix,
                                 onClick = {
                                     dismissKeyboard()
                                     com.music.spotui.radio.RadioPlayer.play(row.station)
                                 },
                                 onSaveClick = {
-                                    com.music.spotui.radio.RadioFavoritesStore.toggle(row.station)
+                                    if (isSxm) {
+                                        com.music.spotui.radio.SiriusXmProxyClient.toggleFavoriteByStation(row.station)
+                                    } else {
+                                        com.music.spotui.radio.RadioFavoritesStore.toggle(row.station)
+                                    }
                                 },
                             )
                         }
@@ -1102,6 +1156,7 @@ enum class SearchSource(@androidx.annotation.StringRes val label: Int) {
     Spotify(R.string.search_source_spotify),
     YouTube(R.string.search_source_youtube),
     Radio(R.string.search_source_radio),
+    SiriusXm(R.string.search_source_siriusxm),
     Audiobooks(R.string.search_source_audiobooks),
 }
 
@@ -1192,7 +1247,7 @@ internal fun mergeSearchRows(
     filter: SearchFilter,
 ): List<SearchRow> {
     if (source == SearchSource.Spotify) return filterSearchResults(results, filter)
-    if (source == SearchSource.Radio || source == SearchSource.Audiobooks) return emptyList()
+    if (source == SearchSource.Radio || source == SearchSource.SiriusXm || source == SearchSource.Audiobooks) return emptyList()
     if (source == SearchSource.YouTube) {
         return when (filter) {
             SearchFilter.Top -> mixYouTubeResults(ytResults)
@@ -1323,7 +1378,7 @@ private fun SearchFilterChips(selected: SearchFilter, source: SearchSource, onSe
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     ) {
         val filters = when (source) {
-            SearchSource.Radio, SearchSource.Audiobooks -> emptyList()
+            SearchSource.Radio, SearchSource.SiriusXm, SearchSource.Audiobooks -> emptyList()
             SearchSource.YouTube -> listOf(SearchFilter.Top, SearchFilter.Stations, SearchFilter.Songs, SearchFilter.Artists, SearchFilter.Videos)
             SearchSource.Spotify -> SearchFilter.entries.filter {
                 it != SearchFilter.Videos && it != SearchFilter.Stations &&

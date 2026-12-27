@@ -355,4 +355,9 @@
     <string name="aa_auto_pip_title">Picture-in-Picture (Auto-PiP on Leave)</string>
     <string name="aa_auto_pip_detail">Automatically enter PiP with playback controls when leaving the app during video playback. Locking the phone stays audio-only.</string>
     <string name="aa_kw_video_backdrop">video backdrop artwork behind screen pip picture in picture auto pip lock screen</string>
+
+    <!-- SiriusXM first-class source -->
+    <string name="search_source_siriusxm">SiriusXM</string>
+    <string name="aa_filter_siriusxm">SiriusXM</string>
+    <string name="aa_lib_siriusxm_empty">No favorite SiriusXM channels yet. Open SiriusXM to browse and save channels.</string>
 </resources>

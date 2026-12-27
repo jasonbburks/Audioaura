@@ -143,14 +143,25 @@ object RadioPlayer {
 
     /**
      * The Spotify-liked state [spotifyLiked] a screen holds, or - while a station plays - whether that
-     * station is a Live Radio favorite. Reads the favorites map, so a screen using it recomposes on a change.
+     * station is a Live Radio favorite (or SiriusXM bookmark in [com.music.spotui.data.local.ListenLedgerDb]).
      */
-    fun likedOr(spotifyLiked: Boolean): Boolean =
-        current()?.let { RadioFavoritesStore.favorites.containsKey(it.stationUuid) } ?: spotifyLiked
+    fun likedOr(spotifyLiked: Boolean): Boolean {
+        val cur = current() ?: return spotifyLiked
+        return if (cur.isSiriusXm) {
+            SiriusXmProxyClient.isFavoriteStationUuid(cur.stationUuid)
+        } else {
+            RadioFavoritesStore.favorites.containsKey(cur.stationUuid)
+        }
+    }
 
     /** Sets whether the station playing is a favorite; false (nothing done) when no station plays, so the caller keeps its own like. */
     fun setCurrentFavorite(on: Boolean): Boolean {
         val station = current() ?: return false
+        if (station.isSiriusXm) {
+            val currentlyFav = SiriusXmProxyClient.isFavoriteStationUuid(station.stationUuid)
+            if (on != currentlyFav) SiriusXmProxyClient.toggleFavoriteByStation(station)
+            return true
+        }
         if (on) RadioFavoritesStore.add(station) else RadioFavoritesStore.remove(station.stationUuid)
         return true
     }
@@ -195,6 +206,28 @@ object RadioPlayer {
             val req = ++playRequest
             streamStatus.value = StreamStatus.CONNECTING
             startYouTubeLive(canonical, req)
+            return
+        }
+        // Strictly isolate SiriusXM playback: always HLS M3U8, never touches radio-browser.info.
+        if (station.isSiriusXm) {
+            if (!RadioBrowserApi.playable(station.streamUrl)) {
+                streamStatus.value = StreamStatus.ERROR
+                streamErrorMessage.value = "Invalid SiriusXM stream URL"
+                return
+            }
+            val sxmStation = station.copy(hls = true, codec = "HLS", source = RadioSource.SIRIUSXM)
+            started = sxmStation
+            ytLiveReResolved = false
+            stopMetadataPolling()
+            playRequest++
+            streamStatus.value = StreamStatus.CONNECTING
+            RadioStreamInfo.begin(sxmStation.streamUrl)
+            LocalPlayer.play(
+                listOf(track(sxmStation)),
+                0,
+                context = "SiriusXM",
+                contextUri = "",
+            )
             return
         }
         // A favorite saved before a stream was checked, say: never handed to a player that would fail on it.
@@ -449,18 +482,28 @@ object RadioPlayer {
         resolvedManifest: YouTubeLiveStations.ResolvedLiveManifest? = null,
     ): LocalTrack {
         val playUri = resolvedManifest?.url ?: station.streamUrl
-        val mime = resolvedManifest?.mimeType ?: androidx.media3.common.MimeTypes.APPLICATION_M3U8.takeIf { station.hls }
-        val artist = if (station.isYouTubeLive) {
-            station.channelName.ifBlank { station.tags.firstOrNull().orEmpty().ifBlank { "YouTube Live" } }
-        } else {
-            station.tags.firstOrNull()?.ifBlank { null } ?: station.country
+        val mime = resolvedManifest?.mimeType ?: androidx.media3.common.MimeTypes.APPLICATION_M3U8.takeIf { station.hls || station.isSiriusXm }
+        val artist = when {
+            station.isSiriusXm -> station.nowPlayingText.ifBlank {
+                listOfNotNull(
+                    station.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                    station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { "SiriusXM" }
+            }
+            station.isYouTubeLive -> station.channelName.ifBlank { station.tags.firstOrNull().orEmpty().ifBlank { "YouTube Live" } }
+            else -> station.tags.firstOrNull()?.ifBlank { null } ?: station.country
+        }
+        val albumLabel = when {
+            station.isSiriusXm -> "SiriusXM"
+            station.isYouTubeLive -> station.name
+            else -> Graph.app.getString(app.myspoti.engine.R.string.live_radio_title)
         }
         return LocalTrack(
             id = stableId(station),
             uri = android.net.Uri.parse(playUri),
             title = station.name,
             artist = artist,
-            album = if (station.isYouTubeLive) station.name else Graph.app.getString(app.myspoti.engine.R.string.live_radio_title),
+            album = albumLabel,
             durationMs = 0L,
             artUri = resolveArtUri(station),
             isRadio = true,

@@ -145,8 +145,25 @@ internal object SearchOrganizer {
         ytResults: YouTubeSearchResults,
         source: SearchSource,
         radioStations: List<RadioStation> = emptyList(),
+        siriusXmStations: List<RadioStation> = emptyList(),
     ): OrganizedSearch {
         if (source == SearchSource.Radio || source == SearchSource.Audiobooks) return OrganizedSearch()
+        if (source == SearchSource.SiriusXm) {
+            val seenIds = HashSet<String>()
+            val seenKeys = HashSet<String>()
+            val onlySxm = ArrayList<SearchRow>(siriusXmStations.size)
+            for (st in siriusXmStations) {
+                val row = SearchRow.YtLiveStation(st)
+                val cid = canonicalId(row)
+                val key = dedupKey(row)
+                if (cid != null && cid in seenIds) continue
+                if (key != null && key in seenKeys) continue
+                if (cid != null) seenIds += cid
+                if (key != null) seenKeys += key
+                onlySxm += row
+            }
+            return OrganizedSearch(stations = onlySxm)
+        }
         val q = normalizeTitle(query)
         val includeSpotify = source == SearchSource.Both || source == SearchSource.Spotify
         val includeYouTube = source == SearchSource.Both || source == SearchSource.YouTube
@@ -182,7 +199,7 @@ internal object SearchOrganizer {
             ?.takeIf { it != null }
             ?.also { claim(it) }
 
-        // 2. Stations (`● YouTube Live`, `Live Radio`). Live items are locked here and never repeated below.
+        // 2. Stations (`● YouTube Live`, `Live Radio`, `SiriusXM`). Live items are locked here and never repeated below.
         val stations = ArrayList<SearchRow>()
         if (includeYouTube) {
             for (st in ytResults.liveStations) {
@@ -196,6 +213,14 @@ internal object SearchOrganizer {
         }
         if (source == SearchSource.Both) {
             for (st in radioStations.filter(com.music.spotui.radio.RadioBrowserApi::isTraditionalRadio)) {
+                val row = SearchRow.YtLiveStation(st)
+                val cid = canonicalId(row)
+                val key = dedupKey(row)
+                if (cid != null) liveIds += cid
+                if (key != null) liveKeys += key
+                if (claim(row)) stations += row
+            }
+            for (st in siriusXmStations) {
                 val row = SearchRow.YtLiveStation(st)
                 val cid = canonicalId(row)
                 val key = dedupKey(row)

@@ -39,10 +39,14 @@ internal object RadioNerdStats {
         val server = RadioStreamInfo.header("server")
         val icy = (main ?: latest)?.headers.orEmpty().filterKeys { it.startsWith("icy-") }
 
-        val stationLabel = if (station.isYouTubeLive) {
-            listOf(station.name, station.channelName, "YT LIVE").filter { it.isNotBlank() }.joinToString(" · ")
-        } else {
-            listOf(station.name, station.country).filter { it.isNotBlank() }.joinToString(" · ")
+        val stationLabel = when {
+            station.isSiriusXm -> listOfNotNull(
+                station.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                station.name.takeIf { it.isNotBlank() },
+                "SiriusXM",
+            ).joinToString(" · ")
+            station.isYouTubeLive -> listOf(station.name, station.channelName, "YT LIVE").filter { it.isNotBlank() }.joinToString(" · ")
+            else -> listOf(station.name, station.country).filter { it.isNotBlank() }.joinToString(" · ")
         }
         row(R.string.nerd_radio_station, stationLabel)
         val protoLabel = when {

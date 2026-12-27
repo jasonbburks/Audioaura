@@ -43,6 +43,7 @@ enum class SourceBadgeType(
     YTM_STATION("YouTube Music", Color(0xFFFF5252)),
     YT_VIDEO("YouTube Video", Color(0xFF94A3B8)),
     LIVE_RADIO("Live Radio", Color(0xFF00E5FF)),
+    SIRIUSXM("SiriusXM", Color(0xFF93C5FD)),
     LOCAL_FILE("On Phone", Color(0xFFFFC107), compactLabel = "Local");
 
     companion object {
@@ -50,6 +51,7 @@ enum class SourceBadgeType(
             if (raw.isNullOrBlank()) return SPOTIFY
             val s = raw.uppercase()
             return when {
+                s.contains("SIRIUS") || s == "SXM" || s.contains("SXM ") || s.contains(" SXM") -> SIRIUSXM
                 s.contains("YT LIVE") || s.contains("YOUTUBE LIVE") || s.contains("YOUTUBE_LIVE") || s.contains("YT_LIVE") || s.contains("LIVE_BROADCAST") -> YT_LIVE
                 s.contains("YOUTUBE VIDEO") || s.contains("YT_VIDEO") || s.contains("YT VIDEO") -> YT_VIDEO
                 s.contains("YTM") || s.contains("YOUTUBE") || s.contains("STATION") || s.contains("YTM_STATION") -> YTM_STATION
@@ -67,7 +69,11 @@ enum class SourceBadgeType(
             isYouTubeStream: Boolean,
             isLocalActive: Boolean = false,
             isYouTubeVideo: Boolean = false,
+            isSiriusXm: Boolean = false,
         ): SourceBadgeType = when {
+            isSiriusXm ||
+                npUri.startsWith("sxm-", ignoreCase = true) ||
+                npUri.contains("siriusxm", ignoreCase = true) -> SIRIUSXM
             isYouTubeLive ||
                 npUri.startsWith("ytlive://", ignoreCase = true) ||
                 npUri.startsWith("ytplaylist://", ignoreCase = true) -> YT_LIVE
@@ -101,15 +107,22 @@ fun SourceBadgePill(
 ) {
     val shape = RoundedCornerShape(50)
     val bgFill = when {
+        overlayOnArt && source == SourceBadgeType.SIRIUSXM -> Color(0xFF172554).copy(alpha = 0.88f)
         overlayOnArt -> Color(0xFF0A0D10).copy(alpha = 0.80f)
+        source == SourceBadgeType.SIRIUSXM -> Color(0xFF1E2B5C).copy(alpha = 0.72f)
         source == SourceBadgeType.YT_VIDEO -> Color(0xFF1E293B).copy(alpha = 0.65f)
         else -> source.color.copy(alpha = 0.14f)
     }
     val borderColor = when {
+        source == SourceBadgeType.SIRIUSXM -> Color(0xFF93C5FD).copy(alpha = if (overlayOnArt) 0.90f else 0.78f)
         source == SourceBadgeType.YT_VIDEO -> Color(0xFF94A3B8).copy(alpha = if (overlayOnArt) 0.72f else 0.45f)
         else -> source.color.copy(alpha = if (overlayOnArt) 0.85f else 0.72f)
     }
-    val textColor = if (source == SourceBadgeType.YT_VIDEO) Color(0xFFE2E8F0) else source.color
+    val textColor = when (source) {
+        SourceBadgeType.SIRIUSXM -> Color(0xFFEFF6FF)
+        SourceBadgeType.YT_VIDEO -> Color(0xFFE2E8F0)
+        else -> source.color
+    }
     val displayLabel = if (compact) source.compactLabel else source.label
     Row(
         verticalAlignment = Alignment.CenterVertically,

@@ -18,9 +18,23 @@ import java.util.Locale
  */
 object ListenLedgerDb {
     private const val DB_NAME = "audioaura_listen_ledger.db"
-    private const val DB_VERSION = 2
+    private const val DB_VERSION = 3
     private const val TABLE = "listens"
     private const val TABLE_SAVED_STATIONS = "saved_stations"
+    private const val TABLE_SXM_CHANNELS = "sxm_channels"
+
+    /** Cached SiriusXM channel lineup stored in WAL SQLite for instant cold-start rendering. */
+    data class CachedSiriusXmChannel(
+        val channelId: String,
+        val channelNumber: Int,
+        val name: String,
+        val category: String,
+        val logoUrl: String,
+        val streamUrl: String,
+        val nowPlaying: String = "",
+        val description: String = "",
+        val cachedAtMs: Long = System.currentTimeMillis(),
+    )
 
     data class SavedStation(
         val stationKey: String,
@@ -234,7 +248,80 @@ object ListenLedgerDb {
             val db = h.writableDatabase
             db.delete(TABLE, null, null)
             db.delete(TABLE_SAVED_STATIONS, null, null)
+            db.delete(TABLE_SXM_CHANNELS, null, null)
         }
+    }
+
+    /** Atomically replaces the cached SiriusXM channel lineup in WAL SQLite. */
+    fun replaceSiriusXmChannels(channels: List<CachedSiriusXmChannel>): Boolean {
+        val h = helper ?: return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        return runCatching {
+            db.beginTransaction()
+            try {
+                db.delete(TABLE_SXM_CHANNELS, null, null)
+                for (ch in channels) {
+                    if (ch.channelId.isBlank() || ch.name.isBlank()) continue
+                    val v = ContentValues().apply {
+                        put("channel_id", ch.channelId)
+                        put("channel_number", ch.channelNumber)
+                        put("name", ch.name)
+                        put("category", ch.category)
+                        put("logo_url", ch.logoUrl)
+                        put("stream_url", ch.streamUrl)
+                        put("now_playing", ch.nowPlaying)
+                        put("description", ch.description)
+                        put("cached_at_ms", ch.cachedAtMs)
+                    }
+                    db.insertWithOnConflict(TABLE_SXM_CHANNELS, null, v, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+                true
+            } finally {
+                db.endTransaction()
+            }
+        }.getOrDefault(false)
+    }
+
+    /** Reads the last successfully cached SiriusXM channel lineup (ordered by channel number, then name). */
+    fun getCachedSiriusXmChannels(): List<CachedSiriusXmChannel> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val out = ArrayList<CachedSiriusXmChannel>()
+        runCatching {
+            db.query(
+                TABLE_SXM_CHANNELS,
+                arrayOf(
+                    "channel_id", "channel_number", "name", "category",
+                    "logo_url", "stream_url", "now_playing", "description", "cached_at_ms",
+                ),
+                null,
+                null,
+                null,
+                null,
+                "CASE WHEN channel_number > 0 THEN 0 ELSE 1 END, channel_number ASC, name COLLATE NOCASE ASC",
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out += CachedSiriusXmChannel(
+                        channelId = c.getString(0).orEmpty(),
+                        channelNumber = c.getInt(1),
+                        name = c.getString(2).orEmpty(),
+                        category = c.getString(3).orEmpty(),
+                        logoUrl = c.getString(4).orEmpty(),
+                        streamUrl = c.getString(5).orEmpty(),
+                        nowPlaying = c.getString(6).orEmpty(),
+                        description = c.getString(7).orEmpty(),
+                        cachedAtMs = c.getLong(8),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun clearSiriusXmChannels() {
+        val h = helper ?: return
+        runCatching { h.writableDatabase.delete(TABLE_SXM_CHANNELS, null, null) }
     }
 
     /** Saves or updates a YT Live / YTM Station / Live Radio bookmark in WAL SQLite (no Room/KSP). */
@@ -365,6 +452,7 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_source ON $TABLE ($COL_ACCOUNT, $COL_SOURCE, $COL_AT_MS DESC)")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_type ON $TABLE ($COL_ACCOUNT, $COL_MEDIA_TYPE)")
             createSavedStationsTable(db)
+            createSiriusXmChannelsTable(db)
         }
 
         private fun createSavedStationsTable(db: SQLiteDatabase) {
@@ -387,9 +475,31 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_saved_stations_time ON $TABLE_SAVED_STATIONS (saved_at_ms DESC)")
         }
 
+        private fun createSiriusXmChannelsTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_SXM_CHANNELS (
+                    channel_id TEXT PRIMARY KEY,
+                    channel_number INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    logo_url TEXT NOT NULL,
+                    stream_url TEXT NOT NULL,
+                    now_playing TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    cached_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sxm_channels_num ON $TABLE_SXM_CHANNELS (channel_number, name)")
+        }
+
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
                 createSavedStationsTable(db)
+            }
+            if (oldVersion < 3) {
+                createSiriusXmChannelsTable(db)
             }
         }
     }

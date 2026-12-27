@@ -104,6 +104,7 @@ internal object LibraryHubColors {
     val Spotify = Color(0xFF1DB954)
     val YouTube = Color(0xFFFF3333)
     val Radio = Color(0xFF00E5FF)
+    val SiriusXm = Color(0xFF93C5FD)
     val Audiobooks = Color(0xFFFFC107)
 }
 
@@ -239,6 +240,23 @@ internal fun LibrarySourcePillStrip(
                     contentDescription = null,
                     tint = LibraryHubColors.Radio,
                     modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+
+        if (com.music.spotui.radio.SiriusXmProxyClient.enabled) {
+            SourceTabPill(
+                label = stringResource(R.string.aa_filter_siriusxm),
+                active = activeSource == LibrarySourceTab.SIRIUSXM,
+                accent = LibraryHubColors.SiriusXm,
+                glass = glass && !lowPower,
+                onClick = { onSelect(LibrarySourceTab.SIRIUSXM) },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_radio_filled),
+                    contentDescription = null,
+                    tint = LibraryHubColors.SiriusXm,
+                    modifier = Modifier.size(15.dp),
                 )
             }
         }
@@ -797,7 +815,11 @@ internal sealed class HubDisplayItem(val key: String) {
 
     data class Station(
         val station: RadioStation,
-        val badge: SourceBadgeType = if (station.isYouTubeLive) SourceBadgeType.YT_LIVE else SourceBadgeType.LIVE_RADIO,
+        val badge: SourceBadgeType = when {
+        station.isSiriusXm -> SourceBadgeType.SIRIUSXM
+        station.isYouTubeLive -> SourceBadgeType.YT_LIVE
+        else -> SourceBadgeType.LIVE_RADIO
+    },
     ) : HubDisplayItem("s:${station.stationUuid}")
 }
 

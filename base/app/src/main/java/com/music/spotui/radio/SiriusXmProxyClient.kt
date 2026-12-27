@@ -5,180 +5,649 @@ package com.music.spotui.radio
 
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.music.spotui.data.DataSaver
+import com.music.spotui.data.local.ListenLedgerDb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.Credentials
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Client for SiriusXM BYO HLS Proxy (#38) running `paul-1/SiriusXM-Perl` or Audioaura proxy.
+ * First-class SiriusXM client backed by a user-configured HLS proxy
+ * (default: `https://siriusxm-perl-proxy.onrender.com`).
  *
- * Features:
- * - Direct SiriusXM Username & Password input in the app.
- * - Default proxy endpoint fallback (`https://sxm.audioaura.dev`) when custom server is left blank.
- * - Encrypted auth & proxy URL storage in app preferences.
- * - US/Canada region toggle.
- * - 75–90s cold-start wake state management.
- * - Emits stations with conditional [com.music.spotui.ui.components.BadgeKind.SXM] badge.
+ * Strictly isolated from `radio-browser.info` and YouTube Live:
+ * - Zero hardcoded passwords or credentials in source code.
+ * - 25-second connect/read timeout to handle Render free-tier cold starts gracefully.
+ * - Caches the last successful channel lineup in [ListenLedgerDb] (WAL SQLiteOpenHelper)
+ *   for instant cold-start loading while the proxy wakes up.
+ * - Persists favorites/bookmarks directly in [ListenLedgerDb]'s `saved_stations` table
+ *   with `source_type = "SIRIUSXM"`.
+ * - Resolves live `.m3u8` URLs played via Media3 `HlsMediaSource` (`MimeTypes.APPLICATION_M3U8`).
  */
 object SiriusXmProxyClient {
 
     private const val PREFS = "siriusxm_proxy_prefs"
+    private const val K_ENABLED = "enabled"
     private const val K_PROXY_URL = "proxy_url"
-    private const val K_SXM_USER = "sxm_user"
-    private const val K_SXM_PASS = "sxm_pass"
-    private const val K_AUTH_KEY = "auth_key"
     private const val K_REGION = "region"
+    private const val K_SORT_ORDER = "sort_order"
+    private const val K_RECENTS_JSON = "recents_json"
+    private const val K_LAST_UPDATED_MS = "last_updated_ms"
 
-    const val DEFAULT_PROXY_URL = "https://sxm.audioaura.dev"
+    const val DEFAULT_PROXY_URL = "https://siriusxm-perl-proxy.onrender.com"
+    const val SOURCE_TYPE = "SIRIUSXM"
+    const val STATION_PREFIX = "sxm-"
+
+    private const val CONNECT_TIMEOUT_SEC = 25L
+    private const val READ_TIMEOUT_SEC = 25L
 
     enum class Region { US, CANADA }
 
-    enum class WakeState { IDLE, WAKING, READY, ERROR }
+    enum class WakeState { IDLE, WAKING, READY, OFFLINE, ERROR }
 
-    var proxyUrl by mutableStateOf("")
+    enum class SortOrder(val label: String) {
+        CHANNEL_NUMBER("Channel #"),
+        ALPHABETICAL("Alphabetical"),
+        FAVORITES_FIRST("Favorites First"),
+        RECENTS("Recents"),
+    }
+
+    enum class ChannelCategory(val label: String) {
+        ALL("All"),
+        FAVORITES("Favorites"),
+        MUSIC("Music"),
+        NEWS_TALK("News & Talk"),
+        SPORTS("Sports"),
+        COMEDY("Comedy"),
+    }
+
+    data class SiriusXmChannel(
+        val id: String,
+        val number: Int,
+        val name: String,
+        val rawCategory: String,
+        val normalizedCategory: ChannelCategory,
+        val logoUrl: String,
+        val streamUrl: String,
+        val nowPlaying: String = "",
+        val description: String = "",
+    ) {
+        val stationUuid: String get() = "$STATION_PREFIX$id"
+        val channelBadge: String get() = if (number > 0) "Ch. $number" else "SiriusXM"
+    }
+
+    var enabled by mutableStateOf(true)
         private set
-    var sxmUser by mutableStateOf("")
-        private set
-    var sxmPass by mutableStateOf("")
+    var proxyUrl by mutableStateOf(DEFAULT_PROXY_URL)
         private set
     var region by mutableStateOf(Region.US)
+        private set
+    var sortOrder by mutableStateOf(SortOrder.CHANNEL_NUMBER)
         private set
     var wakeState by mutableStateOf(WakeState.IDLE)
         private set
     var wakeMessage by mutableStateOf("")
         private set
+    var channels by mutableStateOf<List<SiriusXmChannel>>(emptyList())
+        private set
+    var savedChannelIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var recentPlayedMs by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+    var lastUpdatedMs by mutableLongStateOf(0L)
+        private set
 
+    /** Resolved `http` client with generous 25s timeouts for Render free-tier cold starts. */
     val http: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(DataSaver.interceptor)
-        .connectTimeout(90, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .connectTimeout(CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
+        .readTimeout(READ_TIMEOUT_SEC, TimeUnit.SECONDS)
         .build()
 
+    @Volatile
+    private var appContext: Context? = null
+
     fun init(context: Context) {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        proxyUrl = p.getString(K_PROXY_URL, "").orEmpty()
-        sxmUser = p.getString(K_SXM_USER, "").orEmpty()
-        sxmPass = p.getString(K_SXM_PASS, "").orEmpty()
-        region = p.getString(K_REGION, "US")?.let { runCatching { Region.valueOf(it) }.getOrNull() } ?: Region.US
+        val ctx = context.applicationContext
+        appContext = ctx
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val storedUrl = p.getString(K_PROXY_URL, "").orEmpty().trim().trimEnd('/')
+        proxyUrl = storedUrl.ifBlank { DEFAULT_PROXY_URL }
+        enabled = p.getBoolean(K_ENABLED, proxyUrl.isNotBlank())
+        region = p.getString(K_REGION, Region.US.name)
+            ?.let { runCatching { Region.valueOf(it) }.getOrNull() }
+            ?: Region.US
+        sortOrder = p.getString(K_SORT_ORDER, SortOrder.CHANNEL_NUMBER.name)
+            ?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() }
+            ?: SortOrder.CHANNEL_NUMBER
+        lastUpdatedMs = p.getLong(K_LAST_UPDATED_MS, 0L)
+        recentPlayedMs = loadRecentsJson(p.getString(K_RECENTS_JSON, null))
+
+        // Hydrate instantaneously from WAL SQLite cache.
+        val cached = ListenLedgerDb.getCachedSiriusXmChannels()
+        if (cached.isNotEmpty()) {
+            channels = cached.map { fromCached(it) }
+            if (wakeState == WakeState.IDLE) {
+                wakeState = WakeState.OFFLINE
+                wakeMessage = "Loaded ${cached.size} cached channels"
+            }
+        }
+        reloadSavedIds()
     }
 
-    fun activeProxyUrl(): String = proxyUrl.ifBlank { DEFAULT_PROXY_URL }
+    fun activeProxyUrl(): String = proxyUrl.trim().trimEnd('/').ifBlank { DEFAULT_PROXY_URL }
 
-    fun isConfigured(): Boolean = proxyUrl.isNotBlank() || sxmUser.isNotBlank()
+    fun isConfigured(): Boolean = enabled && activeProxyUrl().startsWith("http", ignoreCase = true)
+
+    fun setEnabled(context: Context, value: Boolean) {
+        enabled = value
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(K_ENABLED, value)
+            .apply()
+    }
+
+    fun setProxyUrl(context: Context, url: String) {
+        val clean = normalizeProxyUrl(url)
+        proxyUrl = clean
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(K_PROXY_URL, clean)
+            .apply()
+    }
+
+    fun setRegion(context: Context, value: Region) {
+        region = value
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(K_REGION, value.name)
+            .apply()
+    }
+
+    fun setSortOrder(context: Context?, value: SortOrder) {
+        sortOrder = value
+        (context ?: appContext)?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(K_SORT_ORDER, value.name)
+            ?.apply()
+    }
 
     fun configure(
         context: Context,
         url: String,
-        authKey: String,
-        user: String = "",
-        pass: String = "",
-        regionChoice: Region = Region.US,
+        isEnabled: Boolean = true,
+        regionChoice: Region = region,
     ) {
-        val cleanUrl = url.trim().trimEnd('/')
+        val cleanUrl = normalizeProxyUrl(url)
         proxyUrl = cleanUrl
-        sxmUser = user.trim()
-        sxmPass = pass.trim()
+        enabled = isEnabled
         region = regionChoice
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(K_PROXY_URL, cleanUrl)
-            .putString(K_SXM_USER, sxmUser)
-            .putString(K_SXM_PASS, sxmPass)
-            .putString(K_AUTH_KEY, authKey.trim())
+            .putBoolean(K_ENABLED, isEnabled)
             .putString(K_REGION, regionChoice.name)
             .apply()
     }
 
+    fun normalizeProxyUrl(raw: String): String {
+        val trimmed = raw.trim().trimEnd('/')
+        return if (trimmed.isBlank()) DEFAULT_PROXY_URL else trimmed
+    }
+
+    fun reloadSavedIds() {
+        val saved = ListenLedgerDb.listSavedStations()
+            .filter { it.sourceType.equals(SOURCE_TYPE, ignoreCase = true) || it.stationKey.startsWith(STATION_PREFIX, ignoreCase = true) }
+            .map { it.stationKey.removePrefix(STATION_PREFIX) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        savedChannelIds = saved
+    }
+
+    fun isFavorite(channelId: String): Boolean = channelId in savedChannelIds
+
+    fun isFavoriteStationUuid(stationUuid: String): Boolean =
+        stationUuid.removePrefix(STATION_PREFIX) in savedChannelIds
+
+    /** Toggles bookmark state directly in [ListenLedgerDb]'s `saved_stations` table. */
+    fun toggleFavorite(channel: SiriusXmChannel): Boolean {
+        val key = channel.stationUuid
+        return if (isFavorite(channel.id)) {
+            ListenLedgerDb.removeSavedStation(key)
+            savedChannelIds = savedChannelIds - channel.id
+            false
+        } else {
+            val saved = ListenLedgerDb.SavedStation(
+                stationKey = key,
+                title = channel.name,
+                artistOrChannel = channel.channelBadge,
+                streamUrl = resolveStreamUrl(channel, activeProxyUrl()),
+                watchUrl = "${activeProxyUrl()}/channel/${channel.id}",
+                coverUrl = channel.logoUrl,
+                sourceType = SOURCE_TYPE,
+            )
+            ListenLedgerDb.saveStation(saved)
+            savedChannelIds = savedChannelIds + channel.id
+            true
+        }
+    }
+
+    fun toggleFavoriteByStation(station: RadioStation): Boolean {
+        val id = station.stationUuid.removePrefix(STATION_PREFIX)
+        if (id.isBlank()) return false
+        val existing = channels.firstOrNull { it.id == id }
+        val ch = existing ?: SiriusXmChannel(
+            id = id,
+            number = station.channelNumber,
+            name = station.name,
+            rawCategory = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
+            normalizedCategory = classifyCategory(station.tags.joinToString(" ")),
+            logoUrl = station.favicon,
+            streamUrl = station.streamUrl,
+            nowPlaying = station.nowPlayingText,
+        )
+        return toggleFavorite(ch)
+    }
+
+    fun recordPlayed(channelId: String, nowMs: Long = System.currentTimeMillis()) {
+        if (channelId.isBlank()) return
+        val updated = recentPlayedMs.toMutableMap().apply { put(channelId, nowMs) }
+        recentPlayedMs = updated
+        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()
+            ?.putString(K_RECENTS_JSON, encodeRecentsJson(updated))
+            ?.apply()
+    }
+
+    fun play(channel: SiriusXmChannel) {
+        recordPlayed(channel.id)
+        RadioPlayer.play(toRadioStation(channel, activeProxyUrl()))
+    }
+
     /**
-     * Pings the proxy to wake up cold-started instances and verify credentials.
+     * Pings the proxy and refreshes the full channel lineup, updating [ListenLedgerDb] cache.
+     * Shows `"Waking up SiriusXM proxy…"` while waiting on cold-starting Render instances.
      */
-    suspend fun wakeAndCheck(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun testAndRefresh(): Result<List<SiriusXmChannel>> = withContext(Dispatchers.IO) {
         val base = activeProxyUrl()
         wakeState = WakeState.WAKING
-        wakeMessage = "Connecting to SiriusXM Proxy..."
-        val reqBuilder = Request.Builder().url("$base/health")
-        if (sxmUser.isNotBlank() && sxmPass.isNotBlank()) {
-            reqBuilder.header("Authorization", Credentials.basic(sxmUser, sxmPass))
+        wakeMessage = "Waking up SiriusXM proxy…"
+
+        val candidateEndpoints = listOf(
+            "$base/channels?region=${region.name.lowercase(Locale.ROOT)}",
+            "$base/channels",
+            "$base/api/channels",
+            "$base/lineup",
+            "$base/channels.m3u",
+            "$base/playlist.m3u8",
+        )
+
+        var lastError: String? = null
+        for (endpoint in candidateEndpoints) {
+            try {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .header("Accept", "application/json, audio/x-mpegurl, text/plain, */*")
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        lastError = "HTTP ${resp.code} from $endpoint"
+                        return@use
+                    }
+                    val body = resp.body.string()
+                    val parsed = if (body.trimStart().startsWith("#EXTM3U", ignoreCase = true) || endpoint.endsWith(".m3u") || endpoint.endsWith(".m3u8")) {
+                        parseM3uPlaylist(body, base)
+                    } else {
+                        parseChannels(body, base)
+                    }
+                    if (parsed.isNotEmpty()) {
+                        val deduped = deduplicateChannels(parsed)
+                        val now = System.currentTimeMillis()
+                        channels = deduped
+                        lastUpdatedMs = now
+                        ListenLedgerDb.replaceSiriusXmChannels(deduped.map { toCached(it, now) })
+                        appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                            ?.edit()
+                            ?.putLong(K_LAST_UPDATED_MS, now)
+                            ?.apply()
+                        wakeState = WakeState.READY
+                        wakeMessage = "Connected — ${deduped.size} channels"
+                        return@withContext Result.success(deduped)
+                    } else {
+                        lastError = "Proxy returned 0 channels from $endpoint"
+                    }
+                }
+            } catch (e: Exception) {
+                lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            }
         }
-        val success = runCatching {
-            http.newCall(reqBuilder.build()).execute().use { it.isSuccessful }
+
+        // Fall back to /health probe so we can tell reachable-but-empty vs unreachable.
+        val healthy = runCatching {
+            http.newCall(Request.Builder().url("$base/health").build()).execute().use { it.isSuccessful }
         }.getOrDefault(false)
 
-        if (success) {
-            wakeState = WakeState.READY
-            wakeMessage = ""
-            true
+        val message = if (healthy) {
+            "Proxy reachable, but channel list endpoint returned no channels ($lastError)"
         } else {
-            wakeState = WakeState.ERROR
-            wakeMessage = "Could not connect to SiriusXM Proxy at $base"
-            false
+            "Could not reach SiriusXM proxy at $base (${lastError ?: "timeout"})"
+        }
+        wakeState = if (channels.isNotEmpty()) WakeState.OFFLINE else WakeState.ERROR
+        wakeMessage = message
+        Result.failure(java.io.IOException(message))
+    }
+
+    /** Backwards-compatible alias for fetching [RadioStation] items. */
+    suspend fun fetchChannels(): List<RadioStation> {
+        val list = if (channels.isNotEmpty()) channels else testAndRefresh().getOrDefault(emptyList())
+        return list.map { toRadioStation(it, activeProxyUrl()) }
+    }
+
+    /** Searches the cached/loaded SiriusXM lineup instantaneously without hitting radio-browser.info. */
+    fun searchLocal(query: String, limit: Int = 40): List<RadioStation> {
+        if (!isConfigured()) return emptyList()
+        val q = query.trim()
+        if (q.isBlank()) return emptyList()
+        val filtered = channels.filter { ch ->
+            ch.name.contains(q, ignoreCase = true) ||
+                ch.rawCategory.contains(q, ignoreCase = true) ||
+                ch.normalizedCategory.label.contains(q, ignoreCase = true) ||
+                ch.nowPlaying.contains(q, ignoreCase = true) ||
+                (ch.number > 0 && ch.number.toString() == q.removePrefix("ch").removePrefix("ch.").trim())
+        }
+        return filtered.take(limit).map { toRadioStation(it, activeProxyUrl()) }
+    }
+
+    /** Filters and sorts [source] using the selected category chip, query, and independent [sort]. */
+    fun filterAndSort(
+        source: List<SiriusXmChannel> = channels,
+        query: String = "",
+        category: ChannelCategory = ChannelCategory.ALL,
+        sort: SortOrder = sortOrder,
+        favorites: Set<String> = savedChannelIds,
+        recents: Map<String, Long> = recentPlayedMs,
+    ): List<SiriusXmChannel> {
+        val q = query.trim()
+        val filtered = source.filter { ch ->
+            val catOk = when (category) {
+                ChannelCategory.ALL -> true
+                ChannelCategory.FAVORITES -> ch.id in favorites
+                else -> ch.normalizedCategory == category
+            }
+            val queryOk = q.isBlank() ||
+                ch.name.contains(q, ignoreCase = true) ||
+                ch.rawCategory.contains(q, ignoreCase = true) ||
+                ch.nowPlaying.contains(q, ignoreCase = true) ||
+                (ch.number > 0 && ch.number.toString().contains(q.removePrefix("ch.").removePrefix("ch").trim()))
+            catOk && queryOk
+        }
+        return when (sort) {
+            SortOrder.CHANNEL_NUMBER -> filtered.sortedWith(
+                compareBy<SiriusXmChannel> { if (it.number > 0) 0 else 1 }
+                    .thenBy { it.number }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
+            SortOrder.ALPHABETICAL -> filtered.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            SortOrder.FAVORITES_FIRST -> filtered.sortedWith(
+                compareByDescending<SiriusXmChannel> { it.id in favorites }
+                    .thenBy { if (it.number > 0) 0 else 1 }
+                    .thenBy { it.number }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
+            SortOrder.RECENTS -> filtered.sortedWith(
+                compareByDescending<SiriusXmChannel> { recents[it.id] ?: 0L }
+                    .thenBy { if (it.number > 0) 0 else 1 }
+                    .thenBy { it.number }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
         }
     }
 
-    /** Fetches available SiriusXM channel list as [RadioStation] items with SXM stream URLs. */
-    suspend fun fetchChannels(): List<RadioStation> = withContext(Dispatchers.IO) {
-        val base = activeProxyUrl()
-        val encUser = URLEncoder.encode(sxmUser, "UTF-8")
-        val encPass = URLEncoder.encode(sxmPass, "UTF-8")
-        val url = "$base/channels?region=${region.name.lowercase()}&user=$encUser&pass=$encPass"
-        val reqBuilder = Request.Builder().url(url)
-        if (sxmUser.isNotBlank() && sxmPass.isNotBlank()) {
-            reqBuilder.header("Authorization", Credentials.basic(sxmUser, sxmPass))
+    /** Deduplicates SiriusXM channels by normalized ID, channel number + name, and stream URL. */
+    fun deduplicateChannels(list: List<SiriusXmChannel>): List<SiriusXmChannel> {
+        val seenIds = HashSet<String>()
+        val seenKeys = HashSet<String>()
+        val out = ArrayList<SiriusXmChannel>(list.size)
+        for (ch in list) {
+            val idKey = ch.id.trim().lowercase(Locale.ROOT)
+            val nameKey = "${ch.number}|${ch.name.trim().lowercase(Locale.ROOT)}"
+            if (idKey.isBlank() || idKey in seenIds || nameKey in seenKeys) continue
+            seenIds += idKey
+            seenKeys += nameKey
+            out += ch
         }
-        val json = runCatching {
-            http.newCall(reqBuilder.build()).execute().use { if (it.isSuccessful) it.body?.string() else null }
-        }.getOrNull() ?: return@withContext emptyList()
-
-        parseChannels(json, base)
+        return out
     }
 
-    internal fun parseChannels(json: String, baseUrl: String): List<RadioStation> {
+    fun resolveStreamUrl(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): String {
+        val raw = channel.streamUrl.trim()
+        val base = baseUrl.trim().trimEnd('/')
+        return when {
+            raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.startsWith("/") -> "$base$raw"
+            raw.isNotBlank() -> "$base/$raw"
+            else -> "$base/channel/${URLEncoder.encode(channel.id, "UTF-8")}.m3u8"
+        }
+    }
+
+    fun toRadioStation(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): RadioStation {
+        val stream = resolveStreamUrl(channel, baseUrl)
+        val tags = buildList {
+            add("SiriusXM")
+            if (channel.rawCategory.isNotBlank()) add(channel.rawCategory)
+            else if (channel.normalizedCategory != ChannelCategory.ALL) add(channel.normalizedCategory.label)
+        }
+        return RadioStation(
+            stationUuid = channel.stationUuid,
+            name = channel.name,
+            streamUrl = stream,
+            homepage = "${baseUrl.trimEnd('/')}/channel/${channel.id}",
+            favicon = channel.logoUrl,
+            tags = tags,
+            country = if (region == Region.CANADA) "Canada" else "US",
+            countryCode = if (region == Region.CANADA) "CA" else "US",
+            language = "en",
+            codec = "HLS",
+            bitrateKbps = 128,
+            votes = 0,
+            clickCount = 0,
+            lastCheckOk = true,
+            hls = true,
+            source = RadioSource.SIRIUSXM,
+            channelName = "SiriusXM",
+            channelNumber = channel.number,
+            nowPlayingText = channel.nowPlaying,
+        )
+    }
+
+    /** Maps raw proxy category/genre strings into the UI filter chips. */
+    fun classifyCategory(raw: String): ChannelCategory {
+        val s = raw.trim().lowercase(Locale.ROOT)
+        return when {
+            s.contains("comedy") || s.contains("laugh") || s.contains("standup") || s.contains("stand-up") -> ChannelCategory.COMEDY
+            s.contains("sport") || s.contains("nfl") || s.contains("mlb") || s.contains("nba") ||
+                s.contains("nhl") || s.contains("nascar") || s.contains("espn") || s.contains("fantasy") ||
+                s.contains("soccer") || s.contains("hockey") || s.contains("golf") || s.contains("mma") -> ChannelCategory.SPORTS
+            s.contains("news") || s.contains("talk") || s.contains("politics") || s.contains("business") ||
+                s.contains("entertainment") || s.contains("traffic") || s.contains("weather") ||
+                s.contains("howard") || s.contains("npr") || s.contains("cnn") || s.contains("fox") ||
+                s.contains("religion") || s.contains("faith") || s.contains("issue") -> ChannelCategory.NEWS_TALK
+            s.contains("music") || s.contains("rock") || s.contains("pop") || s.contains("hip") ||
+                s.contains("rap") || s.contains("r&b") || s.contains("jazz") || s.contains("country") ||
+                s.contains("classic") || s.contains("decade") || s.contains("hits") || s.contains("dance") ||
+                s.contains("electronic") || s.contains("edm") || s.contains("metal") || s.contains("indie") ||
+                s.contains("alt") || s.contains("blues") || s.contains("folk") || s.contains("latin") ||
+                s.contains("reggae") || s.contains("soul") || s.contains("holiday") || s.contains("christian") ||
+                s.contains("gospel") || s.contains("chill") || s.contains("oldies") || s.contains("bpm") -> ChannelCategory.MUSIC
+            else -> ChannelCategory.MUSIC
+        }
+    }
+
+    internal fun parseChannels(json: String, baseUrl: String): List<SiriusXmChannel> {
         if (json.isBlank()) return emptyList()
-        val root = runCatching { JSONObject(json) }.getOrNull() ?: runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
-        val arr = if (root is JSONArray) root else (root as JSONObject).optJSONArray("channels") ?: JSONArray()
-        val out = ArrayList<RadioStation>()
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val arr: JSONArray = when {
+            json.trimStart().startsWith("[") -> runCatching { JSONArray(json) }.getOrNull()
+            else -> {
+                val obj = runCatching { JSONObject(json) }.getOrNull() ?: return emptyList()
+                obj.optJSONArray("channels")
+                    ?: obj.optJSONArray("items")
+                    ?: obj.optJSONArray("data")
+                    ?: obj.optJSONArray("lineup")
+                    ?: JSONArray()
+            }
+        } ?: return emptyList()
+
+        val out = ArrayList<SiriusXmChannel>(arr.length())
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
-            val id = c.optString("id").ifBlank { c.optString("channelId") }
-            val name = c.optString("name").ifBlank { "SXM $id" }
+            val id = c.firstNonBlank("id", "channelId", "channel_id", "slug", "key")
+            val name = c.firstNonBlank("name", "title", "channelName", "channel_name").ifBlank { "SXM $id" }
             if (id.isBlank()) continue
-            val num = c.optString("number").ifBlank { id }
-            val logo = c.optString("logoUrl").ifBlank { c.optString("largeLogoUrl") }
-            val encUser = URLEncoder.encode(sxmUser, "UTF-8")
-            val encPass = URLEncoder.encode(sxmPass, "UTF-8")
-            val stream = if (sxmUser.isNotBlank()) {
-                "$baseUrl/channel/$id.m3u8?user=$encUser&pass=$encPass"
+            val numStr = c.firstNonBlank("number", "channelNumber", "channel_number", "num")
+            val number = numStr.toIntOrNull() ?: id.toIntOrNull() ?: 0
+            val rawCat = c.firstNonBlank("category", "genre", "superCategory", "group", "shortCategory")
+            val logo = c.firstNonBlank("logoUrl", "largeLogoUrl", "logo_url", "logo", "image", "artwork", "icon")
+            val rawStream = c.firstNonBlank("streamUrl", "stream_url", "hlsUrl", "hls_url", "url")
+            val stream = rawStream.ifBlank { "$cleanBase/channel/$id.m3u8" }
+            val nowPlayingObj = c.optJSONObject("nowPlaying") ?: c.optJSONObject("now_playing")
+            val nowPlaying = if (nowPlayingObj != null) {
+                listOfNotNull(
+                    nowPlayingObj.optString("title").takeIf { it.isNotBlank() },
+                    nowPlayingObj.optString("artist").takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
             } else {
-                "$baseUrl/channel/$id.m3u8"
+                c.firstNonBlank("nowPlaying", "now_playing", "currentShow", "current_show", "subtitle")
             }
-            out += RadioStation(
-                stationUuid = "sxm-$id",
-                name = "$num - $name",
+            val desc = c.firstNonBlank("description", "shortDescription", "short_description")
+            out += SiriusXmChannel(
+                id = id,
+                number = number,
+                name = name,
+                rawCategory = rawCat,
+                normalizedCategory = classifyCategory(rawCat.ifBlank { name }),
+                logoUrl = logo,
                 streamUrl = stream,
-                homepage = "$baseUrl/channel/$id",
-                favicon = logo,
-                tags = listOf("SXM", c.optString("genre")),
-                country = if (region == Region.CANADA) "Canada" else "US",
-                countryCode = if (region == Region.CANADA) "CA" else "US",
-                language = "en",
-                codec = "HLS",
-                bitrateKbps = 128,
-                votes = 0,
-                clickCount = 0,
-                lastCheckOk = true,
-                hls = true,
-                source = RadioSource.CUSTOM,
-                channelName = "SiriusXM",
+                nowPlaying = nowPlaying,
+                description = desc,
             )
         }
         return out
+    }
+
+    /** Fallback parser when a proxy serves an M3U/M3U8 master playlist of channels (`#EXTINF`). */
+    internal fun parseM3uPlaylist(m3u: String, baseUrl: String): List<SiriusXmChannel> {
+        if (m3u.isBlank()) return emptyList()
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val lines = m3u.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val out = ArrayList<SiriusXmChannel>()
+        var pendingExtInf: String? = null
+        val attrRegex = Regex("""([a-zA-Z0-9_-]+)="([^"]*)"""")
+
+        for (line in lines) {
+            if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                pendingExtInf = line
+                continue
+            }
+            if (line.startsWith("#")) continue
+            val ext = pendingExtInf.orEmpty()
+            pendingExtInf = null
+            val attrs = attrRegex.findAll(ext).associate { it.groupValues[1].lowercase(Locale.ROOT) to it.groupValues[2] }
+            val title = ext.substringAfter(',', "").trim().ifBlank { attrs["tvg-name"].orEmpty() }
+            val num = attrs["tvg-chno"]?.toIntOrNull()
+                ?: Regex("""^(\d{1,3})\s*[-–:]""").find(title)?.groupValues?.get(1)?.toIntOrNull()
+                ?: 0
+            val stream = when {
+                line.startsWith("http://", true) || line.startsWith("https://", true) -> line
+                line.startsWith("/") -> "$cleanBase$line"
+                else -> "$cleanBase/$line"
+            }
+            val rawId = attrs["tvg-id"].orEmpty().ifBlank {
+                stream.substringAfterLast('/').substringBefore('?').substringBefore('.')
+            }.ifBlank { title.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-") }
+            if (rawId.isBlank()) continue
+            val rawCat = attrs["group-title"].orEmpty()
+            val logo = attrs["tvg-logo"].orEmpty()
+            out += SiriusXmChannel(
+                id = rawId,
+                number = num,
+                name = title.replace(Regex("""^\d{1,3}\s*[-–:]\s*"""), "").ifBlank { "SXM $rawId" },
+                rawCategory = rawCat,
+                normalizedCategory = classifyCategory(rawCat.ifBlank { title }),
+                logoUrl = logo,
+                streamUrl = stream,
+            )
+        }
+        return out
+    }
+
+    /** Generates a compact 2–3 character monogram fallback when a channel logo URL is missing. */
+    fun monogram(name: String, number: Int): String {
+        if (number > 0) return number.toString()
+        val words = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            words.size >= 2 -> (words[0].take(1) + words[1].take(1)).uppercase(Locale.ROOT)
+            words.size == 1 -> words[0].take(2).uppercase(Locale.ROOT)
+            else -> "SX"
+        }
+    }
+
+    private fun toCached(ch: SiriusXmChannel, cachedAtMs: Long) = ListenLedgerDb.CachedSiriusXmChannel(
+        channelId = ch.id,
+        channelNumber = ch.number,
+        name = ch.name,
+        category = ch.rawCategory,
+        logoUrl = ch.logoUrl,
+        streamUrl = ch.streamUrl,
+        nowPlaying = ch.nowPlaying,
+        description = ch.description,
+        cachedAtMs = cachedAtMs,
+    )
+
+    private fun fromCached(c: ListenLedgerDb.CachedSiriusXmChannel) = SiriusXmChannel(
+        id = c.channelId,
+        number = c.channelNumber,
+        name = c.name,
+        rawCategory = c.category,
+        normalizedCategory = classifyCategory(c.category.ifBlank { c.name }),
+        logoUrl = c.logoUrl,
+        streamUrl = c.streamUrl,
+        nowPlaying = c.nowPlaying,
+        description = c.description,
+    )
+
+    private fun JSONObject.firstNonBlank(vararg keys: String): String {
+        for (k in keys) {
+            val v = optString(k)
+            if (v.isNotBlank() && !v.equals("null", ignoreCase = true)) return v.trim()
+        }
+        return ""
+    }
+
+    private fun loadRecentsJson(raw: String?): Map<String, Long> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, Long>()
+            val it = obj.keys()
+            while (it.hasNext()) {
+                val k = it.next()
+                map[k] = obj.optLong(k, 0L)
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeRecentsJson(map: Map<String, Long>): String {
+        val obj = JSONObject()
+        map.entries.sortedByDescending { it.value }.take(50).forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 }

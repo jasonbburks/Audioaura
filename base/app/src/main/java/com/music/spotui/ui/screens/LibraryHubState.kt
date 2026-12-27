@@ -11,7 +11,7 @@ import com.music.spotui.data.entity.LibraryEntry
 import com.music.spotui.radio.RadioStation
 
 /** Top-level multi-page Library source tabs. */
-enum class LibrarySourceTab { ALL, SPOTIFY, YOUTUBE, RADIO, AUDIOBOOKS }
+enum class LibrarySourceTab { ALL, SPOTIFY, YOUTUBE, RADIO, SIRIUSXM, AUDIOBOOKS }
 
 /** Sub-tabs inside the Spotify Library hub & drill-down page. */
 enum class SpotifySubTab { PLAYLISTS, ARTISTS, ALBUMS, SONGS, PODCASTS, DOWNLOADS }
@@ -138,6 +138,7 @@ class LibraryHubState(
             LibrarySourceTab.SPOTIFY -> "hub:SPOTIFY:${spotifySubTab.name}"
             LibrarySourceTab.YOUTUBE -> "hub:YOUTUBE:${youtubeSubTab.name}"
             LibrarySourceTab.RADIO -> "hub:RADIO"
+            LibrarySourceTab.SIRIUSXM -> "hub:SIRIUSXM"
             LibrarySourceTab.AUDIOBOOKS -> "hub:AUDIOBOOKS:${audiobooksSubTab.name}"
         }
 
@@ -146,6 +147,7 @@ class LibraryHubState(
             LibrarySourceTab.SPOTIFY -> LibraryOrder.Sort.CUSTOM
             LibrarySourceTab.YOUTUBE -> LibraryOrder.Sort.RECENTS
             LibrarySourceTab.RADIO -> LibraryOrder.Sort.CUSTOM
+            LibrarySourceTab.SIRIUSXM -> LibraryOrder.Sort.RECENTS
             LibrarySourceTab.AUDIOBOOKS -> LibraryOrder.Sort.RECENTS
         }
 

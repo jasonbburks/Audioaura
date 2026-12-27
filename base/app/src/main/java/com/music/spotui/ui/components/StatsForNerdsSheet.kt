@@ -103,9 +103,11 @@ internal object NerdStats {
         downloadFormat: (String) -> String,
         radioLabel: String,
         fileLabel: String,
+        isSiriusXm: Boolean = false,
     ): String? = when {
         isExtensionScheme -> extensionName?.let(extKnown) ?: extWaiting
         downloadLabel != null -> downloadFormat(downloadLabel)
+        isSiriusXm -> "SiriusXM"
         isYouTubeLive -> "YouTube Live"
         isYouTubeRadio -> "YouTube Radio"
         isYouTubeStream -> "YouTube"
@@ -119,11 +121,12 @@ internal object NerdStats {
         val t = LocalPlayer.current()
         val id = t?.uri?.takeIf { it.scheme == ExtensionAudio.SCHEME }?.lastPathSegment
         val download = t?.let { OfflineStore.byLocalId(it.id) }
-        val isYtLive = radioStation?.isYouTubeLive == true ||
-            t?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME
-        val isYtStream = !isYtLive && com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(t?.uri) != null
+        val isSxm = radioStation?.isSiriusXm == true
+        val isYtLive = !isSxm && (radioStation?.isYouTubeLive == true ||
+            t?.uri?.scheme == com.music.spotui.radio.YouTubeLiveStations.STREAM_SCHEME)
+        val isYtStream = !isSxm && !isYtLive && com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(t?.uri) != null
         val isYtRadio = isYtStream && com.music.spotui.video.YouTubeStreamPlayback.currentStation() != null
-        val radio = radioStation != null || t?.isRadio == true || isYtLive
+        val radio = radioStation != null || t?.isRadio == true || isYtLive || isSxm
         val rows = ArrayList<Pair<String, String>>()
         fun row(label: Int, value: String?) { if (!value.isNullOrBlank()) rows += c.getString(label) to value }
         val dlDetails = download?.let {
@@ -150,6 +153,7 @@ internal object NerdStats {
                 downloadFormat = { c.getString(R.string.nerd_source_download, it) },
                 radioLabel = c.getString(R.string.nerd_source_radio),
                 fileLabel = c.getString(R.string.nerd_source_file),
+                isSiriusXm = isSxm,
             ),
         )
         val stream = id?.let(ExtensionAudio::streamOf)

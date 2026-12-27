@@ -19,8 +19,8 @@ import java.util.concurrent.TimeUnit
  * API at https://api.radio-browser.info) describes it. Only the fields this module actually
  * shows are kept; the server sends many more.
  */
-/** Origin of a [RadioStation] entry persisted or displayed in Live Radio. */
-enum class RadioSource { RADIO_BROWSER, CUSTOM, YOUTUBE }
+/** Origin of a [RadioStation] entry persisted or displayed in Live Radio / SiriusXM. */
+enum class RadioSource { RADIO_BROWSER, CUSTOM, YOUTUBE, SIRIUSXM }
 
 data class RadioStation(
     val stationUuid: String,
@@ -39,18 +39,26 @@ data class RadioStation(
     val lastCheckOk: Boolean,
     /** An HLS (.m3u8) stream: the player is told so, as its address does not always end in .m3u8. */
     val hls: Boolean = false,
-    /** Station source: Radio Browser directory, user custom stream, or 24/7 YouTube Live broadcast. */
+    /** Station source: Radio Browser directory, user custom stream, 24/7 YouTube Live, or SiriusXM. */
     val source: RadioSource = RadioSource.RADIO_BROWSER,
     /** Stable 11-char YouTube video ID for [RadioSource.YOUTUBE] stations (ephemeral manifest URLs are never persisted). */
     val youtubeVideoId: String = "",
     /** YouTube channel / broadcaster display name (empty for non-YouTube stations). */
     val channelName: String = "",
-    /** Optional explicit ordering for custom / YouTube Live stations. */
+    /** Optional explicit ordering for custom / YouTube Live / SiriusXM stations. */
     val sortOrder: Int = 0,
+    /** Numeric channel number for SiriusXM stations (0 when unset). */
+    val channelNumber: Int = 0,
+    /** Current show or track metadata reported by the proxy/station (empty when unavailable). */
+    val nowPlayingText: String = "",
 ) {
     /** True when this station represents a 24/7 YouTube Live broadcast rather than a static audio stream URL. */
     val isYouTubeLive: Boolean
         get() = source == RadioSource.YOUTUBE && youtubeVideoId.isNotBlank()
+
+    /** True when this station belongs to SiriusXM rather than radio-browser.info or YouTube. */
+    val isSiriusXm: Boolean
+        get() = source == RadioSource.SIRIUSXM || stationUuid.startsWith("sxm-", ignoreCase = true)
 
     /** Canonical shareable link: `youtube.com/watch?v=<id>` for YT Live stations, otherwise [streamUrl]. */
     val canonicalShareUrl: String
@@ -281,15 +289,16 @@ object RadioBrowserApi {
 
     /**
      * Strict boundary helper: returns true only for traditional live radio streams
-     * (radio-browser.info, custom HTTP/HLS audio streams, SXM), never YouTube Live
-     * broadcasts or YouTube Music mix/playlist stations.
+     * (radio-browser.info, custom HTTP/HLS audio streams), never YouTube Live
+     * broadcasts, YouTube Music mix/playlist stations, or SiriusXM channels.
      */
     fun isTraditionalRadio(station: RadioStation): Boolean {
-        if (station.isYouTubeLive || station.source == RadioSource.YOUTUBE) return false
+        if (station.isYouTubeLive || station.source == RadioSource.YOUTUBE || station.isSiriusXm) return false
         val id = station.stationUuid.trim()
         val url = station.streamUrl.trim()
         return !id.startsWith(YouTubeLiveStations.ID_PREFIX, ignoreCase = true) &&
             !id.startsWith("ytstation-", ignoreCase = true) &&
+            !id.startsWith("sxm-", ignoreCase = true) &&
             !url.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX, ignoreCase = true) &&
             !url.startsWith("ytplaylist://", ignoreCase = true)
     }
