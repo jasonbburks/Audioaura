@@ -1607,7 +1607,12 @@ private fun HubStationOptionsSheet(
     onOpenArtist: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val fav = RadioFavoritesStore.isFavorite(station.stationUuid)
+    val isSxm = station.isSiriusXm
+    val fav = if (isSxm) {
+        com.music.spotui.radio.SiriusXmProxyClient.isFavoriteStationUuid(station.stationUuid)
+    } else {
+        RadioFavoritesStore.isFavorite(station.stationUuid)
+    }
     val removable = station.stationUuid.startsWith(com.music.spotui.radio.RadioCustomStreams.CUSTOM_ID_PREFIX) ||
         station.stationUuid.startsWith(YouTubeLiveStations.ID_PREFIX)
     LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
@@ -1623,9 +1628,13 @@ private fun HubStationOptionsSheet(
             SheetOptionRow(
                 icon = if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 label = stringResource(if (fav) R.string.live_radio_unfavorite else R.string.live_radio_favorite),
-                tint = if (fav) LibraryHubColors.Radio else AppText,
+                tint = if (fav) (if (isSxm) LibraryHubColors.SiriusXm else LibraryHubColors.Radio) else AppText,
             ) {
-                RadioFavoritesStore.toggle(station)
+                if (isSxm) {
+                    com.music.spotui.radio.SiriusXmProxyClient.toggleFavoriteByStation(station)
+                } else {
+                    RadioFavoritesStore.toggle(station)
+                }
                 onDismiss()
             }
             SheetOptionRow(
