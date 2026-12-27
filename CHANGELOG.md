@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.10
+
+- **Liquid Glass Live Radio Redesign**: Rebuilt `LiveRadioScreen` with a transparent root over the app-wide pinned ambient mesh glow (respecting thermal cool-down), a compact top bar with optional back button and overflow menu, a frosted search bar, equal-width single-line **Random** and **+ Custom Stream** glass action pills, horizontally scrollable glowing category filter chips (`All`, `Favorites`, `Local`, `Classic Rock`, `Classical`, `News`, `Custom`), a horizontal **Favorites** glass card carousel, and frosted **Browse Stations** rows with sorting (`Default`, `Name (A–Z)`, `Highest bitrate`, `Most popular`), favorite toggle, and station overflow menu. Added `countryCode` filtering (`&countrycode=`) in `RadioBrowserApi.search(...)` so `Local` matches stations accurately, plus unit tests in `LiveRadioStateTest`.
+- **Spotify Audiobooks Separation from Podcasts**: Updated `Mappers.kt` to detect audiobook entities (`type == "Audiobook"`, `mediaType == "AUDIOBOOK"`, `isAudiobook == true`, or `chaptersV2 != null`) as `MediaKind.AUDIOBOOK` with author/publisher subtitles, added `audiobookFilterId(...)` in `SpotifyLibrary.kt` so unavailable server filters return empty pages instead of sending invalid IDs, normalized `followedShows()` URIs and `New episodes` cover selection in `Api.kt`, and added `AudiobookLibraryMappingTest`.
+- **New Episodes Playlist Always Visible in Podcasts**: Defaulted `NewEpisodesPinPref` to pinned (`true`) and ensured `SpotifySubTab.PODCASTS` in `LibraryHubBody.kt` always surfaces the `New episodes` entry while letting the pin toggle control top/Playlists placement.
+- **Home Saved Stations Carousels**: Replaced the hardcoded `QuickPicksCarousel` placeholders on `HomeScreen` with real `HomeSavedStationsCarousel` shelves backed by saved/custom YouTube Live and Live Radio stations wired directly to `RadioPlayer.play`, and gated Spotify carousels on `showSpotifySource && !offlineOnlyFilter`.
+
 ## 1.5.9
 
 - **Continuous Per-Source Library Carousels**: Updated Library `All` hubs (Spotify, YouTube, Live Radio, Audiobooks & Local) to render continuously scrollable horizontal carousels matching the active view mode — **1-row Grid** (`LazyRow`), **3-row List** columns, and **4-row Compact** columns — with natural heights to avoid clipping or awkward empty space. Removed progressive `.take(...)` window caps and switched lookahead pagination to trigger cleanly within **3 columns** of the end while preserving scroll position.
