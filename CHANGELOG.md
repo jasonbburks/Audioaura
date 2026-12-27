@@ -2,6 +2,12 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.9
+
+- **Continuous Per-Source Library Carousels**: Updated Library `All` hubs (Spotify, YouTube, Live Radio, Audiobooks & Local) to render continuously scrollable horizontal carousels matching the active view mode — **1-row Grid** (`LazyRow`), **3-row List** columns, and **4-row Compact** columns — with natural heights to avoid clipping or awkward empty space. Removed progressive `.take(...)` window caps and switched lookahead pagination to trigger cleanly within **3 columns** of the end while preserving scroll position.
+- **Full YouTube Three-Dot Overflow Menu & Direct Save Toggle**: Expanded `SongOptionsSheet` for YouTube / YouTube Music tracks and videos across Search, Home, Artist Profiles, and Now Playing with working **Add to / Remove from Library** (WAL `SQLiteOpenHelper`), **Play Next**, **Add to Queue** (Media3 `LocalPlayer` queue), **Go to Artist** (`youtubeBrowseId` unified profile), **Start Station / Radio** (`SimpMusicYouTubeAdapter` / `kotlinYtmusicScraper`), and **Share / Copy Link** (`music.youtube.com` / `youtube.com`). Added **Go to Artist**, **Start Station / Radio**, and **Share** to Library's `HubStationOptionsSheet` for YouTube items. Replaced the three-dot menu on standalone live station rows in Search with a direct filled/outlined **Heart** save toggle button.
+- **Spotify Audiobook Playback & Web API Fallback**: Added `RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED` and `restrictions.reason` extraction in `ControlRelay` / `RefusalDetail`, added Spotify Web API `/v1/audiobooks/{id}/chapters?market=from_token` fallback in `SpotifyAudiobookMirror` and `Api.kt`, guarded `AddToPlaylistSheet` for chapters, and expanded `PlaybackFollowUpTest` and `OpenAudiobookClientTest`.
+
 ## 1.5.8
 
 - **Unified Multi-Source Artist Profile (Liquid Glass)**: Replaced the Spotify-only Artist screen with a source-agnostic profile (`artistName`, optional `spotifyArtistId`, `youtubeBrowseId`, `initialSource`) that loads Spotify, YouTube / YouTube Music, and Local Files in parallel. Includes frosted glass **Play** / **Shuffle** pills, in-place `All | Spotify | YouTube | Local` source filter pills, **Top Songs** with per-row source badges and engine routing, **Stations** shelf (including YouTube Music artist stations), and **Albums** carousel. Updated artist click handlers across Search, Home, Library, Now Playing, Local Files, Context, Category, and Stats screens.
