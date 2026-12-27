@@ -44,6 +44,10 @@ internal fun podcastFilterId(offered: List<String>): String =
         ?: offered.firstOrNull { id -> listOf("podcast", "show").any { id.contains(it, ignoreCase = true) } }
         ?: "Podcasts"
 
+internal fun audiobookFilterId(offered: List<String>): String? =
+    offered.firstOrNull { it.equals("Audiobooks", ignoreCase = true) }
+        ?: offered.firstOrNull { id -> listOf("audiobook", "book").any { id.contains(it, ignoreCase = true) } }
+
 class SpotifyLibrary(private val bridge: Bridge, private val gql: Gql) : Library {
     private val _changes = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     override val changes: SharedFlow<Unit> = _changes
@@ -117,8 +121,13 @@ class SpotifyLibrary(private val bridge: Bridge, private val gql: Gql) : Library
     }
 
     override suspend fun items(filter: LibraryFilter, sort: LibrarySort, folderUri: Uri?, offset: Int, limit: Int): Page<LibraryItem> {
-        // The shows filter's id is not fixed: the account is offered the one Spotify knows (#136).
-        val filterId = if (filter == LibraryFilter.PODCASTS) podcastFilterId(offeredFilterIds()) else filter.id
+        // The shows & audiobooks filter ids are not fixed: match what the account is offered (#136).
+        val filterId = when (filter) {
+            LibraryFilter.PODCASTS -> podcastFilterId(offeredFilterIds())
+            LibraryFilter.AUDIOBOOKS -> audiobookFilterId(offeredFilterIds())
+                ?: return Page(emptyList(), offset, 0, null)
+            else -> filter.id
+        }
         val lib = libraryV3(listOfNotNull(filterId), sort, folderUri, offset, limit)
         val rows = lib.list("items")
         val items = rows.mapNotNull { row ->

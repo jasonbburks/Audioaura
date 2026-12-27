@@ -7,17 +7,17 @@ import androidx.compose.runtime.setValue
 
 /**
  * Pinning "New episodes" (from the Podcasts section) to the top of "Your Library".
- * Off by default; toggled from the item's menu in Podcasts / Your Library or Settings > Library.
+ * On by default (matching Spotify); toggled from the item's menu in Podcasts / Your Library or Settings > Library.
  */
 object NewEpisodesPinPref {
     private const val PREF = "library_prefs"
     private const val KEY = "new_episodes_pinned"
 
-    var pinned by mutableStateOf(false)
+    var pinned by mutableStateOf(true)
         private set
 
     fun init(context: Context) {
-        pinned = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY, false)
+        pinned = context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY, true)
     }
 
     fun set(context: Context, value: Boolean) {

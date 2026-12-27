@@ -140,6 +140,7 @@ object RadioBrowserApi {
         query: String = "",
         tag: String = "",
         country: String = "",
+        countryCode: String = "",
         language: String = "",
         limit: Int = 40,
         order: String = "votes",
@@ -152,6 +153,7 @@ object RadioBrowserApi {
             if (query.isNotBlank()) append("&name=${enc(query)}")
             if (tag.isNotBlank()) append("&tag=${enc(tag)}")
             if (country.isNotBlank()) append("&country=${enc(country)}")
+            if (countryCode.isNotBlank()) append("&countrycode=${enc(countryCode.uppercase(java.util.Locale.ROOT))}")
             if (language.isNotBlank()) append("&language=${enc(language)}")
         }
         results(getArray("/json/stations/search?$params"), limit)

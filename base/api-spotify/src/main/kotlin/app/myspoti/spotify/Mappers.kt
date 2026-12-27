@@ -213,7 +213,14 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
     val uri = (d.str("uri") ?: rawD.str("uri") ?: wrapper.str("_uri") ?: wrapper.str("uri"))?.let(::canonicalUri) ?: return null
     val type = d.typename()
     var kind = app.myspoti.api.MediaKind.of(uri)
-    if (type == "Audiobook") kind = app.myspoti.api.MediaKind.AUDIOBOOK
+    val isBookEntity = type == "Audiobook" || (
+        type != "Episode" && type != "Chapter" && (
+            d.str("mediaType").equals("AUDIOBOOK", ignoreCase = true) ||
+                d.bool("isAudiobook") == true ||
+                d.obj("chaptersV2") != null
+            )
+        )
+    if (isBookEntity) kind = app.myspoti.api.MediaKind.AUDIOBOOK
     val title = d.str("name")
         ?: d.str("profile.name")
         ?: d.str("displayName")
@@ -241,18 +248,18 @@ internal fun card(wrapper: JsonElement?): app.myspoti.api.MediaCard? {
         ?: d.int("chapters.totalCount")
         ?: d.int("totalLength")
         ?: d.int("count")
-    val authors = if (type == "Audiobook") d.list("authorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
-    val narrators = if (type == "Audiobook") d.list("narratorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
-    val subtitle = when (type) {
-        "Playlist" -> d.str("ownerV2.data.name") ?: desc
-        "Album" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
-        "Track" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
-        "Podcast" -> d.str("publisher.name")
-        "Audiobook" -> authors.joinToString(", ").ifBlank { null }
-        "Episode", "Chapter" -> d.str("podcastV2.data.name")
+    val authors = if (isBookEntity) d.list("authorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
+    val narrators = if (isBookEntity) d.list("narratorsV2").mapNotNull { it.str("name") }.filter { it.isNotBlank() } else emptyList()
+    val subtitle = when {
+        isBookEntity -> authors.joinToString(", ").ifBlank { d.str("publisher.name") }
+        type == "Playlist" -> d.str("ownerV2.data.name") ?: desc
+        type == "Album" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
+        type == "Track" -> artistRefs(d.obj("artists")).joinToString(", ") { it.name }.ifBlank { null }
+        type == "Podcast" -> d.str("publisher.name")
+        type == "Episode" || type == "Chapter" -> d.str("podcastV2.data.name")
             ?: d.str("audiobookV2.data.name")
             ?: d.list("authorsV2").mapNotNull { it.str("name") }.joinToString(", ").ifBlank { null }
-        "PseudoPlaylist" -> d.int("count")?.toString()
+        type == "PseudoPlaylist" -> d.int("count")?.toString()
         else -> d.list("identityTrait.contributors.items")
             .mapNotNull { it.str("name") }
             .joinToString(", ")

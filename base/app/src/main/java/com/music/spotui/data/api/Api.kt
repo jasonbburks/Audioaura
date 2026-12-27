@@ -415,16 +415,27 @@ class Api constructor(
         val filtered = readShows(LibraryFilter.PODCASTS)
         val shows = if (filtered.getOrNull().isNullOrEmpty()) readShows(LibraryFilter.ALL).takeIf { it.isSuccess || filtered.isFailure } ?: filtered else filtered
         val books = readShows(LibraryFilter.AUDIOBOOKS).getOrDefault(emptyList())
+        val bookIds = books.mapTo(HashSet()) { it.uri.substringAfterLast(':') }
         val entries = shows.getOrElse { if (books.isEmpty()) return Result.failure(it) else emptyList() }
-            .plus(books).distinctBy { it.uri }
+            .plus(books).distinctBy { it.uri.substringAfterLast(':') }
         val out = entries.map {
-            LibraryEntry(SHOW_PREFIX + it.uri.substringAfterLast(':'), it.name,
-                (if (it.uri.startsWith("spotify:audiobook:")) context.getString(R.string.audiobooks_title) else context.getString(R.string.album_type_podcast)) +
-                    (it.subtitle?.let { s -> " • $s" } ?: ""), cover(it.images), isPlaylist = false, uri = it.uri)
+            val rawId = it.uri.substringAfterLast(':')
+            val isBook = it.kind == MediaKind.AUDIOBOOK || it.uri.startsWith("spotify:audiobook:") || rawId in bookIds
+            val normalizedUri = if (isBook && it.uri.startsWith("spotify:show:")) "spotify:audiobook:$rawId" else it.uri
+            val kindLabel = if (isBook) context.getString(R.string.audiobooks_title) else context.getString(R.string.album_type_podcast)
+            LibraryEntry(
+                SHOW_PREFIX + rawId,
+                it.name,
+                kindLabel + (it.subtitle?.let { s -> " • $s" } ?: ""),
+                cover(it.images),
+                isPlaylist = false,
+                uri = normalizedUri,
+            )
         }
         if (out.isEmpty()) return Result.success(out)
+        val firstPodcastCover = out.firstOrNull { !it.uri.startsWith("spotify:audiobook:") }?.coverUri.orEmpty()
         val news = LibraryEntry(NEW_EPISODES_ID, context.getString(R.string.new_episodes_title), context.getString(R.string.new_episodes_subtitle),
-            out.first().coverUri, isPlaylist = true)
+            firstPodcastCover, isPlaylist = true)
         return Result.success(listOf(news) + out)
     }
 

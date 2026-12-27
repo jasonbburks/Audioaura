@@ -333,9 +333,38 @@ fun HomeFeedContent(
             item(key = "home_continue_listening_hero") {
                 ContinueListeningHeroSection(navController)
             }
-            item(key = "home_quick_picks_carousel") {
-                QuickPicksCarousel(navController)
+        }
+        if (!offline && !offlineOnlyFilter && com.music.spotui.data.preferences.AudioauraFilterPrefs.showYouTube) {
+            val ytStations = (com.music.spotui.radio.RadioFavoritesStore.youtubeStationsList() +
+                com.music.spotui.radio.RadioCustomStreams.youtubeStationsList())
+                .distinctBy { it.stationUuid }
+            if (ytStations.isNotEmpty()) {
+                item(key = "home_youtube_live_stations") {
+                    HomeSavedStationsCarousel(
+                        title = stringResource(R.string.aa_yt_live_discovery_chip),
+                        stations = ytStations,
+                        isYouTube = true,
+                        onSeeAll = { navController.navigate(Routes.Library.route) },
+                    )
+                }
             }
+        }
+        if (!offline && !offlineOnlyFilter && com.music.spotui.data.preferences.AudioauraFilterPrefs.showRadio) {
+            val radioStations = (com.music.spotui.radio.RadioFavoritesStore.traditionalList() +
+                com.music.spotui.radio.RadioCustomStreams.traditionalList())
+                .distinctBy { it.stationUuid }
+            if (radioStations.isNotEmpty()) {
+                item(key = "home_live_radio_stations") {
+                    HomeSavedStationsCarousel(
+                        title = stringResource(R.string.live_radio_title),
+                        stations = radioStations,
+                        isYouTube = false,
+                        onSeeAll = { navController.navigate(Routes.LiveRadio.route) },
+                    )
+                }
+            }
+        }
+        if (showSpotifySource && !offlineOnlyFilter) {
             items(carousels.size, key = { carouselKeys[it] }) { i ->
                 HomeFeedSection(navController, carousels[i], carouselKeys[i], facet, viewportBounds)
             }
@@ -817,21 +846,16 @@ private fun ContinueListeningHeroSection(navController: NavController) {
     }
 }
 
-/** Quick Picks & Live Stations Carousel with Source Badge Pills and live badges. */
+/** Carousel of real saved/custom Live Radio or YouTube Live stations wired directly to [RadioPlayer.play]. */
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
-private fun QuickPicksCarousel(navController: NavController) {
+private fun HomeSavedStationsCarousel(
+    title: String,
+    stations: List<com.music.spotui.radio.RadioStation>,
+    isYouTube: Boolean,
+    onSeeAll: () -> Unit,
+) {
     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
-
-    val picks = remember {
-        listOf(
-            QuickPickItem("Lo-Fi Chill Radio", "24/7 Relaxing Beats", "● YouTube Live", "https://i.ytimg.com/vi/5qap5aO4i9A/maxresdefault.jpg", "radio:lofi"),
-            QuickPickItem("Jazz Cafe Live", "Live Tokyo Stream", "Live Radio", "https://images.unsplash.com/photo-1511192336575-5a79af67a629?w=500", "radio:jazz"),
-            QuickPickItem("Synthwave Night Drive", "Electronic Mix", "YouTube Music", "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=500", "ytm:synth"),
-            QuickPickItem("Deep Focus Mix", "Instrumental Station", "Spotify", "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=500", "spotify:playlist:37i9dQZF1DWZEtxA0wc2n1"),
-            QuickPickItem("Classical Essentials", "Masterpiece Symphony", "Spotify", "https://images.unsplash.com/photo-1507838153414-b4b713384a76?w=500", "spotify:playlist:37i9dQZF1DX0XUsUxW9vUZ"),
-        )
-    }
 
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(
@@ -840,28 +864,31 @@ private fun QuickPicksCarousel(navController: NavController) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         ) {
             Text(
-                text = "Quick Picks & Live Stations",
+                text = title,
                 color = AppText,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.35).sp,
             )
             Text(
-                text = "See all",
+                text = stringResource(R.string.aa_lib_show_all),
                 color = AppAccent,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable {
-                    navController.navigate(Routes.LiveRadio.route)
-                },
+                modifier = Modifier.clickable(onClick = onSeeAll),
             )
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(picks.size) { i ->
-                val pick = picks[i]
+            items(stations.size, key = { stations[it].stationUuid }) { i ->
+                val station = stations[i]
+                val badge = when {
+                    !isYouTube -> SourceBadgeType.LIVE_RADIO
+                    station.isYouTubeLive -> SourceBadgeType.YT_LIVE
+                    else -> SourceBadgeType.YTM_STATION
+                }
                 Column(
                     modifier = Modifier
                         .width(150.dp)
@@ -871,41 +898,31 @@ private fun QuickPicksCarousel(navController: NavController) {
                             else Modifier,
                         )
                         .clickable {
-                            if (pick.route.startsWith("radio:")) {
-                                navController.navigate(Routes.LiveRadio.route)
-                            } else {
-                                SongPlayer.playSong(pick.route)
-                            }
+                            com.music.spotui.radio.RadioPlayer.play(station)
                         }
                         .padding(10.dp),
                 ) {
                     Box(modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))) {
-                        GlideImage(
-                            model = pick.imageUrl,
-                            contentDescription = pick.title,
-                            contentScale = ContentScale.Crop,
-                            loading = placeholder(R.drawable.placeholder),
-                            failure = placeholder(R.drawable.placeholder),
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (pick.sourceType.contains("YouTube Live") || pick.sourceType.contains("Live Radio")) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(6.dp),
-                            ) {
-                                SourceBadgePill(
-                                    sourceName = pick.sourceType,
-                                    fontSize = 8.sp,
-                                    paddingHorizontal = 4.dp,
-                                    paddingVertical = 1.dp,
-                                )
-                            }
+                        if (isYouTube) {
+                            GlideImage(
+                                model = station.favicon,
+                                contentDescription = station.name,
+                                contentScale = ContentScale.Crop,
+                                loading = placeholder(R.drawable.placeholder),
+                                failure = placeholder(R.drawable.placeholder),
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            com.music.spotui.radio.ui.RadioStationCover(
+                                station = station,
+                                compact = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                     }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = pick.title,
+                        text = station.name,
                         color = AppText,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -914,7 +931,7 @@ private fun QuickPicksCarousel(navController: NavController) {
                     )
                     Spacer(Modifier.height(2.dp))
                     SourceBadgePill(
-                        sourceName = pick.sourceType,
+                        source = badge,
                         fontSize = 8.sp,
                         paddingHorizontal = 4.dp,
                         paddingVertical = 1.dp,
@@ -924,14 +941,6 @@ private fun QuickPicksCarousel(navController: NavController) {
         }
     }
 }
-
-private data class QuickPickItem(
-    val title: String,
-    val subtitle: String,
-    val sourceType: String,
-    val imageUrl: String,
-    val route: String,
-)
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable

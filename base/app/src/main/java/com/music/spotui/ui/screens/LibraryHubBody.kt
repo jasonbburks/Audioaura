@@ -601,7 +601,8 @@ internal fun MultiPageLibraryBody(
             SpotifySubTab.PODCASTS -> if (!podcastsShown || offlineOnly) emptyList() else {
                 val shows = followedShows.filterNot { LibraryChips.isAudiobook(it) }
                 val cleanShows = shows.filterNot { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }
-                val combined = (if (newEpisodesPinned) listOf(newEpisodesEntry) else emptyList()) + cleanShows
+                // Always show New episodes in Podcasts (like Spotify); pin controls whether it stays at the top & in Playlists.
+                val combined = listOf(newEpisodesEntry) + cleanShows
                 LibraryOrder.arrange(
                     entries = combined,
                     sort = spotifySort,
