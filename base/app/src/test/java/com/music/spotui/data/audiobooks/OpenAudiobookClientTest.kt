@@ -6,6 +6,7 @@ package com.music.spotui.data.audiobooks
 import android.app.Application
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -228,5 +229,93 @@ class OpenAudiobookClientTest {
         assertEquals(160000, streams[0].bitrate)
         assertEquals("audio/webm", streams[0].mimeType)
         assertEquals("audio/mp4", streams[1].mimeType)
+    }
+
+    @Test
+    fun spotifyAudiobookWebApiPreservesRestrictionsPaginationAndNormalizesPlayUris() {
+        val detailJson = """
+            {
+              "id": "book42",
+              "name": "Locked Book",
+              "authors": [{ "name": "Jane Doe" }],
+              "is_playable": false,
+              "restrictions": { "reason": "payment_required" },
+              "chapters": {
+                "total": 2,
+                "items": [
+                  {
+                    "id": "ch01",
+                    "uri": "spotify:episode:ep01",
+                    "name": "Chapter 1",
+                    "duration_ms": 300000,
+                    "is_playable": false,
+                    "restrictions": { "reason": "payment_required" }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = SpotifyAudiobookMirror.parseWebAudiobookDetail("book42", detailJson)!!
+        assertFalse(parsed.playable)
+        assertEquals("payment_required", parsed.restrictionReason)
+        assertEquals(2, parsed.chapterCount)
+        assertEquals("spotify:episode:ep01", parsed.chapters.single().streamUrl)
+        assertFalse(parsed.chapters.single().playable)
+        assertEquals("payment_required", parsed.chapters.single().restrictionReason)
+
+        val page1 = """
+            {
+              "total": 2,
+              "next": "https://api.spotify.com/v1/audiobooks/book42/chapters?offset=1&limit=1",
+              "items": [{ "id": "ch01", "uri": "spotify:episode:ep01", "name": "Ch 1", "duration_ms": 1000, "is_playable": true }]
+            }
+        """.trimIndent()
+        val p1 = SpotifyAudiobookMirror.parseWebChaptersPage(page1, "book42", startIndex = 0)!!
+        assertEquals(1, p1.nextOffset)
+        assertEquals("spotify:episode:ep01", p1.items.single().streamUrl)
+
+        val page2 = """
+            {
+              "total": 2,
+              "next": null,
+              "items": [{ "id": "ch02", "uri": "spotify:episode:ep02", "name": "Ch 2", "duration_ms": 2000, "is_playable": false, "restrictions": { "reason": "market" } }]
+            }
+        """.trimIndent()
+        val p2 = SpotifyAudiobookMirror.parseWebChaptersPage(page2, "book42", startIndex = 1)!!
+        assertNull(p2.nextOffset)
+        assertEquals("market", p2.items.single().restrictionReason)
+
+        // Web API normalization never passes spotify:audiobook: or spotify:chapter: as offset.uri.
+        assertEquals("spotify:episode:ch01", SpotifyAudiobookMirror.normalizeChapterUriForWebApi("spotify:chapter:ch01"))
+        assertEquals("spotify:episode:ch02", SpotifyAudiobookMirror.normalizeChapterUriForWebApi("chapter:ch02"))
+        assertEquals("spotify:episode:ep03", SpotifyAudiobookMirror.normalizeChapterUriForWebApi("spotify:episode:ep03"))
+        assertNull(SpotifyAudiobookMirror.normalizeChapterUriForWebApi("spotify:audiobook:book42"))
+
+        val payload = SpotifyAudiobookMirror.webApiPlayPayload("spotify:audiobook:book42", "spotify:chapter:ch01", 15_000L)
+        assertEquals("spotify:audiobook:book42", payload.getString("context_uri"))
+        assertEquals("spotify:episode:ch01", payload.getJSONObject("offset").getString("uri"))
+        assertEquals(15_000L, payload.getLong("position_ms"))
+
+        val bookOnlyPayload = SpotifyAudiobookMirror.webApiPlayPayload("spotify:audiobook:book42", "spotify:audiobook:book42", 0L)
+        assertFalse(bookOnlyPayload.has("offset"))
+
+        // Non-2xx responses must never be reported as success.
+        assertTrue(SpotifyAudiobookMirror.evaluatePlayResponse(204, "").success)
+        val forbidden = SpotifyAudiobookMirror.evaluatePlayResponse(403, """{"error":{"status":403,"message":"Payment required","reason":"payment_required"}}""")
+        assertFalse(forbidden.success)
+        assertEquals(403, forbidden.status)
+        assertTrue(forbidden.isPaymentRequired)
+        assertEquals("payment_required", forbidden.restrictionReason)
+        val gateway = SpotifyAudiobookMirror.evaluatePlayResponse(502, """{"error":{"message":"Bad gateway"}}""")
+        assertFalse(gateway.success)
+        assertEquals(502, gateway.status)
+        assertFalse(gateway.isPaymentRequired)
+        assertFalse(SpotifyAudiobookMirror.evaluatePlayResponse(429, "Too many requests").success)
+
+        // Playlist sync bypasses chapter/audiobook URIs cleanly.
+        val filtered = com.music.spotui.data.api.SpotifySync.filterPlaylistTrackUris(
+            listOf("spotify:track:t1", "spotify:chapter:c1", "chapter:c2", "spotify:audiobook:b1", "", "spotify:track:t2"),
+        )
+        assertEquals(listOf("spotify:track:t1", "spotify:track:t2"), filtered)
     }
 }

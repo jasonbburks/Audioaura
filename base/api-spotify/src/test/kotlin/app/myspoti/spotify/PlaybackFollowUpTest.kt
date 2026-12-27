@@ -299,4 +299,37 @@ class PlaybackFollowUpTest {
             AccountPlan.set(null)
         }
     }
+
+    @Test fun `payment required chapter on premium skips retry and formats short root cause`() = time.test {
+        AccountPlan.set(true)
+        try {
+            host.post("""{"type":"ready"}""")
+            val details = mutableListOf<RefusalDetail>()
+            val w = scope.launch { player.refusedDetail.collect { details += it } }
+
+            player.play("spotify:audiobook:BOOK1", trackUri = "spotify:chapter:LOCKED")
+            waitFor("initial play") { called("player.play") == 1 }
+            host.post("""{"type":"refused","status":403,"kind":"play","contextUri":"spotify:audiobook:BOOK1","itemUri":"spotify:chapter:LOCKED","restrictionsReason":"payment_required"}""")
+            waitFor("payment detail") { details.isNotEmpty() }
+            delay(500)
+            assertEquals(1, called("player.play"), "payment_required chapter must not retry")
+            assertEquals(RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED, details.single().category)
+            assertEquals("403 / payment_required", details.single().shortRootCause())
+
+            assertEquals(
+                RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED,
+                RefusalDetail(
+                    status = 403,
+                    contextUri = "spotify:audiobook:B",
+                    itemUri = "spotify:episode:E",
+                    errorReason = "audiobook_hours_exhausted",
+                ).category,
+            )
+            assertEquals(502, RefusalDetail.extractHttpStatus("HTTP 502 Bad Gateway"))
+            assertEquals("payment_required", RefusalDetail.extractRestrictionReason("""{"restrictions":{"reason":"payment_required"}}"""))
+            w.cancel()
+        } finally {
+            AccountPlan.set(null)
+        }
+    }
 }

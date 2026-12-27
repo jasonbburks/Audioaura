@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.rounded.Close
@@ -46,9 +45,16 @@ import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -314,8 +320,8 @@ private fun SourceTabPill(
 }
 
 /**
- * Controls row: `Sort: <Label> ⌄` frosted pill on the left, global 3-state segmented view toggle
- * (`Grid` | `List` | `Compact List`) + `View: <Mode> (All Sources)` pill label on the right.
+ * Controls row: frosted-glass `Sort` pill (`⇅ <Label>`) on the left, global icon-only 3-state
+ * segmented view toggle (`Grid` | `List` | `Compact List`) with long-press tooltips on the right.
  */
 @Composable
 internal fun LibraryControlsBar(
@@ -329,47 +335,49 @@ internal fun LibraryControlsBar(
     val glass = AudioauraThemePref.isLiquidGlassActive && !energy.policy.lowPower
     val pillBg = if (glass) Color.White.copy(alpha = 0.09f) else tone(0xFF1E2126)
     val pillBorder = Color.White.copy(alpha = if (glass) 0.20f else 0.12f)
-    val modeShort = when (viewMode) {
-        LibraryViewMode.GRID -> stringResource(R.string.aa_lib_view_grid)
-        LibraryViewMode.LIST -> stringResource(R.string.aa_lib_view_list)
-        LibraryViewMode.COMPACT -> stringResource(R.string.aa_lib_view_compact_short)
-    }
+    val dividerColor = Color.White.copy(alpha = if (glass) 0.14f else 0.10f)
+    val gridLabel = stringResource(R.string.aa_view_grid)
+    val listLabel = stringResource(R.string.aa_view_list)
+    val compactLabel = stringResource(R.string.aa_view_compact)
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            contentAlignment = Alignment.CenterStart,
             modifier = Modifier
-                .weight(1f, fill = false)
-                .clip(RoundedCornerShape(50))
-                .background(pillBg)
-                .border(1.dp, pillBorder, RoundedCornerShape(50))
-                .pressable(0.95f) { onOpenSort() }
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .weight(1f)
+                .padding(end = 12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.aa_lib_sort_prefix, sortLabelText),
-                color = AppText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(3.dp))
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = null,
-                tint = AppMuted,
-                modifier = Modifier.size(16.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(pillBg)
+                    .border(1.dp, pillBorder, RoundedCornerShape(50))
+                    .pressable(0.95f) { onOpenSort() }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapVert,
+                    contentDescription = stringResource(R.string.filter_and_sort_sort_section_title),
+                    tint = AppText,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = sortLabelText,
+                    color = AppText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-
-        Spacer(Modifier.weight(1f))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -381,73 +389,99 @@ internal fun LibraryControlsBar(
         ) {
             ViewModeSegment(
                 selected = viewMode == LibraryViewMode.GRID,
-                contentDescription = stringResource(R.string.grid_view),
+                label = gridLabel,
                 onClick = { onSelectViewMode(LibraryViewMode.GRID) },
             ) { tint ->
-                Icon(Icons.Rounded.GridView, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = Icons.Rounded.GridView,
+                    contentDescription = gridLabel,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
             }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(
+                        if (viewMode == LibraryViewMode.COMPACT) dividerColor else Color.Transparent,
+                    ),
+            )
             ViewModeSegment(
                 selected = viewMode == LibraryViewMode.LIST,
-                contentDescription = stringResource(R.string.list_view),
+                label = listLabel,
                 onClick = { onSelectViewMode(LibraryViewMode.LIST) },
             ) { tint ->
-                Icon(Icons.Rounded.FormatListBulleted, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = Icons.Rounded.FormatListBulleted,
+                    contentDescription = listLabel,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp),
+                )
             }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(
+                        if (viewMode == LibraryViewMode.GRID) dividerColor else Color.Transparent,
+                    ),
+            )
             ViewModeSegment(
                 selected = viewMode == LibraryViewMode.COMPACT,
-                contentDescription = stringResource(R.string.aa_view_compact),
+                label = compactLabel,
                 onClick = { onSelectViewMode(LibraryViewMode.COMPACT) },
             ) { tint ->
-                Icon(Icons.Rounded.DensitySmall, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                Icon(
+                    imageVector = Icons.Rounded.DensitySmall,
+                    contentDescription = compactLabel,
+                    tint = tint,
+                    modifier = Modifier.size(15.dp),
+                )
             }
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(pillBg)
-                .border(1.dp, pillBorder, RoundedCornerShape(50))
-                .padding(horizontal = 9.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.aa_lib_view_all_sources, modeShort),
-                color = AppText.copy(alpha = 0.85f),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ViewModeSegment(
     selected: Boolean,
-    contentDescription: String,
+    label: String,
     onClick: () -> Unit,
     icon: @Composable (Color) -> Unit,
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(width = 30.dp, height = 26.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent)
-            .border(
-                width = if (selected) 0.8.dp else 0.dp,
-                color = if (selected) Color.White.copy(alpha = 0.45f) else Color.Transparent,
-                shape = RoundedCornerShape(7.dp),
-            )
-            .semantics { semanticsSelected = selected }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClickLabel = contentDescription,
-                onClick = onClick,
-            ),
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(
+            positioning = TooltipAnchorPosition.Above,
+        ),
+        tooltip = {
+            PlainTooltip {
+                Text(label)
+            }
+        },
+        state = rememberTooltipState(),
     ) {
-        icon(if (selected) Color.White else AppMuted)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(width = 34.dp, height = 28.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) Color.White.copy(alpha = 0.24f) else Color.Transparent)
+                .border(
+                    width = if (selected) 0.8.dp else 0.dp,
+                    color = if (selected) Color.White.copy(alpha = 0.45f) else Color.Transparent,
+                    shape = RoundedCornerShape(8.dp),
+                )
+                .semantics { semanticsSelected = selected }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                ),
+        ) {
+            icon(if (selected) Color.White else AppMuted)
+        }
     }
 }
 
@@ -771,9 +805,9 @@ internal sealed class HubDisplayItem(val key: String) {
  * Renders any list of [HubDisplayItem]s in the single global [LibraryViewMode].
  *
  * When [horizontal] is `true` (used across all stacked hubs on `All`), every layout mode
- * scrolls continuously horizontally with lookahead pagination (`derivedStateOf` within 3 items
+ * scrolls continuously horizontally with lookahead pagination (`derivedStateOf` within 3 columns
  * of the end) and a subtle trailing spinner while fetching the next batch:
- * - **GRID:** 1- or 2-row `LazyHorizontalGrid` of square rounded cards.
+ * - **GRID:** 1-row continuous `LazyRow` of square rounded cards.
  * - **LIST:** Swipeable column pages of 3 stacked comfortable rows inside a `LazyRow`.
  * - **COMPACT:** Dense swipeable column pages of 4 stacked compact rows inside a `LazyRow`.
  */
@@ -796,16 +830,14 @@ internal fun HubItemsSection(
     if (horizontal) {
         when (viewMode) {
             LibraryViewMode.GRID -> {
-                val rowCount = if (items.size > 4) 2 else 1
-                val gridHeight = if (rowCount == 2) 276.dp else 138.dp
-                val gridState = rememberLazyGridState()
-                val shouldLoad by remember(gridState, items.size, hasMore, isLoadingMore) {
+                val listState = rememberLazyListState()
+                val shouldLoad by remember(listState, items.size, hasMore, isLoadingMore) {
                     derivedStateOf {
-                        val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        CarouselPaging.shouldLoadMore(
-                            lastVisibleItemIndex = last,
-                            totalItems = items.size,
-                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                        val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        CarouselPaging.shouldLoadMoreColumns(
+                            lastVisibleColumnIndex = last,
+                            totalColumns = items.size,
+                            lookaheadColumns = CarouselPaging.DEFAULT_LOOKAHEAD,
                             hasMore = hasMore,
                             isLoadingMore = isLoadingMore,
                         )
@@ -814,18 +846,17 @@ internal fun HubItemsSection(
                 LaunchedEffect(shouldLoad, items.size) {
                     if (shouldLoad) onLoadMore?.invoke()
                 }
-                LazyHorizontalGrid(
-                    rows = GridCells.Fixed(rowCount),
-                    state = gridState,
+                LazyRow(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = modifier.fillMaxWidth().height(gridHeight),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                    modifier = modifier.fillMaxWidth(),
                 ) {
-                    gridItems(items, key = { "$carouselKey:g:${it.key}" }) { item ->
+                    lazyRowItemsIndexed(items, key = { _, it -> "$carouselKey:g:${it.key}" }) { _, item ->
                         HubBlockyTile(
                             item = item,
-                            modifier = Modifier.width(104.dp),
+                            modifier = Modifier.width(108.dp),
                             onOpenEntry = onOpenEntry,
                             onEntryMenu = onEntryMenu,
                             onOpenArtist = onOpenArtist,
@@ -835,7 +866,7 @@ internal fun HubItemsSection(
                     }
                     if (isLoadingMore) {
                         item(key = "$carouselKey:g:loading") {
-                            CarouselTrailingSpinner(Modifier.width(44.dp).height(118.dp))
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(124.dp))
                         }
                     }
                 }
@@ -846,18 +877,13 @@ internal fun HubItemsSection(
                     CarouselPaging.chunkIntoColumns(items, CarouselPaging.LIST_ROWS_PER_COLUMN)
                 }
                 val listState = rememberLazyListState()
-                val shouldLoad by remember(listState, items.size, hasMore, isLoadingMore) {
+                val shouldLoad by remember(listState, columns.size, hasMore, isLoadingMore) {
                     derivedStateOf {
                         val lastCol = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        val flat = CarouselPaging.lastVisibleFlatIndexForColumns(
+                        CarouselPaging.shouldLoadMoreColumns(
                             lastVisibleColumnIndex = lastCol,
-                            rowsPerColumn = CarouselPaging.LIST_ROWS_PER_COLUMN,
-                            totalItems = items.size,
-                        )
-                        CarouselPaging.shouldLoadMore(
-                            lastVisibleItemIndex = flat,
-                            totalItems = items.size,
-                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                            totalColumns = columns.size,
+                            lookaheadColumns = CarouselPaging.DEFAULT_LOOKAHEAD,
                             hasMore = hasMore,
                             isLoadingMore = isLoadingMore,
                         )
@@ -870,6 +896,7 @@ internal fun HubItemsSection(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
                     modifier = modifier.fillMaxWidth(),
                 ) {
                     lazyRowItemsIndexed(columns, key = { idx, col -> "$carouselKey:l:$idx:${col.firstOrNull()?.key.orEmpty()}" }) { _, colItems ->
@@ -889,7 +916,8 @@ internal fun HubItemsSection(
                     }
                     if (isLoadingMore) {
                         item(key = "$carouselKey:l:loading") {
-                            CarouselTrailingSpinner(Modifier.width(44.dp).height(180.dp))
+                            val spinnerH = (items.size.coerceIn(1, CarouselPaging.LIST_ROWS_PER_COLUMN) * 70).dp
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(spinnerH))
                         }
                     }
                 }
@@ -900,18 +928,13 @@ internal fun HubItemsSection(
                     CarouselPaging.chunkIntoColumns(items, CarouselPaging.COMPACT_ROWS_PER_COLUMN)
                 }
                 val listState = rememberLazyListState()
-                val shouldLoad by remember(listState, items.size, hasMore, isLoadingMore) {
+                val shouldLoad by remember(listState, columns.size, hasMore, isLoadingMore) {
                     derivedStateOf {
                         val lastCol = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        val flat = CarouselPaging.lastVisibleFlatIndexForColumns(
+                        CarouselPaging.shouldLoadMoreColumns(
                             lastVisibleColumnIndex = lastCol,
-                            rowsPerColumn = CarouselPaging.COMPACT_ROWS_PER_COLUMN,
-                            totalItems = items.size,
-                        )
-                        CarouselPaging.shouldLoadMore(
-                            lastVisibleItemIndex = flat,
-                            totalItems = items.size,
-                            lookahead = CarouselPaging.DEFAULT_LOOKAHEAD,
+                            totalColumns = columns.size,
+                            lookaheadColumns = CarouselPaging.DEFAULT_LOOKAHEAD,
                             hasMore = hasMore,
                             isLoadingMore = isLoadingMore,
                         )
@@ -924,6 +947,7 @@ internal fun HubItemsSection(
                     state = listState,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
                     modifier = modifier.fillMaxWidth(),
                 ) {
                     lazyRowItemsIndexed(columns, key = { idx, col -> "$carouselKey:c:$idx:${col.firstOrNull()?.key.orEmpty()}" }) { _, colItems ->
@@ -943,7 +967,8 @@ internal fun HubItemsSection(
                     }
                     if (isLoadingMore) {
                         item(key = "$carouselKey:c:loading") {
-                            CarouselTrailingSpinner(Modifier.width(44.dp).height(168.dp))
+                            val spinnerH = (items.size.coerceIn(1, CarouselPaging.COMPACT_ROWS_PER_COLUMN) * 46).dp
+                            CarouselTrailingSpinner(Modifier.width(44.dp).height(spinnerH))
                         }
                     }
                 }

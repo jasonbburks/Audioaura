@@ -50,6 +50,8 @@
 
     <!-- Library polish & view modes -->
     <string name="aa_sort_recently_updated">Recently updated</string>
+    <string name="aa_view_grid">Grid view</string>
+    <string name="aa_view_list">List view</string>
     <string name="aa_view_compact">Compact view</string>
     <string name="aa_badge_spotify">Spotify</string>
     <string name="aa_badge_youtube">YouTube</string>
@@ -290,7 +292,6 @@
     <string name="aa_lib_audiobooks_local">Audiobooks &amp; Local</string>
     <string name="aa_lib_show_all">Show All</string>
     <string name="aa_lib_sort_prefix">Sort: %1$s</string>
-    <string name="aa_lib_view_all_sources">View: %1$s (All Sources)</string>
     <string name="aa_lib_view_grid">Grid</string>
     <string name="aa_lib_view_list">List</string>
     <string name="aa_lib_view_compact_short">Compact</string>
@@ -333,6 +334,11 @@
     <string name="search_show_less">Show less</string>
     <string name="search_filtered_caption">FILTERED TO %1$s (DEDUPLICATED)</string>
     <string name="search_in_library">In Library</string>
+
+    <!-- New Episodes Library Strings -->
+    <string name="new_episodes_up_to_date">Up to date • 0 new episodes</string>
+    <string name="new_episodes_count_one">1 new episode</string>
+    <string name="new_episodes_count_many">%1$d new episodes</string>
 
     <!-- Strict Radio / YouTube Live Station separation -->
     <string name="aa_radio_yt_moved_notice">YouTube Live stations live under YouTube → Live Stations.</string>

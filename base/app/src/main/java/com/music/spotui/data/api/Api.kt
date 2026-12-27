@@ -677,7 +677,14 @@ class Api constructor(
         val uri = if (showId.startsWith("spotify:")) showId else "spotify:show:$rawId"
         val bookUri = "spotify:audiobook:$rawId"
         val head = if (!uri.startsWith("spotify:audiobook:")) {
-            try { api.podcasts.show(uri) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            try {
+                api.podcasts.show(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("Api", "getShowPage show($uri) failed: ${e.message}", e)
+                null
+            }
         } else null
         val rows = ArrayList<SongsModel>()
         var failure: Throwable? = null
@@ -697,6 +704,7 @@ class Api constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.w("Api", "getShowPage episodes($uri) failed: ${e.message}", e)
                 failure = e
             }
         }
@@ -714,6 +722,7 @@ class Api constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    Log.w("Api", "getShowPage audiobook($cand) failed: ${e.message}", e)
                     if (failure == null) failure = e
                     null
                 }
@@ -742,7 +751,39 @@ class Api constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    Log.w("Api", "getShowPage chapters($cand) failed: ${e.message}", e)
                     if (rows.isEmpty() && !chaptersResponded) failure = e
+                }
+            }
+            if (rows.isEmpty()) {
+                // Fallback to Spotify Web API `/v1/audiobooks/{id}/chapters?market=from_token`
+                val webChapters = runCatching {
+                    com.music.spotui.data.audiobooks.SpotifyAudiobookMirror.fetchWebAudiobookChapters(rawId)
+                }.onFailure { err ->
+                    Log.w("Api", "getShowPage Web API chapters fallback failed for $rawId: ${err.message}", err)
+                }.getOrDefault(emptyList())
+                if (webChapters.isNotEmpty()) {
+                    chaptersResponded = true
+                    failure = null
+                    val bookTitle = book?.name?.takeIf { it.isNotBlank() } ?: head?.name.orEmpty().ifBlank { "Audiobook" }
+                    val bookCover = book?.images?.best(600)?.url?.takeIf { it.isNotBlank() }
+                        ?: head?.images?.best(600)?.url.orEmpty()
+                    rows += webChapters.map { ch ->
+                        val chId = ch.streamUrl.substringAfterLast(':')
+                        val key = if (ch.streamUrl.startsWith("spotify:chapter:")) "chapter:$chId" else "episode:$chId"
+                        SongsModel(
+                            id = stableId(key),
+                            title = ch.title,
+                            album = bookTitle,
+                            singer = book?.authors?.joinToString(", ").orEmpty().ifBlank { bookTitle },
+                            coverUri = bookCover,
+                            url = key,
+                            durationMs = ch.durationMs.toInt(),
+                            playable = ch.playable,
+                            unplayableReason = ch.restrictionReason.orEmpty(),
+                            showId = rawId,
+                        )
+                    }
                 }
             }
             val homeFallback = homeAudiobookFallback(rawId, bookUri)

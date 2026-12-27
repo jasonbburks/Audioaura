@@ -18,15 +18,25 @@ import kotlinx.coroutines.withContext
  * instead of the swipe doing nothing and the menu rows being greyed out.
  */
 object SongQueue {
-    /** Whether [song] can be queued at all: a Spotify song, or one of another provider to look up. */
+    /** Whether [song] can be queued at all: a Spotify song, YouTube item, or another provider to look up. */
     fun canQueue(song: SongsModel): Boolean =
-        song.spotifyTrackId.isNotBlank() || song.url.startsWith(CatalogRuntime.PLAY_PREFIX)
+        song.spotifyTrackId.isNotBlank() ||
+            song.url.startsWith(CatalogRuntime.PLAY_PREFIX) ||
+            com.music.spotui.video.YouTubeStreamPlayback.videoIdFromSong(song) != null
 
     /** Queues [song] (after the song playing when [next]) and says so; a song Spotify lacks says that instead. */
     fun add(context: Context, song: SongsModel, next: Boolean = false) {
         val appContext = context.applicationContext
         val id = song.spotifyTrackId
         if (id.isNotBlank()) { queue(appContext, id, next); return }
+        if (com.music.spotui.video.YouTubeStreamPlayback.videoIdFromSong(song) != null) {
+            val ok = com.music.spotui.video.YouTubeStreamPlayback.enqueue(song, next)
+            if (ok) {
+                val said = if (next) R.string.context_menu_play_next else R.string.snackbar_added_to_queue
+                Toast.makeText(appContext, said, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (!song.url.startsWith(CatalogRuntime.PLAY_PREFIX)) return
         val uri = song.url.removePrefix(CatalogRuntime.PLAY_PREFIX)
         app.myspoti.host.android.MyspotiRuntime.scope.launch {

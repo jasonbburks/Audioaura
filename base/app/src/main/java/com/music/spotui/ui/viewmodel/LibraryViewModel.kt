@@ -80,6 +80,7 @@ class LibraryViewModel constructor(
                 loadAccount()
                 loadFollowedArtists()
                 loadLocalAudiobooks()
+                loadFollowedShows()
             }
         }
     }

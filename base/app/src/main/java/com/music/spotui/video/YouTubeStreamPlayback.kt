@@ -129,7 +129,63 @@ object YouTubeStreamPlayback {
         coverUri = item.thumbnailUrl,
         url = (if (asVideo) URL_VIDEO_PREFIX else URL_STREAM_PREFIX) + item.videoId,
         durationMs = item.durationMs.toInt().coerceAtLeast(0),
+        artistIds = listOfNotNull(
+            item.artistBrowseId.trim().takeIf { it.isNotBlank() }?.let {
+                "ytmusic:artist:${it.removePrefix("ytmusic:artist:")}"
+            },
+        ),
     )
+
+    fun shareUrlFor(song: SongsModel, videoId: String): String {
+        val isVideo = song.url.startsWith(URL_VIDEO_PREFIX)
+        return if (isVideo) "https://www.youtube.com/watch?v=$videoId"
+        else "https://music.youtube.com/watch?v=$videoId"
+    }
+
+    fun share(context: Context, song: SongsModel, videoId: String) {
+        val url = shareUrlFor(song, videoId)
+        val text = buildString {
+            append(song.title.ifBlank { videoId })
+            if (song.singer.isNotBlank()) append(" — ").append(song.singer)
+            append('\n').append(url)
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, song.title)
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        val chooser = android.content.Intent.createChooser(intent, song.title.ifBlank { "Share" })
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun enqueue(song: SongsModel, next: Boolean): Boolean {
+        val videoId = videoIdFromSong(song) ?: return false
+        val isVideo = song.url.startsWith(URL_VIDEO_PREFIX)
+        val item = YouTubeTrackItem(
+            videoId = videoId,
+            title = song.title.ifBlank { videoId },
+            artist = song.singer,
+            album = song.album,
+            durationMs = song.durationMs.toLong().coerceAtLeast(0L),
+            thumbnailUrl = song.coverUri.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+            isVideo = isVideo,
+        )
+        val track = toLocalTrack(item, asVideo = isVideo)
+        if (LocalPlayer.active.value) {
+            main.post { LocalPlayer.enqueue(track, next) }
+        } else {
+            playItems(
+                items = listOf(item),
+                index = 0,
+                contextName = item.artist.ifBlank { item.title },
+                asVideo = isVideo,
+                stationPlaylistId = if (isVideo) null else "RDAMVM$videoId",
+                artistName = item.artist,
+            )
+        }
+        return true
+    }
 
     fun stationContextUri(browseId: String, playlistId: String?): String =
         "$STATION_CONTEXT_PREFIX${browseId.ifBlank { playlistId.orEmpty() }}"

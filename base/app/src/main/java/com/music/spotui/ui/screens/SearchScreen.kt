@@ -426,12 +426,12 @@ fun SumUpSearchScreen(
                             imageUrl = st.favicon,
                             badge = if (isYtMix) com.music.spotui.ui.components.SourceBadgeType.YTM_STATION
                             else com.music.spotui.ui.components.SourceBadgeType.YT_LIVE,
-                            inLibrary = com.music.spotui.radio.RadioFavoritesStore.isFavorite(st.stationUuid),
+                            isSaved = com.music.spotui.radio.RadioFavoritesStore.isFavorite(st.stationUuid),
                             onClick = {
                                 dismissKeyboard()
                                 com.music.spotui.radio.RadioPlayer.play(st)
                             },
-                            onMoreClick = {
+                            onSaveClick = {
                                 com.music.spotui.radio.RadioFavoritesStore.toggle(st)
                             },
                         )
@@ -1012,12 +1012,13 @@ fun SumUpSearchScreen(
                                 imageUrl = row.station.favicon,
                                 badge = stBadge,
                                 inLibrary = isSaved,
+                                isSaved = isSaved,
                                 isRadioFallback = !row.station.isYouTubeLive && !isYtMix,
                                 onClick = {
                                     dismissKeyboard()
                                     com.music.spotui.radio.RadioPlayer.play(row.station)
                                 },
-                                onMoreClick = {
+                                onSaveClick = {
                                     com.music.spotui.radio.RadioFavoritesStore.toggle(row.station)
                                 },
                             )

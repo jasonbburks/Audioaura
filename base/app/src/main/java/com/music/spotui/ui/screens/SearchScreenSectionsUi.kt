@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.Icon
@@ -466,6 +468,8 @@ internal fun SearchGlassResultCard(
     isRadioFallback: Boolean = false,
     onClick: () -> Unit,
     onMoreClick: (() -> Unit)? = null,
+    onSaveClick: (() -> Unit)? = null,
+    isSaved: Boolean = inLibrary,
 ) {
     val energy by EnergySettings.state.collectAsState()
     val glass = AudioauraThemePref.isLiquidGlassActive && !energy.policy.lowPower
@@ -553,6 +557,21 @@ internal fun SearchGlassResultCard(
                     contentDescription = stringResource(R.string.content_description_context_menu),
                     tint = AppText.copy(alpha = 0.70f),
                     modifier = Modifier.size(18.dp),
+                )
+            }
+        } else if (onSaveClick != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onSaveClick),
+            ) {
+                Icon(
+                    imageVector = if (isSaved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = stringResource(if (isSaved) R.string.live_radio_unfavorite else R.string.live_radio_favorite),
+                    tint = if (isSaved) Color(0xFF1DB954) else AppText.copy(alpha = 0.72f),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         } else {

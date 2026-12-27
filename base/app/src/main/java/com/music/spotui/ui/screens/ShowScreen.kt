@@ -160,6 +160,14 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
     fun playAt(index: Int, positionMs: Long? = null) {
         val song = items.getOrNull(index) ?: return
         if (audiobook && !song.playable) {
+            val reason = song.unplayableReason.takeIf { it.isNotBlank() }
+            if (app.myspoti.spotify.RefusalDetail.isPaymentOrHoursRestriction(reason)) {
+                val base = context.getString(R.string.play_refused_audiobook_payment)
+                val msg = if (app.myspoti.engine.BuildConfig.DEBUG) "$base\nSpotify Audiobook Error: ${reason ?: "payment_required"}" else base
+                android.util.Log.w("ShowScreen", "Blocked unplayable audiobook chapter ${song.url}: restrictions.reason=$reason")
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
             val nextPlayable = ((index + 1) until items.size).firstOrNull { items[it].playable }
             if (nextPlayable != null) {
                 android.widget.Toast.makeText(
@@ -172,9 +180,9 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
                 SongPlayer.playSong(next.url, context, contextUri = resolvedContextUri, positionMs = 0L, songs = items)
                 vm.updateSongState(next.coverUri, next.title, next.singer, true, next.id, nextPlayable, next.album)
             } else {
-                val reason = song.unplayableReason.takeIf { it.isNotBlank() }
-                val msg = if (reason != null) context.getString(R.string.play_refused_chapter_unavailable_reason, reason)
+                val base = if (reason != null) context.getString(R.string.play_refused_chapter_unavailable_reason, reason)
                 else context.getString(R.string.play_refused_chapter_unavailable)
+                val msg = if (app.myspoti.engine.BuildConfig.DEBUG && reason != null) "$base\nSpotify Audiobook Error: $reason" else base
                 android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
             }
             return

@@ -233,6 +233,8 @@ object SongPlayer {
     // Spotify's own queue and autoplay for that context.
     private val contextRegistry = ConcurrentHashMap<String, String>()
     private val chapterMetaRegistry = ConcurrentHashMap<String, Pair<Boolean, String?>>()
+    @Volatile private var lastRefusalAtMs = 0L
+    @Volatile private var lastRefusalItemUri = ""
 
     fun registerChapterMeta(uri: String, playable: Boolean, reason: String?) {
         val normalized = if (uri.startsWith("spotify:")) uri else "spotify:$uri"
@@ -414,10 +416,15 @@ object SongPlayer {
         }
         scope.launch {
             MyspotiRuntime.spotify.player.refusedDetail.collect { detail ->
+                lastRefusalAtMs = SystemClock.elapsedRealtime()
+                lastRefusalItemUri = detail.itemUri ?: detail.contextUri.orEmpty()
+                Log.e(TAG, "Spotify playback refusal: category=${detail.category} ${detail.summary()}")
                 AppLog.d("playback refusal shown: ${detail.category} (${detail.summary()})")
-                val message = when {
+                val baseMessage = when {
                     MyspotiRuntime.spotify.player.drmMissing.value || detail.category == app.myspoti.spotify.RefusalCategory.DRM ->
                         Graph.app.getString(app.myspoti.engine.R.string.drm_missing)
+                    detail.category == app.myspoti.spotify.RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED ->
+                        Graph.app.getString(app.myspoti.engine.R.string.play_refused_audiobook_payment)
                     detail.category == app.myspoti.spotify.RefusalCategory.ACCOUNT_OR_REGION ->
                         Graph.app.getString(app.myspoti.engine.R.string.play_refused)
                     detail.category == app.myspoti.spotify.RefusalCategory.UNAVAILABLE_CHAPTER -> {
@@ -428,6 +435,11 @@ object SongPlayer {
                     detail.category == app.myspoti.spotify.RefusalCategory.NETWORK_OR_TIMEOUT ->
                         Graph.app.getString(app.myspoti.engine.R.string.play_refused_network)
                     else -> Graph.app.getString(app.myspoti.engine.R.string.play_refused_temporary)
+                }
+                val message = if (app.myspoti.engine.BuildConfig.DEBUG && detail.isChapter) {
+                    "$baseMessage\nSpotify Audiobook Error: ${detail.shortRootCause()}"
+                } else {
+                    baseMessage
                 }
                 android.widget.Toast.makeText(Graph.app, message, android.widget.Toast.LENGTH_LONG).show()
             }
@@ -462,9 +474,14 @@ object SongPlayer {
         scope.launch {
             MyspotiRuntime.host.licenseLimitedUntil.collect { until ->
                 if (until > SystemClock.elapsedRealtime()) main.post {
+                    val np = _nowPlaying.value
+                    Log.w(TAG, "Spotify license limited (429): until=$until uri=${np.uri} context=${np.contextUri}")
                     playing = false
                     boundState?.updatePlayingState(false)
-                    android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.spotify_limited, android.widget.Toast.LENGTH_LONG).show()
+                    val base = Graph.app.getString(app.myspoti.engine.R.string.spotify_limited)
+                    val isBook = np.uri.startsWith("spotify:chapter:") || np.contextUri.startsWith("spotify:audiobook:")
+                    val text = if (app.myspoti.engine.BuildConfig.DEBUG && isBook) "$base\nSpotify Audiobook Error: 429 / license_limited" else base
+                    android.widget.Toast.makeText(Graph.app, text, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1547,12 +1564,13 @@ object SongPlayer {
      * Plays [itemUri], then checks that the page really moved to it; a play the page lost
      * (busy, reloading) is sent once more instead of leaving the old song playing.
      */
-    private suspend fun playChecked(itemUri: String, isLatest: () -> Boolean, play: suspend () -> Unit) {
+    private suspend fun playChecked(itemUri: String, isLatest: () -> Boolean, isAudiobookChapter: Boolean = false, play: suspend () -> Unit) {
         if (!isLatest()) return
-        if (NativeAudio.on && _activeDevice.value == null && !itemUri.startsWith("spotify:chapter:")) {
+        if (NativeAudio.on && _activeDevice.value == null && !itemUri.startsWith("spotify:chapter:") && !isAudiobookChapter) {
             play()
             return
         }
+        val startedAt = SystemClock.elapsedRealtime()
         val before = api.player.state.value?.item?.uri
         play()
         repeat(2) { attempt ->
@@ -1564,6 +1582,10 @@ object SongPlayer {
                 }
             }
             if (moved != null || !isLatest()) return
+            if (isAudiobookChapter && lastRefusalAtMs >= startedAt && (lastRefusalItemUri == itemUri || lastRefusalItemUri.startsWith("spotify:audiobook:"))) {
+                Log.w(TAG, "playChecked stopped retry for refused audiobook chapter $itemUri")
+                return
+            }
             if (attempt == 0) { Log.w(TAG, "play of $itemUri not taken: sent again"); play() }
         }
     }
@@ -1736,7 +1758,10 @@ object SongPlayer {
         val itemUri = if (spoken) "spotify:$song" else SPOTIFY_TRACK_PREFIX + trackId
         // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
         // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
-        val chapterParent = if (song.startsWith("chapter:")) {
+        val isAudiobookChapter = song.startsWith("chapter:") ||
+            contextUri?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[song]?.startsWith("spotify:audiobook:") == true
+        val chapterParent = if (isAudiobookChapter) {
             contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
                 ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
                 ?: songs?.firstOrNull { it.url == song }?.showId?.takeIf { it.isNotBlank() }?.let { "spotify:audiobook:$it" }
@@ -1746,7 +1771,7 @@ object SongPlayer {
             alone -> null
             else -> contextUri?.takeIf { it.isNotBlank() }
         }
-        if (song.startsWith("chapter:")) {
+        if (isAudiobookChapter) {
             songs?.firstOrNull { it.url == song }?.let {
                 registerChapterMeta(itemUri, it.playable, it.unplayableReason)
             }
@@ -1766,7 +1791,7 @@ object SongPlayer {
             checkAfter = NativeAudio.on && stateSeen && api.jam.session.value == null,
             supersedeRunning = true,
         ) { isLatest ->
-            playChecked(itemUri, isLatest) {
+            playChecked(itemUri, isLatest, isAudiobookChapter = isAudiobookChapter) {
                 Log.d(TAG, "playing $itemUri in ${ctx ?: "no context"}: ${queueTag()}")
                 if (ctx != null) {
                     val sent = order?.takeIf { ctx == contextUri }
@@ -2704,7 +2729,12 @@ object SongPlayer {
         // (a tester's log: 183 refusals in 8 min of fast skipping, the page then skipping on its
         // own through songs it could not play). Nothing is sent until the limit is over.
         if (MyspotiRuntime.host.licenseLimited()) {
-            android.widget.Toast.makeText(Graph.app, app.myspoti.engine.R.string.spotify_limited, android.widget.Toast.LENGTH_SHORT).show()
+            val np = _nowPlaying.value
+            Log.w(TAG, "next() blocked by Spotify license limit (429): uri=${np.uri} context=${np.contextUri}")
+            val base = Graph.app.getString(app.myspoti.engine.R.string.spotify_limited)
+            val isBook = np.uri.startsWith("spotify:chapter:") || np.contextUri.startsWith("spotify:audiobook:")
+            val text = if (app.myspoti.engine.BuildConfig.DEBUG && isBook) "$base\nSpotify Audiobook Error: 429 / license_limited" else base
+            android.widget.Toast.makeText(Graph.app, text, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         // A cold extension lookup must not hold a skip off a Spotify fallback. Dispatch it

@@ -22,11 +22,26 @@ object SpotifySync {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val api get() = MyspotiRuntime.api
 
+    internal fun isUnsupportedPlaylistItem(uriOrId: String): Boolean {
+        val value = uriOrId.trim()
+        return value.isBlank() ||
+            value.startsWith("chapter:") ||
+            value.startsWith("spotify:chapter:") ||
+            value.startsWith("spotify:audiobook:")
+    }
+
+    internal fun filterPlaylistTrackUris(uris: List<String>): List<String> =
+        uris.filterNot(::isUnsupportedPlaylistItem)
+
     fun addTrackToPlaylist(context: Context, playlistId: String, trackId: String, onDone: (Boolean) -> Unit = {}) {
-        if (playlistId.isBlank() || trackId.isBlank()) { onDone(false); return }
+        if (playlistId.isBlank() || isUnsupportedPlaylistItem(trackId)) {
+            if (trackId.isNotBlank()) Log.w(TAG, "skipping unsupported playlist add for '$trackId'")
+            onDone(false)
+            return
+        }
         scope.launch {
             val ok = runCatching { api.playlists.addTracks("spotify:playlist:$playlistId", listOf("spotify:track:$trackId")) }
-                .onFailure { Log.w(TAG, "add $trackId to $playlistId failed: ${it.message}") }.isSuccess
+                .onFailure { Log.w(TAG, "add $trackId to $playlistId failed: ${it.message}", it) }.isSuccess
             if (ok) { membershipCache[playlistId]?.add(trackId); Api.invalidatePlaylist(playlistId) }
             if (ok) com.music.spotui.data.offline.OfflineCollections.refreshOne(context.applicationContext, "spotify:playlist:$playlistId")
             onDone(ok)
@@ -39,10 +54,15 @@ object SpotifySync {
      * does not cancel it. [onDone] gets whether Spotify took all of it.
      */
     fun addUrisToPlaylist(context: Context, playlistId: String, uris: List<String>, onDone: (Boolean) -> Unit = {}) {
-        if (playlistId.isBlank() || uris.isEmpty()) { onDone(false); return }
+        val allowed = filterPlaylistTrackUris(uris)
+        if (playlistId.isBlank() || allowed.isEmpty()) {
+            if (uris.isNotEmpty()) Log.w(TAG, "skipping unsupported playlist add batch (${uris.size} items)")
+            onDone(false)
+            return
+        }
         scope.launch {
-            val ok = runCatching { api.playlists.addTracks("spotify:playlist:$playlistId", uris) }
-                .onFailure { Log.w(TAG, "add ${uris.size} songs to $playlistId failed: ${it.message}") }.isSuccess
+            val ok = runCatching { api.playlists.addTracks("spotify:playlist:$playlistId", allowed) }
+                .onFailure { Log.w(TAG, "add ${allowed.size} songs to $playlistId failed: ${it.message}", it) }.isSuccess
             // Part of it may be in even when refused: read the playlist again when asked.
             membershipCache.remove(playlistId); Api.invalidatePlaylist(playlistId)
             com.music.spotui.data.offline.OfflineCollections.refreshOne(context.applicationContext, "spotify:playlist:$playlistId")
@@ -56,13 +76,14 @@ object SpotifySync {
      * took all of it.
      */
     fun likeUris(uris: List<String>, onDone: (Boolean) -> Unit = {}) {
-        if (uris.isEmpty()) { onDone(false); return }
+        val allowed = filterPlaylistTrackUris(uris)
+        if (allowed.isEmpty()) { onDone(false); return }
         scope.launch {
             var sent = 0
             val ok = runCatching {
-                for (chunk in uris.chunked(LIKE_CHUNK)) { api.library.add(chunk); sent += chunk.size }
-            }.onFailure { Log.w(TAG, "like ${uris.size} songs failed after $sent: ${it.message}") }.isSuccess
-            uris.take(sent).forEach {
+                for (chunk in allowed.chunked(LIKE_CHUNK)) { api.library.add(chunk); sent += chunk.size }
+            }.onFailure { Log.w(TAG, "like ${allowed.size} songs failed after $sent: ${it.message}", it) }.isSuccess
+            allowed.take(sent).forEach {
                 com.music.spotui.di.SongPlayer.library[it] = true
                 if (it.startsWith("spotify:track:")) {
                     com.music.spotui.di.SongPlayer.likedTaps.tryEmit(it.substringAfterLast(':') to true)
@@ -80,14 +101,14 @@ object SpotifySync {
      * cache) the first row of that song goes, never all of them.
      */
     fun removeRowFromPlaylist(context: Context, playlistId: String, trackId: String, rowUid: String, onDone: (Boolean) -> Unit = {}) {
-        if (playlistId.isBlank() || (trackId.isBlank() && rowUid.isBlank())) { onDone(false); return }
+        if (playlistId.isBlank() || (isUnsupportedPlaylistItem(trackId) && rowUid.isBlank())) { onDone(false); return }
         scope.launch {
             val ok = runCatching {
                 val uri = "spotify:playlist:$playlistId"
                 val uid = rowUid.ifBlank { allTracks(uri).firstOrNull { it.uri == "spotify:track:$trackId" }?.uid }
                 checkNotNull(uid) { "track not in playlist" }
                 api.playlists.removeTracks(uri, listOf(uid))
-            }.onFailure { Log.w(TAG, "remove row $rowUid ($trackId) from $playlistId failed: ${it.message}") }.isSuccess
+            }.onFailure { Log.w(TAG, "remove row $rowUid ($trackId) from $playlistId failed: ${it.message}", it) }.isSuccess
             // The song may still be in the playlist through another row: read it again when asked.
             if (ok) { membershipCache.remove(playlistId); Api.invalidatePlaylist(playlistId) }
             onDone(ok)
@@ -99,14 +120,14 @@ object SpotifySync {
      * sheet's switch means "this song is not in that playlist any more".
      */
     fun removeTrackFromPlaylist(context: Context, playlistId: String, trackId: String, onDone: (Boolean) -> Unit = {}) {
-        if (playlistId.isBlank() || trackId.isBlank()) { onDone(false); return }
+        if (playlistId.isBlank() || isUnsupportedPlaylistItem(trackId)) { onDone(false); return }
         scope.launch {
             val ok = runCatching {
                 val uri = "spotify:playlist:$playlistId"
                 val uids = allTracks(uri).filter { it.uri == "spotify:track:$trackId" }.mapNotNull { it.uid }
                 check(uids.isNotEmpty()) { "track not in playlist" }
                 api.playlists.removeTracks(uri, uids)
-            }.onFailure { Log.w(TAG, "remove $trackId from $playlistId failed: ${it.message}") }.isSuccess
+            }.onFailure { Log.w(TAG, "remove $trackId from $playlistId failed: ${it.message}", it) }.isSuccess
             if (ok) { membershipCache[playlistId]?.remove(trackId); Api.invalidatePlaylist(playlistId) }
             onDone(ok)
         }

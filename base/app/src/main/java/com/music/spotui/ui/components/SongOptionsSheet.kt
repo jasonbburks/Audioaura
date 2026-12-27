@@ -152,6 +152,20 @@ fun SongOptionsSheet(
     // A Live Radio station playing right now: no queue, album or artist page of its own, but
     // (unlike a track with no Spotify id) a name and homepage worth sharing.
     val isRadio = nowPlaying && com.music.spotui.radio.RadioPlayer.current() != null
+    val isYouTube = ytVideoId != null && !hasId && !isRadio
+    val ytIsVideo = isYouTube && song.url.startsWith(com.music.spotui.video.YouTubeStreamPlayback.URL_VIDEO_PREFIX)
+    val ytArtistBrowseId = remember(song.artistIds) {
+        song.artistIds.firstOrNull { it.startsWith("ytmusic:artist:") }
+            ?.removePrefix("ytmusic:artist:")
+            ?.takeIf { it.isNotBlank() }
+    }
+    val ytSaveKey = remember(ytVideoId) { ytVideoId?.let { "ytitem:$it" }.orEmpty() }
+    var ytSaved by remember(ytSaveKey) {
+        mutableStateOf(
+            ytSaveKey.isNotBlank() &&
+                com.music.spotui.data.local.ListenLedgerDb.isStationSaved(ytSaveKey),
+        )
+    }
     // An episode is keyed by its url ("episode:<id>") and has no track id: the Download row
     // (and only it) follows that key, everything else in this menu stays on the track id.
     val episodeKey = com.music.spotui.data.offline.episodeKeyOf(song)
@@ -184,15 +198,45 @@ fun SongOptionsSheet(
             Spacer(Modifier.height(8.dp))
 
             if (!nowPlaying) {
-                MenuRow(
-                    icon = if (liked) null else Icons.Outlined.AddCircleOutline,
-                    label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
-                    enabled = hasId,
-                    leading = if (liked) ({ LikedBadge() }) else null,
-                ) {
-                    SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
-                    toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
-                    onDismiss()
+                if (isYouTube && ytVideoId != null) {
+                    MenuRow(
+                        icon = if (ytSaved) null else Icons.Outlined.AddCircleOutline,
+                        label = if (ytSaved) "Remove from Library" else "Add to Library",
+                        leading = if (ytSaved) ({ LikedBadge() }) else null,
+                    ) {
+                        if (ytSaved) {
+                            com.music.spotui.data.local.ListenLedgerDb.removeSavedStation(ytSaveKey)
+                            ytSaved = false
+                            toast("Removed from Library")
+                        } else {
+                            val entry = com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                                stationKey = ytSaveKey,
+                                title = song.title.ifBlank { ytVideoId },
+                                artistOrChannel = song.singer,
+                                streamUrl = song.url,
+                                watchUrl = com.music.spotui.video.YouTubeStreamPlayback.shareUrlFor(song, ytVideoId),
+                                coverUrl = song.coverUri,
+                                sourceType = if (ytIsVideo) "YT_VIDEO" else "YTM_TRACK",
+                                videoId = ytVideoId,
+                            )
+                            com.music.spotui.data.local.ListenLedgerDb.saveStation(entry)
+                            ytSaved = true
+                            toast("Added to Library")
+                        }
+                        com.music.spotui.di.Haptics.confirm()
+                        onDismiss()
+                    }
+                } else {
+                    MenuRow(
+                        icon = if (liked) null else Icons.Outlined.AddCircleOutline,
+                        label = stringResource(if (liked) R.string.collection_liked_songs_title else R.string.aligned_curation_context_menu_item_add_to_liked_songs),
+                        enabled = hasId,
+                        leading = if (liked) ({ LikedBadge() }) else null,
+                    ) {
+                        SongPlayer.setTrackSaved(song.spotifyTrackId, !liked)
+                        toast(context.getString(if (liked) R.string.snackbar_removed_from_liked_songs else R.string.snackbar_added_to_liked_songs))
+                        onDismiss()
+                    }
                 }
             }
             MenuRow(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.context_menu_add_to_playlist), enabled = hasId) { showSavedIn = true }
@@ -327,7 +371,18 @@ fun SongOptionsSheet(
             }
             MenuRow(Icons.Outlined.Person, stringResource(R.string.context_menu_browse_artist), enabled = !isRadio && song.singer.isNotBlank()) {
                 onDismiss()
-                playerViewModel.goToArtist(song.spotifyTrackId, song.singer) { route -> navController.navigate(route) }
+                if (isYouTube) {
+                    val primaryArtist = song.singer.substringBefore(",").trim().ifBlank { song.singer }
+                    navController.navigate(
+                        com.music.spotui.ui.navigation.artistRoute(
+                            artistName = primaryArtist,
+                            youtubeBrowseId = ytArtistBrowseId,
+                            initialSource = com.music.spotui.data.preferences.AudioauraFilterPrefs.MediaSource.YOUTUBE,
+                        ),
+                    )
+                } else {
+                    playerViewModel.goToArtist(song.spotifyTrackId, song.singer) { route -> navController.navigate(route) }
+                }
             }
             MenuRow(Icons.Outlined.Info, stringResource(R.string.track_credits), enabled = hasId) { showCredits = true }
             // "Not interested": kept on this phone only; the song leaves the queue and lists skip it.
@@ -395,14 +450,25 @@ fun SongOptionsSheet(
                     navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route)
                 }
             }
-            MenuRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), enabled = hasId || isRadio) {
-                // A station has no Spotify uri: shared as plain text, never through a Spotify Code.
-                if (isRadio) com.music.spotui.radio.RadioPlayer.share(context)
-                else SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
+            MenuRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), enabled = hasId || isRadio || isYouTube) {
+                // A station or YouTube item has no Spotify uri: shared as plain text, never through a Spotify Code.
+                when {
+                    isRadio -> com.music.spotui.radio.RadioPlayer.share(context)
+                    isYouTube && ytVideoId != null -> com.music.spotui.video.YouTubeStreamPlayback.share(context, song, ytVideoId)
+                    else -> SpotifyCode.show(ShareTarget("spotify:track:${song.spotifyTrackId}", song.title, song.singer, song.coverUri))
+                }
                 onDismiss()
             }
-            if (hasId && !isRadio) MenuRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
-                SpotifyCode.copyLink(context, "spotify:track:${song.spotifyTrackId}"); onDismiss()
+            if ((hasId || isYouTube) && !isRadio) MenuRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) {
+                if (isYouTube && ytVideoId != null) {
+                    val url = com.music.spotui.video.YouTubeStreamPlayback.shareUrlFor(song, ytVideoId)
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText(song.title, url))
+                    toast(context.getString(R.string.copy_link))
+                } else {
+                    SpotifyCode.copyLink(context, "spotify:track:${song.spotifyTrackId}")
+                }
+                onDismiss()
             }
             if (nowPlaying) {
                 val active = SongPlayer.sleepEndsAt.value != null

@@ -438,6 +438,7 @@
     <string name="play_refused">Spotify refused to play this on your account. Free accounts in some countries can only play shuffled: try the shuffle button.</string>
     <string name="play_refused_chapter_unavailable">This chapter isn\'t available to play right now.</string>
     <string name="play_refused_chapter_unavailable_reason">This chapter isn\'t available (%1$s).</string>
+    <string name="play_refused_audiobook_payment">This audiobook requires purchase or additional listening hours on Spotify.</string>
     <string name="play_refused_chapter_skipped">Chapter unavailable — skipped to the next playable chapter.</string>
     <string name="play_refused_temporary">Playback failed temporarily. Wait a moment and try again.</string>
     <string name="play_refused_network">Couldn\'t start playback because of a network or player timeout. Check your connection and try again.</string>

@@ -115,11 +115,15 @@ fun AddToPlaylistSheet(
     }
 
     fun togglePlaylist(playlist: EditablePlaylist) {
+        val trackId = song.spotifyTrackId
+        if (song.isChapter || trackId.isBlank()) {
+            Toast.makeText(context, context.getString(R.string.playlist_change_refused), Toast.LENGTH_SHORT).show()
+            return
+        }
         val currentlyIn = membership[playlist.id] == true
         val targetIn = !currentlyIn
         membership[playlist.id] = targetIn
 
-        val trackId = song.spotifyTrackId
         val cb: (Boolean) -> Unit = { ok ->
             Handler(Looper.getMainLooper()).post {
                 if (!ok) {

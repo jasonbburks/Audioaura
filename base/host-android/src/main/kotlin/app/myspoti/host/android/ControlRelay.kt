@@ -904,6 +904,8 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                   const out = {};
                   if (e && e.error_type) out.errorType = String(e.error_type).slice(0, 80);
                   if (e && e.reason) out.errorReason = String(e.reason).slice(0, 120);
+                  if (e && e.restrictions && e.restrictions.reason) out.restrictionsReason = String(e.restrictions.reason).slice(0, 120);
+                  else if (j && j.restrictions && j.restrictions.reason) out.restrictionsReason = String(j.restrictions.reason).slice(0, 120);
                   if (e && e.message) out.errorMessage = String(e.message).slice(0, 200);
                   else if (j && j.error_description) out.errorMessage = String(j.error_description).slice(0, 200);
                   else if (j && typeof j.error === 'string') out.errorMessage = String(j.error).slice(0, 200);

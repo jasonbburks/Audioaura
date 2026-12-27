@@ -40,6 +40,8 @@ data class OpenAudiobookChapter(
     /** Non-negative when chapters share one long audio stream (e.g., YouTube timestamp chapters). */
     val startOffsetMs: Long = -1L,
     val localFilePath: String? = null,
+    val playable: Boolean = true,
+    val restrictionReason: String? = null,
 )
 
 data class OpenAudiobook(
@@ -54,6 +56,8 @@ data class OpenAudiobook(
     val chapterCount: Int = 0,
     val chapters: List<OpenAudiobookChapter> = emptyList(),
     val webUrl: String = "",
+    val playable: Boolean = true,
+    val restrictionReason: String? = null,
 )
 
 /**

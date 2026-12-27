@@ -316,6 +316,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                                 errorMessage = str("errorMessage"),
                                 drmError = lastDrmError,
                                 late = late,
+                                restrictionsReason = str("restrictionsReason")
+                                    ?: RefusalDetail.extractRestrictionReason(str("errorMessage")),
                             ),
                         )
                     }
@@ -1049,13 +1051,16 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         val resolvedItem = detail.itemUri?.takeIf { it.isNotBlank() } ?: last?.second
         val chapterUri = resolvedItem?.takeIf { it.startsWith("spotify:chapter:") }
             ?: resolvedContext?.takeIf { it.startsWith("spotify:chapter:") }
+            ?: resolvedItem?.takeIf { resolvedContext?.startsWith("spotify:audiobook:") == true && it.startsWith("spotify:episode:") }
         val chapterMeta = chapterUri?.let { runCatching { chapterMetaLookup?.invoke(it) }.getOrNull() }
         val enriched = detail.copy(
             contextUri = resolvedContext,
             itemUri = resolvedItem,
             drmError = detail.drmError ?: lastDrmError,
             isPlayable = chapterMeta?.first ?: detail.isPlayable,
-            restrictionsReason = chapterMeta?.second?.takeIf { it.isNotBlank() } ?: detail.restrictionsReason,
+            restrictionsReason = chapterMeta?.second?.takeIf { it.isNotBlank() }
+                ?: detail.restrictionsReason?.takeIf { it.isNotBlank() }
+                ?: RefusalDetail.extractRestrictionReason(detail.errorMessage),
         )
         bridge.logger?.invoke("playback refusal: ${enriched.summary()}")
         // A command acknowledged and never delivered: the page's media element stood still for 10 s
@@ -1161,8 +1166,13 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      * Returns true when a retry was scheduled; false when retries are exhausted or chapter is unplayable.
      */
     private fun handleChapterRefusal(detail: RefusalDetail, last: Triple<Uri, Uri?, Long>, chapterUri: Uri?): Boolean {
-        if (detail.isPlayable == false || detail.status == 404) {
-            bridge.logger?.invoke("chapter unplayable (${detail.summary()}): no retry")
+        if (detail.isPlayable == false ||
+            detail.status == 404 ||
+            detail.category == RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED ||
+            detail.category == RefusalCategory.ACCOUNT_OR_REGION ||
+            detail.category == RefusalCategory.UNAVAILABLE_CHAPTER
+        ) {
+            bridge.logger?.invoke("chapter unplayable/restricted (${detail.category} | ${detail.summary()}): no retry")
             return false
         }
         val parentBook = last.first.takeIf { it.startsWith("spotify:audiobook:") }
@@ -1200,9 +1210,15 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                     posMs?.let { put("positionMs", it) }
                 }, timeoutMs = PLAY_TIMEOUT_MS, label = "chapter retry #$attempt")
             }.onFailure { err ->
-                bridge.logger?.invoke("chapter retry #$attempt failed: ${err.message}")
+                bridge.logger?.invoke("chapter retry #$attempt failed: ${err.message}\n${err.stackTraceToString().take(1200)}")
                 if (attempt >= MAX_CHAPTER_RETRIES) {
-                    _refusedDetail.tryEmit(detail.copy(errorMessage = err.message?.take(200) ?: detail.errorMessage))
+                    _refusedDetail.tryEmit(
+                        detail.copy(
+                            status = detail.status.takeIf { it > 0 } ?: RefusalDetail.extractHttpStatus(err.message),
+                            errorMessage = err.message?.take(200) ?: detail.errorMessage,
+                            restrictionsReason = detail.restrictionsReason ?: RefusalDetail.extractRestrictionReason(err.message),
+                        ),
+                    )
                 }
             }
         }
@@ -1891,7 +1907,11 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     override suspend fun play(contextUri: Uri, trackUri: Uri?, index: Int?, positionMs: Long?, order: List<Uri>?) {
         userPlays()
-        outside()?.takeUnless { trackUri?.startsWith("spotify:chapter:") == true || contextUri.startsWith("spotify:audiobook:") }?.let { a ->
+        outside()?.takeUnless {
+            trackUri?.startsWith("spotify:chapter:") == true ||
+                contextUri.startsWith("spotify:audiobook:") ||
+                contextUri.startsWith("spotify:chapter:")
+        }?.let { a ->
             pausedByUser = false
             userMoveAt = clock()
             // It could not play (it did not start, the licence was refused): the page plays, as before it existed.
@@ -1977,19 +1997,21 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 probeDrm()
                 val chapterUri = trackUri?.takeIf { it.startsWith("spotify:chapter:") }
                     ?: contextUri.takeIf { it.startsWith("spotify:chapter:") }
+                    ?: trackUri?.takeIf { contextUri.startsWith("spotify:audiobook:") && it.startsWith("spotify:episode:") }
                 if (chapterUri != null) {
                     val meta = runCatching { chapterMetaLookup?.invoke(chapterUri) }.getOrNull()
                     val detail = RefusalDetail(
-                        status = 0,
+                        status = RefusalDetail.extractHttpStatus(e.message),
                         kind = "play",
                         contextUri = contextUri,
                         itemUri = trackUri ?: contextUri,
                         errorMessage = e.message?.take(200),
                         drmError = lastDrmError,
                         isPlayable = meta?.first,
-                        restrictionsReason = meta?.second,
+                        restrictionsReason = meta?.second?.takeIf { it.isNotBlank() }
+                            ?: RefusalDetail.extractRestrictionReason(e.message),
                     )
-                    bridge.logger?.invoke("chapter play exception: ${detail.summary()}")
+                    bridge.logger?.invoke("chapter play exception: ${detail.summary()}\n${e.stackTraceToString().take(1200)}")
                     if (refusable && handleChapterRefusal(detail, Triple(contextUri, trackUri, clock()), chapterUri)) {
                         return@withFade
                     }

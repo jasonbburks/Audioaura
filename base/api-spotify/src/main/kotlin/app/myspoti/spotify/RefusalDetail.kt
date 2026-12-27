@@ -8,6 +8,7 @@ import app.myspoti.api.Uri
 /** Broad category used to pick an accurate user-facing error message instead of masking failures. */
 enum class RefusalCategory {
     ACCOUNT_OR_REGION,
+    AUDIOBOOK_PAYMENT_REQUIRED,
     UNAVAILABLE_CHAPTER,
     DRM,
     NETWORK_OR_TIMEOUT,
@@ -55,6 +56,24 @@ data class RefusalDetail(
         if (late) "late=true" else null,
     ).joinToString(" ")
 
+    /** Compact diagnostic tag suitable for debug-only error toasts (`[code/reason]`). */
+    fun shortRootCause(): String {
+        val code = when {
+            status > 0 -> status.toString()
+            late -> "TIMEOUT"
+            !drmError.isNullOrBlank() -> "DRM"
+            else -> "ERR"
+        }
+        val reason = restrictionsReason?.takeIf { it.isNotBlank() }
+            ?: errorReason?.takeIf { it.isNotBlank() }
+            ?: errorType?.takeIf { it.isNotBlank() }
+            ?: drmError?.takeIf { it.isNotBlank() }?.take(60)
+            ?: errorMessage?.takeIf { it.isNotBlank() }?.take(60)
+            ?: kind?.takeIf { it.isNotBlank() }
+            ?: category.name
+        return "$code / $reason"
+    }
+
     private fun classify(): RefusalCategory {
         val text = listOfNotNull(errorType, errorReason, errorMessage, restrictionsReason)
             .joinToString(" ")
@@ -62,23 +81,32 @@ data class RefusalDetail(
         if (!drmError.isNullOrBlank() || "widevine" in text || "drm" in text || "eme" in text) {
             return RefusalCategory.DRM
         }
+        if (isChapter && isPaymentOrHoursRestriction(text)) {
+            return RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED
+        }
         val unavailableHint = isPlayable == false || status == 404 ||
-            "not_found" in text || "unavailable" in text || "unplayable" in text ||
+            "not_found" in text ||
+            ("unavailable" in text && "temporarily unavailable" !in text && "temporary" !in text) ||
+            "unplayable" in text ||
             "removed" in text || "not available" in text
-        if (isChapter && unavailableHint) {
+        if (isChapter && (isPlayable == false || status == 404 || (status !in 500..599 && unavailableHint))) {
             return RefusalCategory.UNAVAILABLE_CHAPTER
         }
         val accountOrRegionHint = "premium" in text || "free" in text || "shuffle" in text ||
             "country" in text || "region" in text || "market" in text || "tier" in text ||
             "subscription" in text || "product" in text || "account" in text ||
-            "entitlement" in text || "audiobook_hours" in text
+            "entitlement" in text || "audiobook_hours" in text || "explicit" in text
         if ((status == 402 || status == 403) && !late) {
             if (isChapter) {
                 return when {
-                    accountOrRegionHint && (!AccountPlan.isPremium || "country" in text || "region" in text || "market" in text) ->
+                    "explicit" in text || "country" in text || "region" in text || "market" in text ->
                         RefusalCategory.ACCOUNT_OR_REGION
-                    "purchase" in text || "locked" in text ->
-                        RefusalCategory.UNAVAILABLE_CHAPTER
+                    accountOrRegionHint && !AccountPlan.isPremium ->
+                        RefusalCategory.ACCOUNT_OR_REGION
+                    "entitlement" in text || "audiobook_hours" in text || "product" in text ->
+                        RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED
+                    "locked" in text ->
+                        RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED
                     else -> RefusalCategory.PLAYBACK_TEMPORARY
                 }
             }
@@ -95,5 +123,42 @@ data class RefusalDetail(
             return RefusalCategory.UNAVAILABLE_CHAPTER
         }
         return RefusalCategory.PLAYBACK_TEMPORARY
+    }
+
+    companion object {
+        private val PAYMENT_HINTS = listOf(
+            "payment_required",
+            "payment required",
+            "not_purchased",
+            "not purchased",
+            "purchase",
+            "paywall",
+            "buy_audiobook",
+            "listening_hours",
+            "additional listening hours",
+        )
+
+        fun isPaymentOrHoursRestriction(raw: String?): Boolean {
+            val lower = raw?.lowercase().orEmpty()
+            if (lower.isBlank()) return false
+            return PAYMENT_HINTS.any { it in lower } ||
+                ("audiobook_hours" in lower && AccountPlan.isPremium) ||
+                ("locked" in lower && "audiobook" in lower)
+        }
+
+        fun extractHttpStatus(message: String?): Int {
+            if (message.isNullOrBlank()) return 0
+            val m = Regex("""\b(?:http|status|code)[\s:=]+([45]\d{2})\b""", RegexOption.IGNORE_CASE)
+                .find(message)
+                ?: Regex("""\b(400|401|402|403|404|429|500|502|503|504)\b""").find(message)
+            return m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        }
+
+        fun extractRestrictionReason(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val m = Regex("""(?:"restrictions"\s*:\s*\{\s*"reason"\s*:\s*"([^"]+)"|restrictions?\.reason\s*[:=]\s*([a-z_]+))""", RegexOption.IGNORE_CASE)
+                .find(raw)
+            return m?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }
+        }
     }
 }

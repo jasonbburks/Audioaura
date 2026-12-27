@@ -55,4 +55,13 @@ class LibraryCarouselPagingTest {
         assertEquals(50, CarouselPaging.nextWindowSize(currentLimit = 48, totalAvailable = 50, step = 16))
         assertEquals(5, CarouselPaging.nextWindowSize(currentLimit = 16, totalAvailable = 5, step = 16))
     }
+
+    @Test
+    fun shouldLoadMoreColumnsTriggersWithinThreeColumnsOfEnd() {
+        assertFalse(CarouselPaging.shouldLoadMoreColumns(lastVisibleColumnIndex = 5, totalColumns = 10, lookaheadColumns = 3, hasMore = true, isLoadingMore = false))
+        assertTrue(CarouselPaging.shouldLoadMoreColumns(lastVisibleColumnIndex = 6, totalColumns = 10, lookaheadColumns = 3, hasMore = true, isLoadingMore = false))
+        assertTrue(CarouselPaging.shouldLoadMoreColumns(lastVisibleColumnIndex = 9, totalColumns = 10, lookaheadColumns = 3, hasMore = true, isLoadingMore = false))
+        assertFalse(CarouselPaging.shouldLoadMoreColumns(lastVisibleColumnIndex = 9, totalColumns = 10, lookaheadColumns = 3, hasMore = false, isLoadingMore = false))
+        assertFalse(CarouselPaging.shouldLoadMoreColumns(lastVisibleColumnIndex = 9, totalColumns = 10, lookaheadColumns = 3, hasMore = true, isLoadingMore = true))
+    }
 }

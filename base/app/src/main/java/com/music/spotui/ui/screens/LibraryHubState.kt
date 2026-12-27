@@ -340,6 +340,24 @@ object CarouselPaging {
         return lastVisibleItemIndex >= threshold
     }
 
+    /**
+     * True when the user has scrolled within [lookaheadColumns] columns of the end of [totalColumns]
+     * and more items can be loaded without an active in-flight request.
+     */
+    fun shouldLoadMoreColumns(
+        lastVisibleColumnIndex: Int,
+        totalColumns: Int,
+        lookaheadColumns: Int = DEFAULT_LOOKAHEAD,
+        hasMore: Boolean,
+        isLoadingMore: Boolean,
+    ): Boolean = shouldLoadMore(
+        lastVisibleItemIndex = lastVisibleColumnIndex,
+        totalItems = totalColumns,
+        lookahead = lookaheadColumns,
+        hasMore = hasMore,
+        isLoadingMore = isLoadingMore,
+    )
+
     /** Maps the last visible column index in a chunked `LazyRow` back to the last visible flat item index. */
     fun lastVisibleFlatIndexForColumns(
         lastVisibleColumnIndex: Int,

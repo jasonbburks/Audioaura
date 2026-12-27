@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -291,6 +292,14 @@ internal fun MultiPageLibraryBody(
             station = st,
             onDismiss = { stationMenu = null },
             onCustomizeCover = { customizeStation = st },
+            onOpenArtist = { artistName ->
+                navController.navigate(
+                    artistRoute(
+                        artistName = artistName,
+                        initialSource = AudioauraFilterPrefs.MediaSource.YOUTUBE,
+                    ),
+                )
+            },
         )
     }
     customizeStation?.let { st ->
@@ -441,13 +450,24 @@ internal fun MultiPageLibraryBody(
         coverUri = "",
         isPlaylist = true,
     )
+    val unplayedCount = Api.newEpisodes?.second?.size
+    val newEpisodesCountSubtitle = when {
+        unplayedCount != null && unplayedCount > 0 -> if (unplayedCount == 1) {
+            stringResource(app.myspoti.engine.R.string.new_episodes_count_one)
+        } else {
+            stringResource(app.myspoti.engine.R.string.new_episodes_count_many, unplayedCount)
+        }
+        unplayedCount == 0 -> stringResource(app.myspoti.engine.R.string.new_episodes_up_to_date)
+        else -> newEpisodesSubtitle
+    }
+
     val newEpisodesEntry = LibraryEntry(
         spotifyId = Api.HomeCache.NEW_EPISODES_ID,
         name = newEpisodesTitle,
-        subtitle = newEpisodesSubtitle,
+        subtitle = newEpisodesCountSubtitle,
         coverUri = followedShows.firstOrNull { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }?.coverUri.orEmpty(),
         isPlaylist = true,
-        pinned = true,
+        pinned = newEpisodesPinned,
     )
 
     // Audiobook progress map
@@ -535,16 +555,23 @@ internal fun MultiPageLibraryBody(
     ) {
         val songIds = setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.DOWNLOADS_ID)
         val raw: List<HubDisplayItem> = when (hub.spotifySubTab) {
-            SpotifySubTab.PLAYLISTS -> LibraryOrder.arrange(
-                entries = spotifyRawEntries.filter {
+            SpotifySubTab.PLAYLISTS -> {
+                val playlists = spotifyRawEntries.filter {
                     it.spotifyId !in songIds && (it.isPlaylist || it.isFolder)
                 }.let { list ->
                     if (!offlineOnly) list else list.filter { OfflineCollections.collections.containsKey(it.uri) }
-                },
-                sort = spotifySort,
-                saved = LibraryOrder.custom(LibraryOrder.ROOT),
-                pinned = 0,
-            ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
+                }
+                val cleanPlaylists = playlists.filterNot { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }
+                val combined = if (podcastsShown && !offlineOnly && newEpisodesPinned) {
+                    listOf(newEpisodesEntry) + cleanPlaylists
+                } else playlists
+                LibraryOrder.arrange(
+                    entries = combined,
+                    sort = spotifySort,
+                    saved = LibraryOrder.custom(LibraryOrder.ROOT),
+                    pinned = if (podcastsShown && !offlineOnly && newEpisodesPinned) 1 else 0,
+                ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
+            }
 
             SpotifySubTab.ARTISTS -> if (offlineOnly) emptyList() else {
                 LibraryOrder.arrangeArtists(followedArtists, spotifySort).map {
@@ -573,10 +600,14 @@ internal fun MultiPageLibraryBody(
 
             SpotifySubTab.PODCASTS -> if (!podcastsShown || offlineOnly) emptyList() else {
                 val shows = followedShows.filterNot { LibraryChips.isAudiobook(it) }
-                val combined = (if (newEpisodesPinned && shows.none { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }) listOf(newEpisodesEntry) else emptyList()) + shows
-                LibraryOrder.arrange(combined, spotifySort, emptyList(), 0).map {
-                    HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY)
-                }
+                val cleanShows = shows.filterNot { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }
+                val combined = (if (newEpisodesPinned) listOf(newEpisodesEntry) else emptyList()) + cleanShows
+                LibraryOrder.arrange(
+                    entries = combined,
+                    sort = spotifySort,
+                    saved = emptyList(),
+                    pinned = if (newEpisodesPinned) 1 else 0,
+                ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
             }
 
             SpotifySubTab.DOWNLOADS -> {
@@ -831,20 +862,6 @@ internal fun MultiPageLibraryBody(
         AudiobooksSubTab.FINISHED to stringResource(R.string.aa_lib_sub_finished),
     )
 
-    // Progressive batch sizes per carousel (no hard item caps; expands automatically on swipe).
-    var spotifyWindow by remember(hub.spotifySubTab, searchQuery, offlineOnly) {
-        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
-    }
-    var ytWindow by remember(hub.youtubeSubTab, searchQuery, offlineOnly) {
-        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
-    }
-    var radioWindow by remember(hub.selectedRadioGenre, hub.selectedRadioCountry, hub.selectedRadioLanguage, searchQuery, offlineOnly) {
-        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
-    }
-    var audioWindow by remember(hub.audiobooksSubTab, searchQuery) {
-        mutableIntStateOf(CarouselPaging.INITIAL_BATCH_SIZE)
-    }
-
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = { libraryViewModel.refresh() },
@@ -879,26 +896,20 @@ internal fun MultiPageLibraryBody(
                                 accent = LibraryHubColors.Spotify,
                                 onSelect = { hub.spotifySubTab = it },
                             )
-                            val shown = if (spotifyWindow >= spotifyItems.size) spotifyItems else spotifyItems.take(spotifyWindow)
-                            if (shown.isEmpty()) {
+                            if (spotifyItems.isEmpty()) {
                                 HubEmptyHint(
                                     text = if (offlineOnly) stringResource(R.string.aa_filter_empty)
                                     else stringResource(R.string.library_empty),
                                 )
                             } else {
                                 HubItemsSection(
-                                    items = shown,
+                                    items = spotifyItems,
                                     viewMode = viewMode,
                                     horizontal = true,
-                                    hasMore = spotifyWindow < spotifyItems.size || vmHasMore,
+                                    hasMore = vmHasMore,
                                     isLoadingMore = vmIsLoadingMore,
                                     carouselKey = "sp:${hub.spotifySubTab.name}",
-                                    onLoadMore = {
-                                        if (spotifyWindow < spotifyItems.size) {
-                                            spotifyWindow = CarouselPaging.nextWindowSize(spotifyWindow, spotifyItems.size)
-                                        }
-                                        libraryViewModel.loadMore()
-                                    },
+                                    onLoadMore = { libraryViewModel.loadMore() },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -927,8 +938,7 @@ internal fun MultiPageLibraryBody(
                                 accent = LibraryHubColors.YouTube,
                                 onSelect = { hub.youtubeSubTab = it },
                             )
-                            val shown = if (ytWindow >= ytItems.size) ytItems else ytItems.take(ytWindow)
-                            if (shown.isEmpty()) {
+                            if (ytItems.isEmpty()) {
                                 HubEmptyActionRow(
                                     text = stringResource(R.string.aa_lib_yt_empty),
                                     ctaLabel = stringResource(R.string.aa_lib_yt_search_cta),
@@ -937,18 +947,13 @@ internal fun MultiPageLibraryBody(
                                 )
                             } else {
                                 HubItemsSection(
-                                    items = shown,
+                                    items = ytItems,
                                     viewMode = viewMode,
                                     horizontal = true,
-                                    hasMore = ytWindow < ytItems.size || vmHasMore,
+                                    hasMore = vmHasMore,
                                     isLoadingMore = vmIsLoadingMore,
                                     carouselKey = "yt:${hub.youtubeSubTab.name}",
-                                    onLoadMore = {
-                                        if (ytWindow < ytItems.size) {
-                                            ytWindow = CarouselPaging.nextWindowSize(ytWindow, ytItems.size)
-                                        }
-                                        libraryViewModel.loadMore()
-                                    },
+                                    onLoadMore = { libraryViewModel.loadMore() },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -1006,13 +1011,12 @@ internal fun MultiPageLibraryBody(
                                 onSelectTag = { hub.selectRadioTag(RadioFilterCategory.LANGUAGE, it) },
                                 onClear = { hub.selectedRadioLanguage = "" },
                             )
-                            val shown = if (radioWindow >= radioItems.size) radioItems else radioItems.take(radioWindow)
-                            val radioMore = radioWindow < radioItems.size || (radioDirectoryHasMore && hub.hasActiveRadioTagFilter)
-                            if (radioDirectoryLoading && shown.isEmpty()) {
+                            val radioMore = radioDirectoryHasMore && hub.hasActiveRadioTagFilter
+                            if (radioDirectoryLoading && radioItems.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = LibraryHubColors.Radio, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                                 }
-                            } else if (shown.isEmpty()) {
+                            } else if (radioItems.isEmpty()) {
                                 HubEmptyActionRow(
                                     text = stringResource(R.string.aa_lib_radio_empty),
                                     ctaLabel = stringResource(R.string.aa_lib_radio_open_directory),
@@ -1021,18 +1025,13 @@ internal fun MultiPageLibraryBody(
                                 )
                             } else {
                                 HubItemsSection(
-                                    items = shown,
+                                    items = radioItems,
                                     viewMode = viewMode,
                                     horizontal = true,
                                     hasMore = radioMore,
                                     isLoadingMore = radioDirectoryLoadingMore,
                                     carouselKey = "radio:${hub.selectedRadioGenre}:${hub.selectedRadioCountry}:${hub.selectedRadioLanguage}",
-                                    onLoadMore = {
-                                        if (radioWindow < radioItems.size) {
-                                            radioWindow = CarouselPaging.nextWindowSize(radioWindow, radioItems.size)
-                                        }
-                                        loadMoreRadio()
-                                    },
+                                    onLoadMore = { loadMoreRadio() },
                                     onOpenEntry = onOpenEntry,
                                     onEntryMenu = onEntryMenu,
                                     onOpenArtist = onOpenArtist,
@@ -1060,23 +1059,17 @@ internal fun MultiPageLibraryBody(
                             )
                         }
                         Spacer(Modifier.height(6.dp))
-                        val shown = if (audioWindow >= audiobooksLocalAll.size) audiobooksLocalAll else audiobooksLocalAll.take(audioWindow)
-                        if (shown.isEmpty()) {
+                        if (audiobooksLocalAll.isEmpty()) {
                             HubEmptyHint(text = stringResource(R.string.library_audiobooks_empty))
                         } else {
                             HubItemsSection(
-                                items = shown,
+                                items = audiobooksLocalAll,
                                 viewMode = viewMode,
                                 horizontal = true,
-                                hasMore = audioWindow < audiobooksLocalAll.size || vmHasMore,
+                                hasMore = vmHasMore,
                                 isLoadingMore = vmIsLoadingMore,
                                 carouselKey = "audio:${hub.audiobooksSubTab.name}",
-                                onLoadMore = {
-                                    if (audioWindow < audiobooksLocalAll.size) {
-                                        audioWindow = CarouselPaging.nextWindowSize(audioWindow, audiobooksLocalAll.size)
-                                    }
-                                    libraryViewModel.loadMore()
-                                },
+                                onLoadMore = { libraryViewModel.loadMore() },
                                 onOpenEntry = onOpenEntry,
                                 onEntryMenu = onEntryMenu,
                                 onOpenArtist = onOpenArtist,
@@ -1548,6 +1541,7 @@ private fun HubStationOptionsSheet(
     station: RadioStation,
     onDismiss: () -> Unit,
     onCustomizeCover: () -> Unit,
+    onOpenArtist: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val fav = RadioFavoritesStore.isFavorite(station.stationUuid)
@@ -1578,7 +1572,30 @@ private fun HubStationOptionsSheet(
                 onDismiss()
                 onCustomizeCover()
             }
-            if (station.isYouTubeLive) {
+            if (station.source == com.music.spotui.radio.RadioSource.YOUTUBE && station.channelName.isNotBlank()) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.OpenInNew,
+                    label = stringResource(R.string.context_menu_browse_artist),
+                ) {
+                    onDismiss()
+                    onOpenArtist?.invoke(station.channelName)
+                }
+            }
+            if (station.source == com.music.spotui.radio.RadioSource.YOUTUBE && station.youtubeVideoId.isNotBlank() && !station.isYouTubeLive) {
+                SheetOptionRow(
+                    icon = Icons.Rounded.Sensors,
+                    label = stringResource(R.string.youtube_start_station),
+                ) {
+                    onDismiss()
+                    com.music.spotui.video.YouTubeStreamPlayback.startTrackStation(
+                        videoId = station.youtubeVideoId,
+                        title = station.name,
+                        artist = station.channelName,
+                        thumbnailUrl = station.favicon,
+                    )
+                }
+            }
+            if (station.isYouTubeLive || station.source == com.music.spotui.radio.RadioSource.YOUTUBE) {
                 SheetOptionRow(
                     icon = Icons.Rounded.Share,
                     label = stringResource(R.string.aa_yt_live_share_link),
