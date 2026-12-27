@@ -88,6 +88,7 @@ object SiriusXmProxyClient {
         val rawGenre: String get() = genre.ifBlank { category }
         val stationUuid: String get() = "$STATION_PREFIX$id"
         val channelBadge: String get() = if (channelNumber > 0) "Ch. $channelNumber" else "SiriusXM"
+        fun proxiedLogoUrl(baseUrl: String = activeProxyUrl()): String = proxiedIconUrl(logoUrl, baseUrl)
     }
 
     typealias SiriusXmChannel = SiriusXmStation
@@ -257,12 +258,53 @@ object SiriusXmProxyClient {
             channelNumber = station.channelNumber,
             category = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
             genre = station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }.orEmpty(),
-            logoUrl = station.favicon,
+            logoUrl = unwrapProxiedIconUrl(station.favicon),
             streamUrl = station.streamUrl,
             nowPlaying = station.nowPlayingText,
             normalizedCategory = classifyCategory(station.tags.joinToString(" ")),
         )
         return toggleFavorite(ch)
+    }
+
+    /**
+     * Returns all favorited/saved SiriusXM stations, enriching from the loaded [channels] cache
+     * and falling back to [ListenLedgerDb.listSavedStations] when a saved channel is not yet cached.
+     */
+    fun allSavedStations(): List<SiriusXmStation> {
+        val savedIds = savedChannelIds
+        if (savedIds.isEmpty()) return emptyList()
+        val byId = channels.associateBy { it.id }
+        val fromCache = channels.filter { it.id in savedIds }
+        val missingFromCache = ListenLedgerDb.listSavedStations()
+            .filter {
+                (it.sourceType.equals(SOURCE_TYPE, ignoreCase = true) || it.stationKey.startsWith(STATION_PREFIX, ignoreCase = true))
+            }
+            .mapNotNull { row ->
+                val id = row.stationKey.removePrefix(STATION_PREFIX)
+                if (id.isBlank() || id in byId) return@mapNotNull null
+                val num = Regex("""Ch\.\s*(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(row.artistOrChannel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                SiriusXmStation(
+                    id = id,
+                    name = row.title.ifBlank { "SXM $id" },
+                    channelNumber = num,
+                    logoUrl = unwrapProxiedIconUrl(row.coverUrl),
+                    streamUrl = row.streamUrl,
+                    normalizedCategory = ChannelCategory.ALL,
+                    isFavoriteRemote = true,
+                )
+            }
+        return fromCache + missingFromCache
+    }
+
+    /** Looks up a SiriusXM [RadioStation] by `sxm-<id>` UUID across cache and saved bookmarks. */
+    fun findStationByUuid(stationUuid: String): RadioStation? {
+        if (!stationUuid.startsWith(STATION_PREFIX, ignoreCase = true)) return null
+        val id = stationUuid.removePrefix(STATION_PREFIX)
+        if (id.isBlank()) return null
+        channels.firstOrNull { it.id == id }?.let { return toRadioStation(it) }
+        allSavedStations().firstOrNull { it.id == id }?.let { return toRadioStation(it) }
+        return null
     }
 
     fun recordPlayed(channelId: String, nowMs: Long = System.currentTimeMillis()) {
@@ -367,6 +409,71 @@ object SiriusXmProxyClient {
         wakeState = if (channels.isNotEmpty()) WakeState.OFFLINE else WakeState.ERROR
         wakeMessage = message
         Result.failure(java.io.IOException(message))
+    }
+
+    /** Fast HTTP client derived from [http] for lightweight `/nowplaying/<channelId>` polls. */
+    private val nowPlayingHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .connectTimeout(10L, TimeUnit.SECONDS)
+            .readTimeout(10L, TimeUnit.SECONDS)
+            .build()
+    }
+
+    /**
+     * Fetches live track metadata from `GET <baseUrl>/nowplaying/<channelId>`.
+     * Returns `null` on timeout, network failure, or empty metadata so callers keep displaying
+     * the previous valid track or channel fallback without flickering.
+     */
+    suspend fun fetchNowPlaying(
+        channelId: String,
+        baseUrl: String = activeProxyUrl(),
+    ): YouTubeLiveStations.LiveNowPlaying? = withContext(Dispatchers.IO) {
+        val cleanId = channelId.removePrefix(STATION_PREFIX).trim()
+        if (cleanId.isBlank()) return@withContext null
+        val cleanBase = normalizeProxyUrl(baseUrl)
+        val encodedId = URLEncoder.encode(cleanId, "UTF-8")
+        val url = "$cleanBase/nowplaying/$encodedId"
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .build()
+        runCatching {
+            nowPlayingHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseNowPlaying(resp.body.string(), cleanBase)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Parses a `/nowplaying/<channelId>` JSON payload:
+     * `{"title":"Day Tripper","artist":"The Beatles","album":"Yesterday...and Today","channelId":"...","artUrl":"http://..."}`.
+     * Upgrades/proxies [artUrl] through HTTPS `/icon?url=` via [proxiedIconUrl] so Glide,
+     * `ArtworkProvider`, and `PlaybackService` load album art reliably across all surfaces.
+     */
+    internal fun parseNowPlaying(
+        json: String,
+        baseUrl: String = activeProxyUrl(),
+    ): YouTubeLiveStations.LiveNowPlaying? {
+        if (json.isBlank()) return null
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        val title = obj.firstNonBlank("title", "song", "track")
+        val artist = obj.firstNonBlank("artist", "performer")
+        val album = obj.firstNonBlank("album")
+        val rawArt = obj.firstNonBlank("artUrl", "art_url", "artworkUrl", "artwork", "coverUrl", "image")
+        if (title.isBlank() && artist.isBlank()) return null
+        val resolvedArt = if (rawArt.isNotBlank()) proxiedIconUrl(rawArt, baseUrl) else ""
+        val subtitle = listOfNotNull(
+            artist.takeIf { it.isNotBlank() },
+            title.takeIf { it.isNotBlank() },
+        ).joinToString(" - ")
+        return YouTubeLiveStations.LiveNowPlaying(
+            title = title,
+            artist = artist,
+            rawSubtitle = subtitle,
+            album = album,
+            artUrl = resolvedArt,
+        )
     }
 
     /** Backwards-compatible alias for fetching [RadioStation] items. */
@@ -474,7 +581,7 @@ object SiriusXmProxyClient {
             name = channel.name,
             streamUrl = stream,
             homepage = "${baseUrl.trimEnd('/')}/channel/${channel.id}",
-            favicon = channel.logoUrl,
+            favicon = proxiedIconUrl(channel.logoUrl, baseUrl),
             tags = tags,
             country = if (region == Region.CANADA) "Canada" else "US",
             countryCode = if (region == Region.CANADA) "CA" else "US",
@@ -522,6 +629,48 @@ object SiriusXmProxyClient {
         } else {
             trimmed
         }
+    }
+
+    /**
+     * Wraps a station's logo URL through the proxy's HTTPS `/icon?url=<encoded>` route.
+     * Idempotent: already-proxied `/icon?url=...` URLs are returned without double-encoding.
+     * Returns `""` when the station has no logo URL so callers show the monogram fallback.
+     */
+    fun proxiedIconUrl(rawLogoUrl: String, baseUrl: String = activeProxyUrl()): String {
+        val trimmed = rawLogoUrl.trim()
+        if (trimmed.isBlank()) return ""
+        val cleanBase = normalizeProxyUrl(baseUrl)
+        // Avoid double-wrapping URLs that are already routed through /icon?url=.
+        if (trimmed.contains("/icon?url=", ignoreCase = true)) {
+            return when {
+                trimmed.startsWith("/") -> "$cleanBase$trimmed"
+                trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+                else -> trimmed
+            }
+        }
+        val resolved = when {
+            trimmed.startsWith("/") -> "$cleanBase$trimmed"
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) ->
+                sanitizeLogoUrl(trimmed)
+            else -> return ""
+        }
+        // Only proxy external logo URLs; if it already points directly to our proxy origin, leave it as-is.
+        if (resolved.startsWith("$cleanBase/icon", ignoreCase = true)) return resolved
+        return "$cleanBase/icon?url=${URLEncoder.encode(resolved, "UTF-8")}"
+    }
+
+    /** Extracts the original logo URL when given a `/icon?url=<encoded>` URL, otherwise sanitizes it. */
+    private fun unwrapProxiedIconUrl(raw: String): String {
+        val trimmed = raw.trim()
+        val idx = trimmed.indexOf("/icon?url=", ignoreCase = true)
+        if (idx >= 0) {
+            val encoded = trimmed.substring(idx + "/icon?url=".length).substringBefore('&')
+            if (encoded.isNotBlank()) {
+                val decoded = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
+                if (!decoded.isNullOrBlank()) return sanitizeLogoUrl(decoded)
+            }
+        }
+        return sanitizeLogoUrl(trimmed)
     }
 
     internal fun parseChannels(json: String, baseUrl: String): List<SiriusXmChannel> {

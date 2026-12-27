@@ -386,15 +386,24 @@ fun MiniPlayer() {
                     label = "miniSong",
                 ) { m ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    val miniSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
-                        GlideImage(
-                            modifier = Modifier.size(40.dp),
-                            model = m.cover,
-                            contentScale = ContentScale.Crop,
-                            failure = placeholder(R.drawable.placeholder),
-                            loading = placeholder(R.drawable.placeholder),
-                            contentDescription = ""
-                        )
+                        if (miniSxmStation != null && page == 1) {
+                            com.music.spotui.radio.ui.RadioStationCover(
+                                station = miniSxmStation,
+                                compact = true,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        } else {
+                            GlideImage(
+                                modifier = Modifier.size(40.dp),
+                                model = m.cover,
+                                contentScale = ContentScale.Crop,
+                                failure = placeholder(R.drawable.placeholder),
+                                loading = placeholder(R.drawable.placeholder),
+                                contentDescription = ""
+                            )
+                        }
                         // The outgoing cover dissolving into this one, laid over it.
                         if (page == 1) SongBlendCover(blend, Modifier.size(40.dp))
                     }

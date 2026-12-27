@@ -851,12 +851,21 @@ fun PlayerScreen(navController: NavController) {
                         ) { animFrame ->
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
-                                GlideImage(
-                                    modifier = Modifier.fillMaxSize(),
-                                    model = animFrame.second,
-                                    contentScale = ContentScale.Crop,
-                                    contentDescription = "",
-                                )
+                                val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
+                                if (activeSxmStation != null && page == 1) {
+                                    com.music.spotui.radio.ui.RadioStationCover(
+                                        station = activeSxmStation,
+                                        compact = false,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    GlideImage(
+                                        modifier = Modifier.fillMaxSize(),
+                                        model = animFrame.second,
+                                        contentScale = ContentScale.Crop,
+                                        contentDescription = "",
+                                    )
+                                }
                                 if (activeAnim && showAppleVideo) {
                                     val videoUrl = appleVideoUrl!!
                                     com.music.spotui.ui.components.AnimatedCoverVideo(
@@ -1025,44 +1034,115 @@ fun PlayerScreen(navController: NavController) {
                     }
                 }
 
-                // Seek bar: follows the finger while dragging, seeks once on release.
-                var isDragging by remember { mutableStateOf(false) }
-                var dragValue by remember { mutableStateOf(0f) }
-                // The outgoing song's times until half way through a crossfade, as its words.
-                val duration = outgoing?.durationMs ?: mv.duration()
-                val outgoingAt = blend?.takeIf { outgoing != null }
-                SpotifySeekBar(
-                    fraction = {
-                        frame.value // redraw each frame
-                        if (isDragging) dragValue else {
-                            val d = if (outgoingAt != null) duration else mv.duration()
-                            val at = outgoingAt?.positionMs() ?: mv.position()
-                            if (d > 0) (at.toFloat() / d).coerceIn(0f, 1f) else 0f
-                        }
-                    },
-                    onDrag = { isDragging = true; dragValue = it },
-                    onRelease = {
-                        val target = (dragValue * mv.duration()).toLong()
-                        mv.seekTo(target)
-                        isDragging = false
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .padding(top = if (shortWindow) 6.dp else 11.dp),
-                )
-                PlayerTimeLabels(Modifier.padding(horizontal = 24.dp)) {
-                    ElapsedLabel(songPlayingState, if (isDragging) (dragValue * duration).toLong() else null,
-                        position = outgoingAt?.let { o -> { o.positionMs() } } ?: mv::position) {
-                        playerViewModel.formatDuration(it)
-                    }
-                    Text(
-                        text = playerViewModel.formatDuration(duration.coerceAtLeast(0)),
-                        color = Color.White.copy(alpha = 0.7f),
-                        fontSize = 13.sp,
-                        lineHeight = 14.sp,
-                        style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                val activeRadioNow = if (radioActive) com.music.spotui.radio.RadioPlayer.current() else null
+                val isLiveStream = radioActive && (
+                    activeRadioNow?.isSiriusXm == true ||
+                        activeRadioNow?.hls == true ||
+                        activeRadioNow?.isYouTubeLive == true ||
+                        com.music.spotui.di.LocalPlayer.current()?.isRadio == true
                     )
+                if (isLiveStream) {
+                    val liveSubtitle = when {
+                        activeRadioNow?.isSiriusXm == true -> listOfNotNull(
+                            activeRadioNow.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                            "SiriusXM",
+                        ).joinToString(" · ")
+                        activeRadioNow?.isYouTubeLive == true -> "YouTube Live"
+                        else -> stringResource(R.string.live_radio_title)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = if (shortWindow) 10.dp else 16.dp, bottom = 4.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.72f)),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.18f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(Color(0xFFEF4444)),
+                            )
+                            Text(
+                                text = "LIVE",
+                                color = Color(0xFFFFE4E6),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp,
+                            )
+                        }
+                        if (liveSubtitle.isNotBlank()) {
+                            Text(
+                                text = liveSubtitle,
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(2.dp)
+                                .clip(RoundedCornerShape(1.dp))
+                                .background(Color(0xFFEF4444).copy(alpha = 0.72f)),
+                        )
+                    }
+                } else {
+                    // Seek bar: follows the finger while dragging, seeks once on release.
+                    var isDragging by remember { mutableStateOf(false) }
+                    var dragValue by remember { mutableStateOf(0f) }
+                    // The outgoing song's times until half way through a crossfade, as its words.
+                    val duration = outgoing?.durationMs ?: mv.duration()
+                    val outgoingAt = blend?.takeIf { outgoing != null }
+                    SpotifySeekBar(
+                        fraction = {
+                            frame.value // redraw each frame
+                            if (isDragging) dragValue else {
+                                val d = if (outgoingAt != null) duration else mv.duration()
+                                val at = outgoingAt?.positionMs() ?: mv.position()
+                                if (d > 0) (at.toFloat() / d).coerceIn(0f, 1f) else 0f
+                            }
+                        },
+                        onDrag = { isDragging = true; dragValue = it },
+                        onRelease = {
+                            val target = (dragValue * mv.duration()).toLong()
+                            mv.seekTo(target)
+                            isDragging = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .padding(top = if (shortWindow) 6.dp else 11.dp),
+                    )
+                    PlayerTimeLabels(Modifier.padding(horizontal = 24.dp)) {
+                        ElapsedLabel(songPlayingState, if (isDragging) (dragValue * duration).toLong() else null,
+                            position = outgoingAt?.let { o -> { o.positionMs() } } ?: mv::position) {
+                            playerViewModel.formatDuration(it)
+                        }
+                        Text(
+                            text = playerViewModel.formatDuration(duration.coerceAtLeast(0)),
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 13.sp,
+                            lineHeight = 14.sp,
+                            style = androidx.compose.material3.LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        )
+                    }
                 }
 
                 com.music.spotui.ui.components.PlaybackSpeedNote(Color.White.copy(alpha = 0.8f), com.music.spotui.ui.theme.AppAccent,
@@ -1227,6 +1307,7 @@ fun PlayerScreen(navController: NavController) {
                         immersiveSavedIn = nowPlayingSong(playerViewModel)
                     }
                 } else null,
+                isLive = radioActive,
                 fraction = {
                     frame.value // redraw each frame
                     val d = mv.duration()
@@ -1264,6 +1345,7 @@ private fun ImmersiveStrip(
     liked: Boolean,
     onLike: () -> Unit,
     onLongLike: (() -> Unit)? = null,
+    isLive: Boolean = false,
     fraction: () -> Float,
 ) {
     Column(
@@ -1281,12 +1363,21 @@ private fun ImmersiveStrip(
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            GlideImage(
-                model = coverUri,
-                contentDescription = "",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
-            )
+            val sxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
+            if (sxmStation != null) {
+                com.music.spotui.radio.ui.RadioStationCover(
+                    station = sxmStation,
+                    compact = true,
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                )
+            } else {
+                GlideImage(
+                    model = coverUri,
+                    contentDescription = "",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                )
+            }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(
                     text = title,
@@ -1306,6 +1397,30 @@ private fun ImmersiveStrip(
                     modifier = Modifier.titleMarquee(iterations = 1),
                 )
             }
+            if (isLive) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFEF4444).copy(alpha = 0.2f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color(0xFFEF4444)),
+                    )
+                    Text(
+                        text = "LIVE",
+                        color = Color(0xFFFFE4E6),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                }
+            }
             LikeButton(liked = liked, size = 26.dp, onLongClick = onLongLike, onClick = onLike)
         }
         Spacer(modifier = Modifier.height(10.dp))
@@ -1318,11 +1433,15 @@ private fun ImmersiveStrip(
                 .graphicsLayer()
                 .drawBehind {
                     drawRect(Color.White.copy(alpha = 0.3f))
-                    val played = fraction().coerceIn(0f, 1f)
-                    drawRect(
-                        color = Color.White,
-                        size = androidx.compose.ui.geometry.Size(size.width * played, size.height),
-                    )
+                    if (isLive) {
+                        drawRect(color = Color(0xFFEF4444).copy(alpha = 0.85f), size = size)
+                    } else {
+                        val played = fraction().coerceIn(0f, 1f)
+                        drawRect(
+                            color = Color.White,
+                            size = androidx.compose.ui.geometry.Size(size.width * played, size.height),
+                        )
+                    }
                 },
         )
     }

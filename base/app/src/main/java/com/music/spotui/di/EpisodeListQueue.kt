@@ -165,10 +165,10 @@ object EpisodeListQueue {
         excludePlayed: ((SongsModel) -> Boolean)? = null,
     ) {
         val picked = episodes.getOrNull(startIndex) ?: return
-        if (com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(picked)) return
+        val isBook = com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(picked)
         val playable = episodes.filterIndexed { idx, item ->
             item.url.isNotBlank() &&
-                !com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(item) &&
+                (com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(item) == isBook) &&
                 (excludePlayed == null || idx == startIndex || !excludePlayed(item))
         }
         if (playable.isEmpty()) return
@@ -353,6 +353,7 @@ object EpisodeListQueue {
                 SongPlayer.playSong(
                     playArgOf(entry),
                     songs = p.items(),
+                    contextUri = p.contextUri.takeIf { it.isNotBlank() },
                     positionMs = pos,
                     askExtensions = false,
                     alone = true,
@@ -373,6 +374,7 @@ object EpisodeListQueue {
     internal fun playArgOf(song: SongsModel): String = when {
         song.url.startsWith("episode:") || song.url.startsWith("chapter:") -> song.url
         song.url.startsWith("spotify:chapter:") -> "chapter:${song.url.substringAfterLast(':')}"
+        song.url.startsWith("spotify:episode:") -> "episode:${song.url.substringAfterLast(':')}"
         else -> "episode:${song.url.substringAfterLast(':')}"
     }
 }

@@ -50,10 +50,11 @@ object RadioPlayer {
 
     private var metadataPollJob: Job? = null
     private const val LIVE_METADATA_POLL_MS = 15_000L
+    private const val SXM_METADATA_POLL_MS = 12_000L
 
-    /** Returns the parsed live song/artist only when [trackId] is the active YouTube Live station. */
+    /** Returns the parsed live song/artist only when [trackId] is the active YouTube Live or SiriusXM station. */
     fun liveNowPlayingFor(trackId: Long): YouTubeLiveStations.LiveNowPlaying? {
-        val station = current()?.takeIf { it.isYouTubeLive } ?: return null
+        val station = current()?.takeIf { it.isYouTubeLive || it.isSiriusXm } ?: return null
         return liveNowPlaying.value?.takeIf { stableId(station) == trackId }
     }
 
@@ -79,6 +80,29 @@ object RadioPlayer {
                     }
                 }
                 delay(LIVE_METADATA_POLL_MS)
+            }
+        }
+    }
+
+    /** Polls `GET <proxy>/nowplaying/<channelId>` while a SiriusXM channel is playing. */
+    private fun startSiriusXmMetadataPolling(station: RadioStation, requestId: Int) {
+        val channelId = station.stationUuid.removePrefix(SiriusXmProxyClient.STATION_PREFIX).trim()
+        if (channelId.isBlank()) return
+        metadataPollJob?.cancel()
+        liveNowPlaying.value = null
+        metadataPollJob = scope.launch {
+            while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                val parsed = SiriusXmProxyClient.fetchNowPlaying(channelId)
+                if (playRequest != requestId) break
+                if (parsed != null && parsed != liveNowPlaying.value) {
+                    withContext(Dispatchers.Main) {
+                        if (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                            liveNowPlaying.value = parsed
+                            com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
+                        }
+                    }
+                }
+                delay(SXM_METADATA_POLL_MS)
             }
         }
     }
@@ -219,7 +243,7 @@ object RadioPlayer {
             started = sxmStation
             ytLiveReResolved = false
             stopMetadataPolling()
-            playRequest++
+            val req = ++playRequest
             streamStatus.value = StreamStatus.CONNECTING
             RadioStreamInfo.begin(sxmStation.streamUrl)
             LocalPlayer.play(
@@ -228,6 +252,7 @@ object RadioPlayer {
                 context = "SiriusXM",
                 contextUri = "",
             )
+            startSiriusXmMetadataPolling(sxmStation, req)
             return
         }
         // A favorite saved before a stream was checked, say: never handed to a player that would fail on it.
@@ -457,6 +482,12 @@ object RadioPlayer {
 
     private fun resolveArtUri(station: RadioStation): android.net.Uri {
         RadioCoverPrefs.localImageOverride(station.stationUuid)?.let { return android.net.Uri.parse(it) }
+        if (station.isSiriusXm) {
+            val iconUrl = SiriusXmProxyClient.proxiedIconUrl(station.favicon)
+            if (iconUrl.startsWith("https://", ignoreCase = true) || iconUrl.startsWith("http://", ignoreCase = true)) {
+                return android.net.Uri.parse(iconUrl)
+            }
+        }
         if (station.isYouTubeLive && station.favicon.startsWith("https://", ignoreCase = true)) {
             return android.net.Uri.parse(station.favicon.trim())
         }

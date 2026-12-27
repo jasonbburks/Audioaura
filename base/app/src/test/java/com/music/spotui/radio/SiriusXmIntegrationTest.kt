@@ -212,4 +212,81 @@ class SiriusXmIntegrationTest {
         assertEquals("SiriusXM", label)
         assertEquals("hub:SIRIUSXM", LibraryHubState.sortKeyFor(LibrarySourceTab.SIRIUSXM))
     }
+
+    @Test
+    fun proxiedIconUrlEncodesUpgradesAndPreventsDoubleWrapping() {
+        val base = "https://siriusxm-perl-proxy-ou2u.onrender.com"
+        val rawHttp = "http://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74.png"
+        val expected = "$base/icon?url=https%3A%2F%2Fpri.art.prod.streaming.siriusxm.com%2Fimages%2Fchan%2F4e%2F9dad74.png"
+        assertEquals(expected, SiriusXmProxyClient.proxiedIconUrl(rawHttp, base))
+        assertEquals(expected, SiriusXmProxyClient.proxiedIconUrl(expected, base))
+        assertEquals("", SiriusXmProxyClient.proxiedIconUrl("   ", base))
+
+        val station = SiriusXmProxyClient.toRadioStation(
+            SiriusXmProxyClient.SiriusXmStation(
+                id = "9400",
+                name = "Shade 45",
+                channelNumber = 45,
+                logoUrl = rawHttp,
+                streamUrl = "$base/9400.m3u8",
+            ),
+            base,
+        )
+        assertEquals(expected, station.favicon)
+    }
+
+    @Test
+    fun allSavedStationsAndFindStationByUuidFallbackToLedgerDb() {
+        ListenLedgerDb.saveStation(
+            ListenLedgerDb.SavedStation(
+                stationKey = "sxm-9400",
+                title = "Shade 45",
+                artistOrChannel = "Ch. 45",
+                streamUrl = "https://siriusxm-perl-proxy-ou2u.onrender.com/9400.m3u8",
+                watchUrl = "https://siriusxm-perl-proxy-ou2u.onrender.com/channel/9400",
+                coverUrl = "https://pri.art.prod.streaming.siriusxm.com/images/chan/4e/9dad74.png",
+                sourceType = SiriusXmProxyClient.SOURCE_TYPE,
+            ),
+        )
+        SiriusXmProxyClient.reloadSavedIds()
+        val saved = SiriusXmProxyClient.allSavedStations()
+        assertTrue(saved.any { it.id == "9400" && it.channelNumber == 45 })
+        val resolved = SiriusXmProxyClient.findStationByUuid("sxm-9400")
+        assertTrue(resolved != null && resolved.favicon.contains("/icon?url="))
+    }
+
+    @Test
+    fun parseNowPlayingParsesTitleArtistAlbumAndProxiesHttpArtUrl() {
+        val base = "https://siriusxm-perl-proxy-ou2u.onrender.com"
+        val json = """
+            {
+              "title": "Day Tripper",
+              "artist": "The Beatles",
+              "album": "Yesterday...and Today",
+              "channelId": "thebeatleschannel",
+              "artUrl": "http://albumart.siriusxm.com/albumart/1930/WBBTLS_GDCA-109689144-001_t.jpg"
+            }
+        """.trimIndent()
+        val parsed = SiriusXmProxyClient.parseNowPlaying(json, base)
+        assertTrue(parsed != null)
+        assertEquals("Day Tripper", parsed!!.title)
+        assertEquals("The Beatles", parsed.artist)
+        assertEquals("Yesterday...and Today", parsed.album)
+        assertEquals("The Beatles - Day Tripper", parsed.rawSubtitle)
+        assertEquals(
+            "$base/icon?url=https%3A%2F%2Falbumart.siriusxm.com%2Falbumart%2F1930%2FWBBTLS_GDCA-109689144-001_t.jpg",
+            parsed.artUrl,
+        )
+
+        // Empty or blank payloads return null so callers preserve previous valid metadata.
+        assertEquals(null, SiriusXmProxyClient.parseNowPlaying("{}", base))
+        assertEquals(null, SiriusXmProxyClient.parseNowPlaying("""{"title":"","artist":""}""", base))
+        assertEquals(null, SiriusXmProxyClient.parseNowPlaying("not-json", base))
+
+        // Partial metadata (title only, no artUrl) still parses cleanly.
+        val partial = SiriusXmProxyClient.parseNowPlaying("""{"title":"Break on Through","artUrl":""}""", base)
+        assertEquals("Break on Through", partial?.title)
+        assertEquals("", partial?.artist)
+        assertEquals("", partial?.artUrl)
+    }
 }

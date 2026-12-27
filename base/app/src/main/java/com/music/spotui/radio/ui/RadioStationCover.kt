@@ -94,19 +94,24 @@ fun RadioStationCover(
                     Glide.with(context).asBitmap().load(Uri.parse(localOverride)).submit().get()
                 }.getOrNull()?.let { return@withContext it }
             }
-            // 2. Try station favicon when present and valid.
+            // 2. Try station favicon (proxied through /icon?url=... for SiriusXM).
+            val candidateUrl = if (station.isSiriusXm) {
+                com.music.spotui.radio.SiriusXmProxyClient.proxiedIconUrl(station.favicon)
+            } else {
+                station.favicon.trim()
+            }
             val hasCandidateUrl = !RadioCoverMetadataParser.shouldUseGeneratedCover(
-                favicon = station.favicon,
+                favicon = candidateUrl,
                 autoGenerateEnabled = true,
             )
             if (hasCandidateUrl) {
                 val fetched: Drawable? = runCatching {
-                    Glide.with(context).asDrawable().load(station.favicon.trim()).submit().get()
+                    Glide.with(context).asDrawable().load(candidateUrl).submit().get()
                 }.getOrNull()
                 val rawBmp = (fetched as? BitmapDrawable)?.bitmap
                 if (rawBmp != null &&
                     !RadioCoverMetadataParser.shouldUseGeneratedCover(
-                        favicon = station.favicon,
+                        favicon = candidateUrl,
                         widthPx = rawBmp.width,
                         heightPx = rawBmp.height,
                         loadFailed = false,
@@ -116,8 +121,10 @@ fun RadioStationCover(
                     return@withContext rawBmp
                 }
             }
-            // 3. Fallback: deterministic context-generated bitmap (cached in memory + disk).
-            if (autoGen) {
+            // 3. Fallback: SiriusXM uses crisp channel-number/initials monogram; others use generated cover.
+            if (station.isSiriusXm) {
+                null
+            } else if (autoGen) {
                 RadioCoverGenerator.getOrRenderFile(context, station, compact = compact)
                 RadioCoverGenerator.getOrRenderBitmap(context, station, compact = compact)
             } else {
@@ -133,6 +140,13 @@ fun RadioStationCover(
             bitmap = bmp.asImageBitmap(),
             contentDescription = station.name,
             contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else if (station.isSiriusXm) {
+        SxmMonogramFallback(
+            name = station.name,
+            channelNumber = station.channelNumber,
+            compact = compact,
             modifier = modifier,
         )
     } else {

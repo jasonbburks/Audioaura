@@ -244,7 +244,7 @@ internal fun LibrarySourcePillStrip(
             }
         }
 
-        if (com.music.spotui.radio.SiriusXmProxyClient.enabled) {
+        if (com.music.spotui.radio.SiriusXmProxyClient.enabled || com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds.isNotEmpty()) {
             SourceTabPill(
                 label = stringResource(R.string.aa_filter_siriusxm),
                 active = activeSource == LibrarySourceTab.SIRIUSXM,

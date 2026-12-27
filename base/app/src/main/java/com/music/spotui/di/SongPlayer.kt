@@ -406,13 +406,23 @@ object SongPlayer {
             }
         }
         MyspotiRuntime.spotify.player.chapterParentLookup = { chapterUri ->
-            val key = chapterUri.removePrefix("spotify:")
-            contextRegistry[key]?.takeIf { it.startsWith("spotify:audiobook:") }
-                ?: contextRegistry[chapterUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+            val raw = chapterUri.removePrefix("spotify:")
+            val bare = chapterUri.substringAfterLast(':')
+            contextRegistry[chapterUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry[raw]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry["chapter:$bare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry["episode:$bare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry["spotify:chapter:$bare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry["spotify:episode:$bare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+                ?: contextRegistry[bare]?.takeIf { it.startsWith("spotify:audiobook:") }
         }
         MyspotiRuntime.spotify.player.chapterMetaLookup = { chapterUri ->
-            val normalized = if (chapterUri.startsWith("spotify:")) chapterUri else "spotify:$chapterUri"
-            chapterMetaRegistry[normalized]
+            val bare = chapterUri.substringAfterLast(':')
+            chapterMetaRegistry["spotify:chapter:$bare"]
+                ?: chapterMetaRegistry["spotify:episode:$bare"]
+                ?: chapterMetaRegistry["chapter:$bare"]
+                ?: chapterMetaRegistry["episode:$bare"]
+                ?: chapterMetaRegistry[chapterUri]
         }
         scope.launch {
             MyspotiRuntime.spotify.player.refusedDetail.collect { detail ->
@@ -824,7 +834,13 @@ object SongPlayer {
             !ad && isEpisode -> app.myspoti.host.android.AutoMediaType.PODCAST
             else -> app.myspoti.host.android.AutoMediaType.MUSIC
         }
+        val sxmLiveArt = if (radioStation?.isSiriusXm == true && localCur != null) {
+            com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(localCur.id)?.artUrl?.takeIf { it.isNotBlank() }
+        } else null
         val autoCover = when {
+            sxmLiveArt != null -> if (sxmLiveArt.startsWith("https://", ignoreCase = true)) {
+                ArtworkProvider.uriFor(sxmLiveArt)?.toString() ?: sxmLiveArt
+            } else sxmLiveArt
             radioStation != null -> ArtworkProvider.uriForRadioCover(radioStation).toString()
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
@@ -853,8 +869,13 @@ object SongPlayer {
             speech = !ad && isSpeech,
             mediaType = autoMediaType,
             repeatMode = if (isRadioNow) 0 else _repeatMode.value,
-            isFavoriteStation = radioStation != null &&
-                com.music.spotui.radio.RadioFavoritesStore.isFavorite(radioStation.stationUuid),
+            isFavoriteStation = radioStation != null && (
+                if (radioStation.isSiriusXm) {
+                    com.music.spotui.radio.SiriusXmProxyClient.isFavoriteStationUuid(radioStation.stationUuid)
+                } else {
+                    com.music.spotui.radio.RadioFavoritesStore.isFavorite(radioStation.stationUuid)
+                }
+            ),
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,
@@ -1710,7 +1731,13 @@ object SongPlayer {
         }
         // A song of another provider (the catalog's): played as its Spotify recording once found, alone.
         if (song.startsWith(com.music.spotui.data.catalog.CatalogRuntime.PLAY_PREFIX)) { playCatalogSong(song, context, askExtensions); return }
-        val spoken = song.startsWith("episode:") || song.startsWith("chapter:")
+        val spoken = song.startsWith("episode:") ||
+            song.startsWith("chapter:") ||
+            song.startsWith("spotify:episode:") ||
+            song.startsWith("spotify:chapter:") ||
+            (songs?.firstOrNull { it.url == song || "spotify:${it.url}" == song }?.let {
+                com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) || com.music.spotui.data.local.SpokenWordClassifier.isPodcast(it)
+            } == true)
         val routedId = if (spoken) null else spotifyTrackIdForPlayback(song)
         val allowYtFallback = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback
         if (_activeDevice.value == null && askExtensions &&
@@ -1754,26 +1781,48 @@ object SongPlayer {
         LocalPlayer.stop()
         cancelBurst()
         cancelPendingToggle()
-        val trackId = if (spoken) song.substringAfter(':') else spotifyTrackIdForPlayback(song) ?: return
-        val itemUri = if (spoken) "spotify:$song" else SPOTIFY_TRACK_PREFIX + trackId
+        val trackId = if (spoken) song.substringAfterLast(':') else spotifyTrackIdForPlayback(song) ?: return
+        val itemUri = when {
+            song.startsWith("spotify:") -> song
+            song.startsWith("episode:") || song.startsWith("chapter:") -> "spotify:$song"
+            spoken -> "spotify:episode:$trackId"
+            else -> SPOTIFY_TRACK_PREFIX + trackId
+        }
         // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
         // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
+        val songBare = song.substringAfterLast(':')
         val isAudiobookChapter = song.startsWith("chapter:") ||
+            song.startsWith("spotify:chapter:") ||
             contextUri?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry[song]?.startsWith("spotify:audiobook:") == true
-        val chapterParent = if (isAudiobookChapter) {
-            contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
-                ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
-                ?: songs?.firstOrNull { it.url == song }?.showId?.takeIf { it.isNotBlank() }?.let { "spotify:audiobook:$it" }
-        } else null
+            contextRegistry[song]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[itemUri]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[songBare]?.startsWith("spotify:audiobook:") == true ||
+            songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
+        val rawBookId = contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry["chapter:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry["episode:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.showId?.takeIf { it.isNotBlank() }
+        val chapterParent = rawBookId?.let {
+            val clean = it.removePrefix("spotify:audiobook:")
+            "spotify:audiobook:$clean"
+        }
         val ctx = when {
             chapterParent != null -> chapterParent
             alone -> null
             else -> contextUri?.takeIf { it.isNotBlank() }
         }
         if (isAudiobookChapter) {
-            songs?.firstOrNull { it.url == song }?.let {
-                registerChapterMeta(itemUri, it.playable, it.unplayableReason)
+            val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
+            if (matchedSong != null) {
+                registerChapterMeta(itemUri, matchedSong.playable, matchedSong.unplayableReason)
+            }
+            if (chapterParent != null) {
+                registerContext(listOf(song, itemUri, "chapter:$songBare", "episode:$songBare", songBare), chapterParent)
             }
         }
         if (ctx != null) {
@@ -3248,14 +3297,15 @@ object SongPlayer {
         seekTo(if (duration > 0) target.coerceAtMost(duration - 1_000L) else target)
     }
 
-    /** "Add to queue" for a podcast episode (its uri, not a track id). */
+    /** "Add to queue" for a podcast episode or audiobook chapter (its uri or arg). */
     fun addEpisodeToQueue(url: String) {
-        if (!url.startsWith("episode:") && !url.startsWith("chapter:")) return
+        val norm = if (url.startsWith("spotify:")) url else "spotify:$url"
+        if (!norm.startsWith("spotify:episode:") && !norm.startsWith("spotify:chapter:")) return
         Haptics.confirm()
-        command { api.player.addToQueue(listOf("spotify:$url")) }
+        command { api.player.addToQueue(listOf(norm)) }
     }
 
-    /** "Play next" for a podcast episode model, preserving active [EpisodeListQueue]. */
+    /** "Play next" for a podcast episode or audiobook chapter model, preserving active [EpisodeListQueue]. */
     fun playNextEpisode(episode: SongsModel): Boolean {
         if (episode.url.isBlank()) return false
         val uri = EpisodeListQueue.spotifyUriOf(episode)
@@ -3269,11 +3319,12 @@ object SongPlayer {
         return true
     }
 
-    /** "Add to queue" for a podcast episode model, preserving active [EpisodeListQueue]. */
+    /** "Add to queue" for a podcast episode or audiobook chapter model, preserving active [EpisodeListQueue]. */
     fun addEpisodeToQueue(episode: SongsModel) {
         Haptics.confirm()
         if (EpisodeListQueue.active && EpisodeListQueue.enqueue(episode)) return
-        addEpisodeToQueue(episode.url)
+        val uri = EpisodeListQueue.spotifyUriOf(episode)
+        addEpisodeToQueue(uri)
     }
 
     /**
@@ -4712,9 +4763,9 @@ object SongPlayer {
         return SongsModel(
             id = if (trackId.isNotBlank()) songIdFor(trackId, "") else ("local:" + t.id).hashCode() and 0x7fffffff,
             title = liveNp?.title?.ifBlank { t.title } ?: t.title,
-            album = t.album,
+            album = liveNp?.album?.ifBlank { t.album } ?: t.album,
             singer = liveNp?.artist?.ifBlank { t.artist } ?: t.artist,
-            coverUri = t.artUri.toString(),
+            coverUri = liveNp?.artUrl?.ifBlank { t.artUri.toString() } ?: t.artUri.toString(),
             url = "local:${t.uri}",
             durationMs = dur.toInt(),
             spotifyTrackId = trackId,

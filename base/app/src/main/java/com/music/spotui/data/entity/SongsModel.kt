@@ -48,7 +48,8 @@ data class SongsModel(
 ){
     constructor() : this(-1 ,"" ,"" ,"" ,"" ,"", "")
 
-    /** A podcast episode (url = "episode:<raw id>"), not a music track. */
-    val isEpisode : Boolean get() = url.startsWith("episode:")
-    val isChapter : Boolean get() = url.startsWith("chapter:")
+    /** A podcast episode (url = "episode:<raw id>" or "spotify:episode:<raw id>"), not a music track. */
+    val isEpisode : Boolean get() = url.startsWith("episode:") || url.startsWith("spotify:episode:")
+    /** An audiobook chapter (url = "chapter:<raw id>" or "spotify:chapter:<raw id>"). */
+    val isChapter : Boolean get() = url.startsWith("chapter:") || url.startsWith("spotify:chapter:")
 }

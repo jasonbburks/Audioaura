@@ -971,40 +971,61 @@ private fun SxmStationInfoDialog(
     )
 }
 
-@OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 internal fun SxmChannelLogo(
     channel: SiriusXmStation,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (channel.logoUrl.startsWith("http", ignoreCase = true)) {
-        GlideImage(
-            model = channel.logoUrl,
-            contentDescription = channel.name,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.background(SxmIndigo),
-        )
-    } else {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = modifier.background(
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xFF1E3A8A),
-                        Color(0xFF1E293B),
-                    ),
+    val station = remember(channel, SiriusXmProxyClient.proxyUrl) {
+        SiriusXmProxyClient.toRadioStation(channel)
+    }
+    RadioStationCover(
+        station = station,
+        compact = compact,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun SxmMonogramFallback(
+    channel: SiriusXmStation,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    SxmMonogramFallback(
+        name = channel.name,
+        channelNumber = channel.number,
+        compact = compact,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun SxmMonogramFallback(
+    name: String,
+    channelNumber: Int,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.background(
+            Brush.linearGradient(
+                listOf(
+                    Color(0xFF1E3A8A),
+                    Color(0xFF1E293B),
                 ),
             ),
-        ) {
-            Text(
-                text = SiriusXmProxyClient.monogram(channel.name, channel.number),
-                color = Color(0xFFE0F2FE),
-                fontSize = if (compact) 13.sp else 26.sp,
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1,
-            )
-        }
+        ),
+    ) {
+        Text(
+            text = SiriusXmProxyClient.monogram(name, channelNumber),
+            color = Color(0xFFE0F2FE),
+            fontSize = if (compact) 13.sp else 26.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+        )
     }
 }
 

@@ -627,6 +627,7 @@ object AutoBrowser {
     internal fun findRadioStation(uuid: String): RadioStation? =
         RadioFavoritesStore.favorites[uuid]?.station
             ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
+            ?: com.music.spotui.radio.SiriusXmProxyClient.findStationByUuid(uuid)
 
     private fun onMain(block: () -> Unit) {
         android.os.Handler(android.os.Looper.getMainLooper()).post(block)
@@ -802,11 +803,26 @@ object AutoBrowser {
     private fun radioStationItem(context: Context, station: RadioStation, group: String? = null, grid: Boolean = false): MediaItem {
         val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
         else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val artistText = if (station.isSiriusXm) {
+            listOfNotNull(
+                station.channelNumber.takeIf { it > 0 }?.let { "Ch. $it" },
+                station.tags.firstOrNull { !it.equals("SiriusXM", true) && !it.equals("SXM", true) }?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { "SiriusXM" }
+        } else {
+            station.tags.firstOrNull()?.ifBlank { null } ?: station.country
+        }
+        val albumText = if (station.isSiriusXm) "SiriusXM" else context.getString(R.string.live_radio_title)
+        val artworkUri = if (station.isSiriusXm && station.favicon.isNotBlank()) {
+            ArtworkProvider.uriFor(com.music.spotui.radio.SiriusXmProxyClient.proxiedIconUrl(station.favicon))
+                ?: ArtworkProvider.uriForRadioCover(station)
+        } else {
+            ArtworkProvider.uriForRadioCover(station)
+        }
         val md = MediaMetadata.Builder()
             .setTitle(station.name)
-            .setArtist(station.tags.firstOrNull()?.ifBlank { null } ?: station.country)
-            .setAlbumTitle(context.getString(R.string.live_radio_title))
-            .setArtworkUri(ArtworkProvider.uriForRadioCover(station))
+            .setArtist(artistText)
+            .setAlbumTitle(albumText)
+            .setArtworkUri(artworkUri)
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
@@ -894,7 +910,12 @@ class ArtworkProvider : android.content.ContentProvider() {
 
         private fun allowed(url: String): Boolean {
             val u = url.toUri()
-            return u.scheme == "https" && u.host in allowedHosts
+            if (u.scheme != "https") return false
+            val h = u.host ?: return false
+            if (h in allowedHosts) return true
+            val sxmDefaultHost = com.music.spotui.radio.SiriusXmProxyClient.DEFAULT_PROXY_URL.toUri().host
+            val sxmActiveHost = com.music.spotui.radio.SiriusXmProxyClient.activeProxyUrl().toUri().host
+            return h.equals(sxmDefaultHost, ignoreCase = true) || h.equals(sxmActiveHost, ignoreCase = true)
         }
     }
 
@@ -913,19 +934,28 @@ class ArtworkProvider : android.content.ContentProvider() {
             if (!canonical.isFile || !canonical.path.startsWith(coverRoot.path + java.io.File.separator)) return null
             return android.os.ParcelFileDescriptor.open(canonical, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         }
-        // 2. 512×512 radio cover: YT Live thumbnail (scaled to 512×512 PNG, rejecting tiny/broken) or generated cover.
+        // 2. 512×512 radio cover: SiriusXM proxied icon, YT Live thumbnail, or generated cover.
         if (uri.lastPathSegment == "radio") {
             val id = uri.getQueryParameter("id")?.takeIf { it.isNotBlank() } ?: return null
             val station = RadioFavoritesStore.favorites[id]?.station
                 ?: RadioCustomStreams.list().firstOrNull { it.stationUuid == id }
+                ?: com.music.spotui.radio.SiriusXmProxyClient.findStationByUuid(id)
                 ?: return null
             val root = java.io.File(ctx.cacheDir, "radio_covers").apply { if (!exists()) mkdirs() }.canonicalFile
-            if (station.isYouTubeLive && station.favicon.isNotBlank() && allowed(station.favicon)) {
-                val ytFile = java.io.File(root, "yt_${station.youtubeVideoId}.png")
-                if (!ytFile.isFile || ytFile.length() == 0L) {
+            val remoteThumbUrl = when {
+                station.isSiriusXm && station.favicon.isNotBlank() ->
+                    com.music.spotui.radio.SiriusXmProxyClient.proxiedIconUrl(station.favicon)
+                station.isYouTubeLive && station.favicon.isNotBlank() -> station.favicon.trim()
+                else -> ""
+            }
+            if (remoteThumbUrl.isNotBlank() && allowed(remoteThumbUrl)) {
+                val safeKey = (if (station.isSiriusXm) "sxm_${station.stationUuid}" else "yt_${station.youtubeVideoId}")
+                    .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val thumbFile = java.io.File(root, "$safeKey.png")
+                if (!thumbFile.isFile || thumbFile.length() == 0L) {
                     runCatching {
                         val bmp = com.bumptech.glide.Glide.with(ctx).asBitmap()
-                            .load(station.favicon.trim())
+                            .load(remoteThumbUrl)
                             .submit()
                             .get(10, java.util.concurrent.TimeUnit.SECONDS)
                         if (bmp.width >= com.music.spotui.radio.RadioCoverMetadataParser.MIN_VALID_IMAGE_PX &&
@@ -936,7 +966,7 @@ class ArtworkProvider : android.content.ContentProvider() {
                             val y = (bmp.height - side) / 2
                             val sq = android.graphics.Bitmap.createBitmap(bmp, x, y, side, side)
                             val scaled = if (side == 512) sq else android.graphics.Bitmap.createScaledBitmap(sq, 512, 512, true)
-                            java.io.FileOutputStream(ytFile).use { out ->
+                            java.io.FileOutputStream(thumbFile).use { out ->
                                 scaled.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
                             }
                             if (scaled !== sq) scaled.recycle()
@@ -944,10 +974,10 @@ class ArtworkProvider : android.content.ContentProvider() {
                         }
                     }
                 }
-                if (ytFile.isFile && ytFile.length() > 0L) {
-                    val canonicalYt = ytFile.canonicalFile
-                    if (canonicalYt.path.startsWith(root.path + java.io.File.separator)) {
-                        return android.os.ParcelFileDescriptor.open(canonicalYt, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                if (thumbFile.isFile && thumbFile.length() > 0L) {
+                    val canonicalThumb = thumbFile.canonicalFile
+                    if (canonicalThumb.path.startsWith(root.path + java.io.File.separator)) {
+                        return android.os.ParcelFileDescriptor.open(canonicalThumb, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
                     }
                 }
             }

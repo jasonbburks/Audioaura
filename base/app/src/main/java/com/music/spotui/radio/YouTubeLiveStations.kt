@@ -58,6 +58,8 @@ object YouTubeLiveStations {
         val title: String,
         val artist: String,
         val rawSubtitle: String = "",
+        val album: String = "",
+        val artUrl: String = "",
     )
 
     private val nextJson = Json { ignoreUnknownKeys = true }

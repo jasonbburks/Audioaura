@@ -111,7 +111,9 @@ internal object RadioNerdStats {
         row(R.string.nerd_radio_icy_description, icy["icy-description"])
         row(R.string.nerd_radio_icy_interval, icy["icy-metaint"]?.let { c.getString(R.string.nerd_radio_bytes, it) })
         val liveTitle = LocalPlayer.streamTitle()
-            ?: if (station.isYouTubeLive) RadioPlayer.liveNowPlaying.value?.rawSubtitle?.takeIf { it.isNotBlank() } else null
+            ?: if (station.isYouTubeLive || station.isSiriusXm) {
+                RadioPlayer.liveNowPlaying.value?.rawSubtitle?.takeIf { it.isNotBlank() }
+            } else null
         row(R.string.nerd_radio_now_playing, liveTitle, c.getString(R.string.nerd_radio_none_announced))
         return NerdSection(c.getString(R.string.nerd_section_radio), rows, c.getString(R.string.nerd_radio_note))
     }

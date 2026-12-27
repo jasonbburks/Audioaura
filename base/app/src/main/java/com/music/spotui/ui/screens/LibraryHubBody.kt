@@ -1053,14 +1053,14 @@ internal fun MultiPageLibraryBody(
                     }
                 }
 
-                // ── 3b. SiriusXM Banner & Hub (Favorites + Recents) ──
-                if (com.music.spotui.radio.SiriusXmProxyClient.enabled) {
+                // ── 3b. SiriusXM Banner & Hub (Favorites + Recents, right before Audiobooks) ──
+                if (com.music.spotui.radio.SiriusXmProxyClient.enabled || com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds.isNotEmpty()) {
                     item(key = "hub:siriusxm") {
                         val sxmSavedIds = com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds
                         val sxmRecents = com.music.spotui.radio.SiriusXmProxyClient.recentPlayedMs
                         val sxmAll = com.music.spotui.radio.SiriusXmProxyClient.channels
                         val sxmPreview = remember(sxmAll, sxmSavedIds, sxmRecents) {
-                            val favs = sxmAll.filter { it.id in sxmSavedIds }
+                            val favs = com.music.spotui.radio.SiriusXmProxyClient.allSavedStations()
                             val recent = sxmAll
                                 .filter { it.id !in sxmSavedIds && (sxmRecents[it.id] ?: 0L) > 0L }
                                 .sortedByDescending { sxmRecents[it.id] ?: 0L }

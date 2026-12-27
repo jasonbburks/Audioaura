@@ -257,7 +257,7 @@ class EpisodeListQueueTest {
         assertEquals("episode:ep2", EpisodeListQueue.currentPlan()?.current()?.url)
     }
 
-    @Test fun audiobookAtStartIndexDoesNotPlayDifferentEpisode() {
+    @Test fun audiobookAtStartIndexQueuesBookChaptersExcludingPodcasts() {
         val started = mutableListOf<String>()
         EpisodeListQueue.playStarter = { arg, _ -> started += arg }
 
@@ -269,8 +269,13 @@ class EpisodeListQueueTest {
             startIndex = 0,
             contextName = "Mixed",
         )
-        assertTrue(started.isEmpty())
-        assertFalse(EpisodeListQueue.active)
+        assertEquals(listOf("chapter:ch10"), started)
+        assertTrue(EpisodeListQueue.active)
+        assertEquals(1, EpisodeListQueue.currentPlan()?.items()?.size)
+        assertEquals("spotify:chapter:ch10", EpisodeListQueue.currentPlan()?.current()?.url)
+
+        EpisodeListQueue.clear()
+        started.clear()
 
         EpisodeListQueue.start(
             episodes = listOf(bookChapter, ep),
@@ -278,6 +283,50 @@ class EpisodeListQueueTest {
             contextName = "Mixed",
         )
         assertEquals(listOf("episode:ep1"), started)
+        assertTrue(EpisodeListQueue.active)
         assertEquals(1, EpisodeListQueue.currentPlan()?.items()?.size)
+        assertEquals("episode:ep1", EpisodeListQueue.currentPlan()?.current()?.url)
+    }
+
+    @Test fun audiobookChapterUriResolutionAndQueueingWork() {
+        val ch1 = SongsModel(id = 1, title = "Chapter 1", album = "Book Title", singer = "Author", coverUri = "", url = "chapter:ch1", showId = "audiobook:book123")
+        val ch2 = SongsModel(id = 2, title = "Chapter 2", album = "Book Title", singer = "Author", coverUri = "", url = "spotify:chapter:ch2", showId = "audiobook:book123")
+        val ch3 = SongsModel(id = 3, title = "Chapter 3", album = "Book Title", singer = "Author", coverUri = "", url = "spotify:chapter:ch3", showId = "audiobook:book123")
+
+        val chapters = listOf(ch1, ch2, ch3)
+
+        assertEquals("spotify:chapter:ch1", EpisodeListQueue.spotifyUriOf(ch1))
+        assertEquals("chapter:ch1", EpisodeListQueue.playArgOf(ch1))
+
+        assertEquals("spotify:chapter:ch2", EpisodeListQueue.spotifyUriOf(ch2))
+        assertEquals("chapter:ch2", EpisodeListQueue.playArgOf(ch2))
+
+        assertEquals("spotify:chapter:ch3", EpisodeListQueue.spotifyUriOf(ch3))
+        assertEquals("chapter:ch3", EpisodeListQueue.playArgOf(ch3))
+
+        val started = mutableListOf<String>()
+        EpisodeListQueue.playStarter = { arg, _ -> started += arg }
+
+        EpisodeListQueue.start(
+            episodes = chapters,
+            startIndex = 0,
+            contextName = "Book Title",
+            contextUri = "spotify:audiobook:book123",
+        )
+
+        assertTrue(EpisodeListQueue.active)
+        assertEquals(listOf("chapter:ch1"), started)
+        assertEquals("chapter:ch1", EpisodeListQueue.currentPlan()?.current()?.url)
+        assertEquals(listOf("spotify:chapter:ch2", "spotify:chapter:ch3"), EpisodeListQueue.currentPlan()?.upcoming()?.map { EpisodeListQueue.spotifyUriOf(it) })
+
+        // Advancing moves to Chapter 2 inside the audiobook context
+        assertTrue(EpisodeListQueue.step(forward = true))
+        assertEquals("chapter:ch2", started.last())
+        assertEquals("spotify:chapter:ch2", EpisodeListQueue.currentPlan()?.current()?.url)
+
+        // Advancing again moves to Chapter 3
+        assertTrue(EpisodeListQueue.step(forward = true))
+        assertEquals("chapter:ch3", started.last())
+        assertEquals("spotify:chapter:ch3", EpisodeListQueue.currentPlan()?.current()?.url)
     }
 }
