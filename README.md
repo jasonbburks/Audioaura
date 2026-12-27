@@ -53,14 +53,14 @@
 ## Download & Setup
 
 <!-- RELEASE_LINKS_START -->
-### Direct APK Downloads (Latest Release: `v1.5.10`)
+### Direct APK Downloads (Latest Release: `v1.5.11`)
 
 | Architecture | Description | Direct Download |
 | :--- | :--- | :--- |
-| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-1.5.10-arm64.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.10/Potify-1.5.10-arm64.apk) |
-| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-1.5.10-arm32.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.10/Potify-1.5.10-arm32.apk) |
-| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-1.5.10-universal.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.10/Potify-1.5.10-universal.apk) |
-| **Android TV** | TV build | [`Potify-1.5.10-TV.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.10/Potify-1.5.10-TV.apk) |
+| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-1.5.11-arm64.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.11/Potify-1.5.11-arm64.apk) |
+| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-1.5.11-arm32.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.11/Potify-1.5.11-arm32.apk) |
+| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-1.5.11-universal.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.11/Potify-1.5.11-universal.apk) |
+| **Android TV** | TV build | [`Potify-1.5.11-TV.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.11/Potify-1.5.11-TV.apk) |
 <!-- RELEASE_LINKS_END -->
 
 ### Latest Development Builds (`main`, unwrapped `.apk`)
