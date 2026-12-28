@@ -191,13 +191,18 @@ object SiriusXmArtResolver {
         )
         val candidates = SiriusXmProxyClient.highResArtworkCandidates(rawArtUrl, baseUrl)
         var best: ResolvedArt? = cached
+        var gotDirectBitmap = false
 
         for (candidate in candidates) {
+            val isProxyCandidate = candidate.contains("/icon?url=", ignoreCase = true)
+            // Once a direct host returns a valid image (e.g., _t.jpg after _xl/_l 404), skip redundant proxy calls.
+            if (isProxyCandidate && gotDirectBitmap) continue
             val bmp = fetchBitmap(candidate) ?: continue
             if (bmp.width < MIN_VALID_PX || bmp.height < MIN_VALID_PX) {
                 bmp.recycle()
                 continue
             }
+            if (!isProxyCandidate) gotDirectBitmap = true
             val unwrappedCandidate = SiriusXmProxyClient.sanitizeLogoUrl(
                 SiriusXmProxyClient.unwrapProxiedIconUrl(candidate),
             )
@@ -278,8 +283,14 @@ object SiriusXmArtResolver {
             memoryCache.put(key, ResolvedArt(url = url, bitmap = bmp, tier = tier))
             runCatching {
                 val out = diskFile(context, key)
-                FileOutputStream(out).use { fos ->
+                val tmp = File(out.parentFile, "${out.name}.${Thread.currentThread().id}.tmp")
+                FileOutputStream(tmp).use { fos ->
                     bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
+                    fos.flush()
+                }
+                if (!tmp.renameTo(out)) {
+                    out.delete()
+                    if (!tmp.renameTo(out)) tmp.delete()
                 }
             }
         }

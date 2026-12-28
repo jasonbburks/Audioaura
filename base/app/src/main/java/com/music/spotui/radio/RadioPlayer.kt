@@ -323,7 +323,8 @@ object RadioPlayer {
         }
         // Strictly isolate SiriusXM playback: always HLS M3U8, never touches radio-browser.info.
         if (station.isSiriusXm) {
-            if (!RadioBrowserApi.playable(station.streamUrl)) {
+            val normalizedStreamUrl = SiriusXmProxyClient.normalizeStreamUrl(station.streamUrl)
+            if (!RadioBrowserApi.playable(normalizedStreamUrl)) {
                 android.util.Log.e(
                     SiriusXmProxyClient.SYNC_LOG_TAG,
                     "Invalid SiriusXM stream URL for '${station.name}': '${station.streamUrl}'",
@@ -332,7 +333,7 @@ object RadioPlayer {
                 streamErrorMessage.value = "Invalid SiriusXM stream URL"
                 return
             }
-            val sxmStation = station.copy(hls = true, codec = "HLS", source = RadioSource.SIRIUSXM)
+            val sxmStation = station.copy(streamUrl = normalizedStreamUrl, hls = true, codec = "HLS", source = RadioSource.SIRIUSXM)
             val sxmChannelId = siriusXmChannelIdOf(sxmStation)
             val headerName = siriusXmContextHeader(sxmStation)
             val expectedMediaId = stableId(sxmStation).toString()

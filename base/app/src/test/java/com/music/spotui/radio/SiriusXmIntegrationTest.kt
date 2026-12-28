@@ -479,4 +479,43 @@ class SiriusXmIntegrationTest {
         assertFalse(com.music.spotui.ui.components.shouldApplyBackdropBlur(640, 640, blurRequested = false, lowPower = false))
         assertTrue(com.music.spotui.ui.components.shouldApplyBackdropBlur(640, 640, blurRequested = true, lowPower = false))
     }
+
+    @Test
+    fun resolveAndNormalizeStreamUrlAvoidsLegacyChannelM3u8Route() {
+        val base = "https://siriusxm-perl-proxy-ou2u.onrender.com"
+        val channelWithoutStream = SiriusXmProxyClient.SiriusXmStation(
+            id = "siriushits1",
+            name = "SiriusXM Hits 1",
+            channelNumber = 2,
+            streamUrl = "",
+        )
+        assertEquals("$base/siriushits1.m3u8", SiriusXmProxyClient.resolveStreamUrl(channelWithoutStream, base))
+
+        // Previously saved favorites/cache entries with /channel/<id>.m3u8 rewrite to /<id>.m3u8.
+        assertEquals(
+            "$base/9400.m3u8",
+            SiriusXmProxyClient.normalizeStreamUrl("$base/channel/9400.m3u8", base),
+        )
+        assertEquals(
+            "$base/siriushits1.m3u8?token=abc",
+            SiriusXmProxyClient.normalizeStreamUrl("/channel/siriushits1.m3u8?token=abc", base),
+        )
+        // Custom proxy host passed explicitly also normalizes cleanly.
+        assertEquals(
+            "https://custom-proxy.example.com/firstwave.m3u8",
+            SiriusXmProxyClient.normalizeStreamUrl(
+                "https://custom-proxy.example.com/channel/firstwave.m3u8",
+                "https://custom-proxy.example.com",
+            ),
+        )
+        // Non-m3u8 metadata endpoint and non-proxy URLs are left untouched.
+        assertEquals(
+            "$base/channel/siriushits1",
+            SiriusXmProxyClient.normalizeStreamUrl("$base/channel/siriushits1", base),
+        )
+        assertEquals(
+            "https://other-host.example.com/channel/radio.m3u8",
+            SiriusXmProxyClient.normalizeStreamUrl("https://other-host.example.com/channel/radio.m3u8", base),
+        )
+    }
 }

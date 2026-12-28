@@ -92,7 +92,7 @@ fun RadioStationCover(
             if (!localOverride.isNullOrBlank()) {
                 runCatching {
                     Glide.with(context).asBitmap().load(Uri.parse(localOverride)).submit().get()
-                }.getOrNull()?.let { return@withContext it }
+                }.getOrNull()?.let(::ownedSoftwareCopy)?.let { return@withContext it }
             }
             // 2. Try station favicon (proxied through /icon?url=... and fallback to direct HTTPS for SiriusXM).
             val candidateUrl = if (station.isSiriusXm) {
@@ -126,7 +126,7 @@ fun RadioStationCover(
                         android.util.Log.e("RadioStationCover", "Glide failed loading SiriusXM artwork for '${station.name}' (URL: $url): ${err.message}", err)
                     }
                 }
-                val rawBmp = (fetchedResult.getOrNull() as? BitmapDrawable)?.bitmap
+                val rawBmp = ownedSoftwareCopy((fetchedResult.getOrNull() as? BitmapDrawable)?.bitmap)
                 if (rawBmp != null &&
                     !RadioCoverMetadataParser.shouldUseGeneratedCover(
                         favicon = url,
@@ -303,4 +303,13 @@ fun CustomizeRadioCoverSheet(
             }
         }
     }
+}
+
+/**
+ * Returns an owned, non-pooled software copy of [src] so Compose never draws a bitmap that
+ * Glide later recycles or rejects on a software canvas (hardware bitmaps).
+ */
+private fun ownedSoftwareCopy(src: Bitmap?): Bitmap? {
+    if (src == null || src.isRecycled) return null
+    return runCatching { src.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
 }

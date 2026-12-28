@@ -45,6 +45,58 @@ import java.util.concurrent.ConcurrentHashMap
  * player heard. The account's player keeps its own queue, so next/previous/shuffle/repeat are its
  * own while it plays.
  */
+internal data class ResolvedPlayContext(
+    val isAudiobookChapter: Boolean,
+    val chapterParent: String?,
+    val contextUri: String?,
+)
+
+/**
+ * Resolves playback context for [SongPlayer.playSong].
+ * Only audiobook chapters bind to a parent `spotify:audiobook:<id>` context; podcast episodes also
+ * populate [SongsModel.showId], so reading `showId` unconditionally sent podcasts as audiobooks (HTTP 403).
+ */
+internal fun resolvePlayContext(
+    song: String,
+    itemUri: String,
+    contextUri: String?,
+    alone: Boolean,
+    matchedSong: SongsModel?,
+    registry: Map<String, String> = emptyMap(),
+): ResolvedPlayContext {
+    val songBare = song.substringAfterLast(':')
+    val isAudiobookChapter = song.startsWith("chapter:") ||
+        song.startsWith("spotify:chapter:") ||
+        contextUri?.startsWith("spotify:audiobook:") == true ||
+        registry[song]?.startsWith("spotify:audiobook:") == true ||
+        registry[itemUri]?.startsWith("spotify:audiobook:") == true ||
+        registry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+        registry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+        registry[songBare]?.startsWith("spotify:audiobook:") == true ||
+        matchedSong?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
+    val rawBookId = if (isAudiobookChapter) {
+        contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: registry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: registry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: registry["chapter:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: registry["episode:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: registry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: matchedSong?.showId?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val chapterParent = rawBookId?.let {
+        val clean = it.substringAfterLast(':').trim()
+        clean.takeIf { id -> id.isNotBlank() }?.let { id -> "spotify:audiobook:$id" }
+    }
+    val ctx = when {
+        chapterParent != null -> chapterParent
+        alone -> null
+        else -> contextUri?.takeIf { it.isNotBlank() }
+    }
+    return ResolvedPlayContext(isAudiobookChapter, chapterParent, ctx)
+}
+
 object SongPlayer {
     private const val SPOTIFY_TRACK_PREFIX = "spotify:track:"
     private const val PENDING_MS = 6000L
@@ -1827,33 +1879,18 @@ object SongPlayer {
         // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
         // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
         val songBare = song.substringAfterLast(':')
-        val isAudiobookChapter = song.startsWith("chapter:") ||
-            song.startsWith("spotify:chapter:") ||
-            contextUri?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry[song]?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry[itemUri]?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry[songBare]?.startsWith("spotify:audiobook:") == true ||
-            songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
-        val rawBookId = contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: contextRegistry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: contextRegistry["chapter:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: contextRegistry["episode:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: contextRegistry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.showId?.takeIf { it.isNotBlank() }
-        val chapterParent = rawBookId?.let {
-            val clean = it.substringAfterLast(':').trim()
-            clean.takeIf { id -> id.isNotBlank() }?.let { id -> "spotify:audiobook:$id" }
-        }
-        val ctx = when {
-            chapterParent != null -> chapterParent
-            alone -> null
-            else -> contextUri?.takeIf { it.isNotBlank() }
-        }
+        val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
+        val resolvedPlayCtx = resolvePlayContext(
+            song = song,
+            itemUri = itemUri,
+            contextUri = contextUri,
+            alone = alone,
+            matchedSong = matchedSong,
+        )
+        val isAudiobookChapter = resolvedPlayCtx.isAudiobookChapter
+        val chapterParent = resolvedPlayCtx.chapterParent
+        val ctx = resolvedPlayCtx.contextUri
         if (isAudiobookChapter) {
-            val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
             if (matchedSong != null) {
                 registerChapterMeta(itemUri, matchedSong.playable, matchedSong.unplayableReason)
             }

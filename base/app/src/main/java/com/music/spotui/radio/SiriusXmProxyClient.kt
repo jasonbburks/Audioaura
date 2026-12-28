@@ -298,7 +298,7 @@ object SiriusXmProxyClient {
                     name = row.title.ifBlank { "SXM $id" },
                     channelNumber = num,
                     logoUrl = unwrapProxiedIconUrl(row.coverUrl),
-                    streamUrl = row.streamUrl,
+                    streamUrl = normalizeStreamUrl(row.streamUrl),
                     normalizedCategory = ChannelCategory.ALL,
                     isFavoriteRemote = true,
                 )
@@ -657,15 +657,33 @@ object SiriusXmProxyClient {
         return out
     }
 
-    fun resolveStreamUrl(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): String {
-        val raw = channel.streamUrl.trim()
-        val base = baseUrl.trim().trimEnd('/')
-        return when {
+    /**
+     * Normalizes a SiriusXM HLS stream URL so legacy `<proxy>/channel/<id>.m3u8` URLs
+     * (which return HTTP 500 on `siriusxm-perl-proxy`) rewrite to `<proxy>/<id>.m3u8`.
+     */
+    internal fun normalizeStreamUrl(rawUrl: String, baseUrl: String = activeProxyUrl()): String {
+        val raw = rawUrl.trim()
+        if (raw.isBlank()) return ""
+        val base = normalizeProxyUrl(baseUrl)
+        val resolved = when {
             raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
             raw.startsWith("/") -> "$base$raw"
-            raw.isNotBlank() -> "$base/$raw"
-            else -> "$base/channel/${URLEncoder.encode(channel.id, "UTF-8")}.m3u8"
+            else -> "$base/$raw"
         }
+        val matchesProxy = resolved.startsWith(base, ignoreCase = true) || isSiriusXmProxyUrl(resolved)
+        if (!matchesProxy) return resolved
+        return LEGACY_CHANNEL_M3U8_REGEX.replace(resolved, "/$1")
+    }
+
+    private val LEGACY_CHANNEL_M3U8_REGEX = Regex("""/channel/([^/?#]+\.m3u8(?:[?#].*)?)$""", RegexOption.IGNORE_CASE)
+
+    fun resolveStreamUrl(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): String {
+        val raw = channel.streamUrl.trim()
+        val base = normalizeProxyUrl(baseUrl)
+        if (raw.isBlank()) {
+            return "$base/${URLEncoder.encode(channel.id, "UTF-8")}.m3u8"
+        }
+        return normalizeStreamUrl(raw, base)
     }
 
     fun toRadioStation(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): RadioStation {
@@ -964,7 +982,7 @@ object SiriusXmProxyClient {
         category = c.category,
         genre = c.category,
         logoUrl = c.logoUrl,
-        streamUrl = c.streamUrl,
+        streamUrl = normalizeStreamUrl(c.streamUrl),
         nowPlaying = c.nowPlaying,
         description = c.description,
         normalizedCategory = classifyCategory(c.category.ifBlank { c.name }),
