@@ -161,11 +161,14 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
         val song = items.getOrNull(index) ?: return
         if (audiobook && !song.playable) {
             val reason = song.unplayableReason.takeIf { it.isNotBlank() }
-            if (app.myspoti.spotify.RefusalDetail.isPaymentOrHoursRestriction(reason)) {
-                val base = context.getString(R.string.play_refused_audiobook_payment)
-                val msg = if (app.myspoti.engine.BuildConfig.DEBUG) "$base\nSpotify Audiobook Error: ${reason ?: "payment_required"}" else base
-                android.util.Log.w("ShowScreen", "Blocked unplayable audiobook chapter ${song.url}: restrictions.reason=$reason")
-                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+            if (app.myspoti.spotify.RefusalDetail.isPaymentOrHoursRestriction(reason) || reason == "payment_required" || reason == "hours_exhausted") {
+                android.util.Log.w("ShowScreen", "Blocked unplayable audiobook chapter ${song.url}: restrictions.reason=$reason — showing free alternatives")
+                android.widget.Toast.makeText(
+                    context,
+                    "Spotify requires purchased audiobook hours for this title. Opening free public domain streams...",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                showAlternatives = true
                 return
             }
             val nextPlayable = ((index + 1) until items.size).firstOrNull { items[it].playable }

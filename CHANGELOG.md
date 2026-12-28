@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.24
+
+- **Spotify Audiobook Alternatives Auto-Trigger**: Automatically surfaces the **"Find Free Stream"** alternatives sheet (LibriVox, Internet Archive, Lit2Go) when tapping an unplayable or hours-restricted Spotify audiobook chapter, giving users a seamless 1-tap option to listen for free.
+- **Android Auto New Episodes Auto-Play & Wi-Fi/Cellular Hand-Off Recovery**: Preserved full Android Auto 4-tab layout, index 0 **"Play"** auto-play action, and millisecond-accurate Wi-Fi ↔ cellular hand-off position recovery.
+
 ## 1.5.23
 
 - **Android Auto New Episodes Auto-Play & Wi-Fi/Cellular Hand-Off Position Lock**:
