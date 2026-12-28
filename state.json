@@ -475,6 +475,11 @@
       "name": "Potify-Debug-TV.apk",
       "tag": "nightly"
     },
+    "961200662": {
+      "count": 0,
+      "name": "Potify-Debug-universal.apk",
+      "tag": "nightly"
+    },
     "961247229": {
       "count": 2,
       "name": "Potify-1.5.22-arm64.apk",
@@ -511,7 +516,7 @@
       "tag": "v1.5.23"
     },
     "961283157": {
-      "count": 0,
+      "count": 2,
       "name": "Potify-1.5.23-arm64.apk",
       "tag": "v1.5.23"
     }
