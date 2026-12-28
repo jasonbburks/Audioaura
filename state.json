@@ -340,26 +340,6 @@
       "name": "Potify-1.5.14-TV.apk",
       "tag": "v1.5.14"
     },
-    "959986174": {
-      "count": 0,
-      "name": "Potify-1.5.16-universal.apk",
-      "tag": "v1.5.16"
-    },
-    "959986176": {
-      "count": 0,
-      "name": "Potify-1.5.16-arm64.apk",
-      "tag": "v1.5.16"
-    },
-    "959986177": {
-      "count": 0,
-      "name": "Potify-1.5.16-arm32.apk",
-      "tag": "v1.5.16"
-    },
-    "959986180": {
-      "count": 0,
-      "name": "Potify-1.5.16-TV.apk",
-      "tag": "v1.5.16"
-    },
     "959991443": {
       "count": 0,
       "name": "Potify-Debug-arm32.apk",
@@ -379,6 +359,26 @@
       "count": 0,
       "name": "Potify-Debug-arm64.apk",
       "tag": "nightly"
+    },
+    "960052416": {
+      "count": 0,
+      "name": "Potify-1.5.16-TV.apk",
+      "tag": "v1.5.16"
+    },
+    "960052424": {
+      "count": 0,
+      "name": "Potify-1.5.16-arm32.apk",
+      "tag": "v1.5.16"
+    },
+    "960052425": {
+      "count": 0,
+      "name": "Potify-1.5.16-arm64.apk",
+      "tag": "v1.5.16"
+    },
+    "960052427": {
+      "count": 0,
+      "name": "Potify-1.5.16-universal.apk",
+      "tag": "v1.5.16"
     }
   },
   "retired": {
