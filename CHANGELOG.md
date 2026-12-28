@@ -2,6 +2,12 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.16
+
+- **Automix Camelot Key Matching, AI Audiobook Recaps & Playback Analytics**: Integrated Camelot wheel harmonic key matching for DJ transitions, expanded AI Audiobook recap synthesis and chapter context handling, and added comprehensive playback analytics tracking across playback sessions.
+- **SiriusXM HTTP DataSource & Proxy Resilience**: Extended `sxmHttpFactory` connection timeouts (45s connect, 60s read) with `Cache-Control: no-cache, no-store` headers to reliably handle Render free-tier proxy cold starts without manifest or segment stall.
+- **Station Art & Playback Context Resolution**: Updated SiriusXM station artwork resolution, channel cover rendering, and added expanded test coverage in `PlayContextResolutionTest` and `SiriusXmIntegrationTest`.
+
 ## 1.5.15
 
 - **Spotify Audiobook Refusal Diagnostics & Chapter Recovery**: Fixed malformed `spotify:audiobook:spotify:show:<id>` parent context URIs in `SongPlayer.kt` (using `substringAfterLast(':')`), updated `SpotifyPlayer.handleChapterRefusal(...)` to retry refused `spotify:chapter:<id>` URIs as `spotify:episode:<id>` inside the parent audiobook context, expanded `RefusalDetail` payment/hours detection (`audiobook_not_purchased`, `no_audiobook_hours`, `not_entitled`, `upsell`, `subscriber_only`, and Premium-gated `hours_exhausted`), and surfaced compact `(status / reason)` diagnostics on release chapter `PLAYBACK_TEMPORARY` toasts. Expanded `PlaybackFollowUpTest`.
