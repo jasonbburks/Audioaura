@@ -159,37 +159,6 @@ fun ShowScreen(navController: NavController, showId: String, showName: String = 
 
     fun playAt(index: Int, positionMs: Long? = null) {
         val song = items.getOrNull(index) ?: return
-        if (audiobook && !song.playable) {
-            val reason = song.unplayableReason.takeIf { it.isNotBlank() }
-            if (app.myspoti.spotify.RefusalDetail.isPaymentOrHoursRestriction(reason) || reason == "payment_required" || reason == "hours_exhausted") {
-                android.util.Log.w("ShowScreen", "Blocked unplayable audiobook chapter ${song.url}: restrictions.reason=$reason — showing free alternatives")
-                android.widget.Toast.makeText(
-                    context,
-                    "Spotify requires purchased audiobook hours for this title. Opening free public domain streams...",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-                showAlternatives = true
-                return
-            }
-            val nextPlayable = ((index + 1) until items.size).firstOrNull { items[it].playable }
-            if (nextPlayable != null) {
-                android.widget.Toast.makeText(
-                    context,
-                    context.getString(R.string.play_refused_chapter_skipped),
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-                val next = items[nextPlayable]
-                vm.updateQueue(items)
-                SongPlayer.playSong(next.url, context, contextUri = resolvedContextUri, positionMs = 0L, songs = items)
-                vm.updateSongState(next.coverUri, next.title, next.singer, true, next.id, nextPlayable, next.album)
-            } else {
-                val base = if (reason != null) context.getString(R.string.play_refused_chapter_unavailable_reason, reason)
-                else context.getString(R.string.play_refused_chapter_unavailable)
-                val msg = if (app.myspoti.engine.BuildConfig.DEBUG && reason != null) "$base\nSpotify Audiobook Error: $reason" else base
-                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
-            }
-            return
-        }
         vm.updateQueue(items)
         SongPlayer.playSong(song.url, context, contextUri = resolvedContextUri, positionMs = positionMs, songs = items)
         vm.updateSongState(song.coverUri, song.title, song.singer, true, song.id, index, song.album)

@@ -94,6 +94,27 @@ object RadioPlayer {
         }
     }
 
+    @Volatile var fallbackSxmDelayMs: Long = 25_000L
+    @Volatile var hasTimedId3Metadata: Boolean = false
+
+    fun applyTimedMetadata(station: RadioStation, title: String, artist: String) {
+        val channelId = siriusXmChannelIdOf(station)
+        val np = YouTubeLiveStations.LiveNowPlaying(
+            title = title,
+            artist = artist,
+            rawSubtitle = "$artist - $title",
+            album = station.name,
+            artUrl = station.favicon,
+        )
+        hasTimedId3Metadata = true
+        liveNowPlaying.value = np
+        com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
+        android.util.Log.d(
+            "SxmSync",
+            "SxmSync APPLIED Timed ID3 MediaMetadata: activeChannelId='$channelId', title='$title', artist='$artist', timestamp=${System.currentTimeMillis()}",
+        )
+    }
+
     /** Polls `GET <proxy>/nowplaying/<channelId>` immediately on start and every 15s while playing. */
     private fun startSiriusXmMetadataPolling(station: RadioStation, requestId: Int) {
         val channelId = siriusXmChannelIdOf(station)
@@ -110,6 +131,7 @@ object RadioPlayer {
         )
         metadataPollJob?.cancel()
         liveNowPlaying.value = null
+        hasTimedId3Metadata = false
         metadataPollJob = scope.launch {
             var lastApplied: YouTubeLiveStations.LiveNowPlaying? = null
             while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
@@ -122,14 +144,23 @@ object RadioPlayer {
                     break
                 }
                 if (parsed != null && (parsed != liveNowPlaying.value || parsed != lastApplied)) {
-                    withContext(Dispatchers.Main) {
-                        if (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                    val liveOffset = LocalPlayer.currentLiveOffset()
+                    val appliedDelayMs = if (liveOffset > 0L) liveOffset else fallbackSxmDelayMs
+                    android.util.Log.d(
+                        "SxmSync",
+                        "SxmSync QUEUED: activeChannelId='$channelId', currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, queuedTrack='${parsed.artist} - ${parsed.title}'",
+                    )
+                    if (!hasTimedId3Metadata && appliedDelayMs > 0L) {
+                        delay(appliedDelayMs)
+                    }
+                    if (playRequest == requestId && started?.stationUuid == station.stationUuid && !hasTimedId3Metadata) {
+                        withContext(Dispatchers.Main) {
                             liveNowPlaying.value = parsed
                             lastApplied = parsed
                             com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
                             android.util.Log.d(
-                                SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                                "Applied live metadata to player/UI/MediaSession: title='${parsed.title}' artist='${parsed.artist}' album='${parsed.album}' art='${parsed.artUrl}'",
+                                "SxmSync",
+                                "SxmSync APPLIED MediaMetadata: activeChannelId='$channelId', currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, appliedTrack='${parsed.artist} - ${parsed.title}', timestamp=${System.currentTimeMillis()}",
                             )
                         }
                     }

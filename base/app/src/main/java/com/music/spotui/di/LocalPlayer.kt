@@ -2398,6 +2398,8 @@ object LocalPlayer {
         publish()
     }
 
+    fun currentLiveOffset(): Long = exo?.let { if (it.isCurrentMediaItemLive) it.currentLiveOffset else 0L } ?: 0L
+
     /**
      * No song after the current one (it ended, or Next): its song radio plays, now or when it
      * comes, or Spotify goes on when it had none. False: the queue just ends (see AudioRoute.continues).

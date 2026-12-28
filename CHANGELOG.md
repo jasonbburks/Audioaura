@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.25
+
+- **Spotify Audiobook Entitlement Fix**: Removed pre-flight REST API restriction blocks (`isPlayable = false` / `restrictions.reason`), allowing play commands for Spotify audiobooks to issue directly to Spotify Connect / Web Player session where paid user hours are validated.
+- **SiriusXM Tunable Delay Queue (`SxmSync`)**: Added tunable `fallbackSxmDelayMs` (defaulting to 25s) for `/nowplaying/` metadata polling when `player.currentLiveOffset` is 0L, ensuring polled track titles & artists delay until the audio segment plays on airwaves.
+
 ## 1.5.24
 
 - **Spotify Audiobook Alternatives Auto-Trigger**: Automatically surfaces the **"Find Free Stream"** alternatives sheet (LibriVox, Internet Archive, Lit2Go) when tapping an unplayable or hours-restricted Spotify audiobook chapter, giving users a seamless 1-tap option to listen for free.

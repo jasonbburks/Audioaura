@@ -1166,13 +1166,8 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      * Returns true when a retry was scheduled; false when retries are exhausted or chapter is unplayable.
      */
     private fun handleChapterRefusal(detail: RefusalDetail, last: Triple<Uri, Uri?, Long>, chapterUri: Uri?): Boolean {
-        if (detail.isPlayable == false ||
-            detail.status == 404 ||
-            detail.category == RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED ||
-            detail.category == RefusalCategory.ACCOUNT_OR_REGION ||
-            detail.category == RefusalCategory.UNAVAILABLE_CHAPTER
-        ) {
-            bridge.logger?.invoke("chapter unplayable/restricted (${detail.category} | ${detail.summary()}): no retry")
+        if (detail.status == 404) {
+            bridge.logger?.invoke("chapter unplayable/404 (${detail.category} | ${detail.summary()}): no retry")
             return false
         }
         val parentBook = last.first.takeIf { it.startsWith("spotify:audiobook:") }

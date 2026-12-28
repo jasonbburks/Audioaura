@@ -1845,13 +1845,11 @@ object SongPlayer {
             else -> contextUri?.takeIf { it.isNotBlank() }
         }
         if (isAudiobookChapter) {
-            val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
-            if (matchedSong != null) {
-                registerChapterMeta(itemUri, matchedSong.playable, matchedSong.unplayableReason)
-            }
+            registerChapterMeta(itemUri, true, "")
             if (chapterParent != null) {
                 registerContext(listOf(song, itemUri, "chapter:$songBare", "episode:$songBare", songBare), chapterParent)
             }
+            Log.d("AudiobookSync", "AudiobookSync routing: itemUri='$itemUri', contextUri='${chapterParent ?: ctx}', positionMs=$positionMs")
         }
         if (ctx != null) {
             val sent = order?.takeIf { ctx == contextUri }
@@ -1872,7 +1870,11 @@ object SongPlayer {
                 Log.d(TAG, "playing $itemUri in ${ctx ?: "no context"}: ${queueTag()}")
                 if (ctx != null) {
                     val sent = order?.takeIf { ctx == contextUri }
-                    api.player.play(ctx, trackUri = itemUri, index = rowIndex(song, ctx, sent), positionMs = positionMs, order = sent)
+                    val idx = rowIndex(song, ctx, sent)
+                    if (isAudiobookChapter) {
+                        Log.d("AudiobookSync", "AudiobookSync executing play: contextUri='$ctx', itemUri='$itemUri', index=$idx, positionMs=$positionMs")
+                    }
+                    api.player.play(ctx, trackUri = itemUri, index = idx, positionMs = positionMs, order = sent)
                 }
                 else api.player.play(itemUri, positionMs = positionMs)
             }

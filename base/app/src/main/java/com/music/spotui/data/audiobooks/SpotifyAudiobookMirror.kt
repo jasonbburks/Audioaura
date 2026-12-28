@@ -244,23 +244,13 @@ object SpotifyAudiobookMirror {
         val rawId = cleanBookId(book.id)
         val targetChapter = book.chapters.getOrNull(startChapterIndex.coerceIn(0, book.chapters.lastIndex))
         val chapterUri = targetChapter?.streamUrl?.takeIf { !it.startsWith("spotify:audiobook:") }.orEmpty()
-        val preflightReason = targetChapter?.restrictionReason?.takeIf { it.isNotBlank() }
-            ?: book.restrictionReason?.takeIf { it.isNotBlank() }
-        if ((!book.playable || targetChapter?.playable == false) && RefusalDetail.isPaymentOrHoursRestriction(preflightReason)) {
-            Log.w(TAG, "Blocked Spotify audiobook $rawId chapter=$chapterUri: restrictions.reason=$preflightReason")
-            val base = context.getString(R.string.play_refused_audiobook_payment)
-            val msg = if (BuildConfig.DEBUG) "$base\nSpotify Audiobook Error: ${preflightReason ?: "payment_required"}" else base
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-            return
-        }
-
         // Step 1: Cleanly pause local ExoPlayer playback
         LocalPlayer.pause()
 
         // Step 2: Issue play command to Spotify Connect / Web API
         scope.launch {
             val contextUri = "spotify:audiobook:$rawId"
-            val result = sendSpotifyPlayCommand(contextUri, chapterUri.ifBlank { null }, startPositionMs, preflightReason)
+            val result = sendSpotifyPlayCommand(contextUri, chapterUri.ifBlank { null }, startPositionMs, null)
 
             if (!result.success) {
                 val reasonLabel = result.restrictionReason?.takeIf { it.isNotBlank() }
