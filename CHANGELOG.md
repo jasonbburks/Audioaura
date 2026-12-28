@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.21
+
+- **SiriusXM Complete Sync & Resilience Overhaul (Tasks 1, 2, 3)**:
+  - **Task 1 (Live Edge Audio Sync)**: Attached `LiveConfiguration` (`targetOffsetMs = 15_000L`, `minOffsetMs = 5_000L`, `maxOffsetMs = 30_000L`) to all SiriusXM media items, invoked `seekToDefaultPosition()` on stream start and unpause/resume, and injected `Cache-Control: no-cache` headers on `.m3u8` playlist requests.
+  - **Task 2 (Audio & Metadata Synchronization)**: Added in-stream HLS timed ID3/EMSG metadata listener (`onMediaMetadataChanged`), buffered `/nowplaying/` updates by `player.currentLiveOffset` when ID3 is absent, and logged under tag `SxmSync`.
+  - **Task 3 (Crash & Warning Triangle Prevention)**: Offloaded `/nowplaying/` network requests to `Dispatchers.IO`, ignored `CancellationException` cleanly during rapid channel switches, guarded nullable `MediaMetadata` fields, and returned styled vector fallback PNGs in `ArtworkProvider` (never a `!` triangle).
+
 ## 1.5.20
 
 - **SiriusXM Live Edge Audio & Metadata Matching**: Fixed the 10-minute audio lag by explicitly marking SiriusXM streams with `APPLICATION_M3U8` MIME type and snapping playback to the live edge (`dur - 3000L`) on `STATE_READY`, guaranteeing that live audio matches the `/nowplaying/` live song title and artist.

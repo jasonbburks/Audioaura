@@ -441,6 +441,24 @@ object LocalPlayer {
                 mixPaused()
             } else mixPaused()
             if (playWhenReady && CastPlayback.active) { p.pause(); CastPlayback.play() }
+            if (playWhenReady && current()?.isRadio == true) {
+                runCatching { p.seekToDefaultPosition() }
+            }
+        }
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            val station = com.music.spotui.radio.RadioPlayer.current() ?: return
+            val id3Title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+            val id3Artist = mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() }
+            val channelId = com.music.spotui.radio.RadioPlayer.siriusXmChannelIdOf(station)
+            val liveOffset = if (p.isCurrentMediaItemLive) p.currentLiveOffset else 0L
+            if (id3Title != null || id3Artist != null) {
+                com.music.spotui.radio.RadioPlayer.hasTimedId3Metadata = true
+                android.util.Log.d(
+                    "SxmSync",
+                    "SxmSync timed ID3 metadata: activeChannelId='$channelId', currentLiveOffset=$liveOffset, title='${id3Title.orEmpty()}', artist='${id3Artist.orEmpty()}'",
+                )
+                com.music.spotui.radio.RadioPlayer.applyTimedMetadata(station, id3Title.orEmpty(), id3Artist.orEmpty())
+            }
         }
         // Moves the player makes by itself (not a seek, not a song's end): logged, so a song
         // jumping elsewhere shows where it went and why.
@@ -837,6 +855,7 @@ object LocalPlayer {
         if (took >= 50) log("setMediaItems: ${order.size} songs in $took ms")
         tune(p)
         p.prepare()
+        if (isStation) runCatching { p.seekToDefaultPosition() }
         if (shuffle && !whole) setShuffle(true)
         if (!paused) {
             p.playWhenReady = true
@@ -2391,6 +2410,8 @@ object LocalPlayer {
         publish()
     }
 
+    fun currentLiveOffset(): Long = exo?.let { if (it.isCurrentMediaItemLive) it.currentLiveOffset else 0L } ?: 0L
+
     private fun radioAllowed(id: String) = com.music.spotui.extensions.AudioRoute.continues(continues, id,
         repeatAll = repeat == LocalRepeat.ALL, autoplay = com.music.spotui.data.preferences.AutoplayPref.on)
 
@@ -2441,14 +2462,16 @@ object LocalPlayer {
     }
 
     private fun item(t: LocalTrack): MediaItem {
-        val effectiveMime = t.mimeType ?: when {
+        val isSxm = t.isRadio && (t.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8 || com.music.spotui.radio.SiriusXmProxyClient.isSiriusXmProxyUrl(t.uri.toString()))
+        val effectiveMime = if (isSxm) androidx.media3.common.MimeTypes.APPLICATION_M3U8 else (t.mimeType ?: when {
             t.isRadio && com.music.spotui.radio.RadioBrowserApi.looksHls(t.uri.toString()) ->
                 androidx.media3.common.MimeTypes.APPLICATION_M3U8
             else -> null
-        }
+        })
         val isLiveAdaptive = t.isRadio && (
             effectiveMime == androidx.media3.common.MimeTypes.APPLICATION_M3U8 ||
-                effectiveMime == androidx.media3.common.MimeTypes.APPLICATION_MPD
+                effectiveMime == androidx.media3.common.MimeTypes.APPLICATION_MPD ||
+                isSxm
             )
         val builder = MediaItem.Builder()
             .setUri(t.uri)
@@ -2456,21 +2479,19 @@ object LocalPlayer {
             .setMimeType(effectiveMime)
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle(t.title)
-                    .setArtist(t.artist)
-                    .setAlbumTitle(t.album)
+                    .setTitle(t.title.orEmpty())
+                    .setArtist(t.artist.orEmpty())
+                    .setAlbumTitle(t.album.orEmpty())
                     .setArtworkUri(android.net.Uri.parse(app.myspoti.host.android.Covers.large(t.artUri.toString())))
                     .setDurationMs(t.durationMs.takeIf { it > 0 })
                     .build(),
             )
-        if (isLiveAdaptive) {
+        if (isSxm || isLiveAdaptive) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(5_000L)
-                    .setMinOffsetMs(2_000L)
+                    .setTargetOffsetMs(15_000L)
+                    .setMinOffsetMs(5_000L)
                     .setMaxOffsetMs(30_000L)
-                    .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
                     .build(),
             )
         }
