@@ -300,26 +300,6 @@
       "name": "Potify-1.5.12-arm64.apk",
       "tag": "v1.5.12"
     },
-    "955374374": {
-      "count": 1,
-      "name": "Potify-Debug-arm64.apk",
-      "tag": "nightly"
-    },
-    "955374375": {
-      "count": 1,
-      "name": "Potify-Debug-TV.apk",
-      "tag": "nightly"
-    },
-    "955374379": {
-      "count": 1,
-      "name": "Potify-Debug-arm32.apk",
-      "tag": "nightly"
-    },
-    "955374389": {
-      "count": 0,
-      "name": "Potify-Debug-universal.apk",
-      "tag": "nightly"
-    },
     "955399269": {
       "count": 1,
       "name": "Potify-1.5.13-arm32.apk",
@@ -339,6 +319,26 @@
       "count": 0,
       "name": "Potify-1.5.13-universal.apk",
       "tag": "v1.5.13"
+    },
+    "955575338": {
+      "count": 0,
+      "name": "Potify-Debug-arm32.apk",
+      "tag": "nightly"
+    },
+    "955575339": {
+      "count": 0,
+      "name": "Potify-Debug-TV.apk",
+      "tag": "nightly"
+    },
+    "955575340": {
+      "count": 0,
+      "name": "Potify-Debug-arm64.apk",
+      "tag": "nightly"
+    },
+    "955575341": {
+      "count": 0,
+      "name": "Potify-Debug-universal.apk",
+      "tag": "nightly"
     }
   },
   "retired": {
@@ -391,6 +391,9 @@
     "949928628": 1,
     "953968595": 1,
     "953968597": 1,
-    "953968598": 1
+    "953968598": 1,
+    "955374374": 1,
+    "955374375": 1,
+    "955374379": 1
   }
 }
