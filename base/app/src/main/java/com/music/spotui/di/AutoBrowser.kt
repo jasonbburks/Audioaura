@@ -348,7 +348,23 @@ object AutoBrowser {
     private suspend fun newEpisodesItems(context: Context, group: String? = "New Episodes", grid: Boolean = true): List<MediaItem> {
         val episodes = Graph.api.getNewEpisodes().take(MAX_ITEMS)
         if (episodes.isNotEmpty()) newEpisodesCache = episodes
-        return episodes.mapIndexed { idx, ep -> newEpisodeItem(idx, ep, group = group, grid = grid) }
+        val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
+        else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
+        val playAllItem = MediaItem.Builder()
+            .setMediaId("new_episodes_play_all")
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("Play")
+                    .setSubtitle("Auto-play all new episodes")
+                    .setArtworkUri(ArtworkProvider.uriForFallback("newep", "PLAY"))
+                    .setIsBrowsable(false)
+                    .setIsPlayable(true)
+                    .setExtras(hints(style, group))
+                    .build(),
+            )
+            .build()
+        val items = episodes.mapIndexed { idx, ep -> newEpisodeItem(idx, ep, group = group, grid = grid) }
+        return listOf(playAllItem) + items
     }
 
     private fun newEpisodeItem(index: Int, ep: SongsModel, group: String? = "New Episodes", grid: Boolean = true): MediaItem {
@@ -783,6 +799,23 @@ object AutoBrowser {
         when (parts[0]) {
             "rad" -> parts.getOrNull(1)?.let { uuid ->
                 findRadioStation(uuid)?.let { st -> onMain { RadioPlayer.play(st) } }
+            }
+            "new_episodes_play_all" -> {
+                scope.launch {
+                    val eps = newEpisodesCache.ifEmpty {
+                        runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { newEpisodesCache = it }
+                    }
+                    if (eps.isEmpty()) return@launch
+                    val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
+                    onMain {
+                        EpisodeListQueue.start(
+                            episodes = eps,
+                            startIndex = 0,
+                            contextName = ctxTitle,
+                            contextUri = EpisodeListQueue.NEW_EPISODES_CONTEXT_URI,
+                        )
+                    }
+                }
             }
             "newep_play" -> {
                 val idx = parts.getOrNull(1)?.toIntOrNull() ?: 0

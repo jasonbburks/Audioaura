@@ -302,7 +302,13 @@ object SiriusXmProxyClient {
                     isFavoriteRemote = true,
                 )
             }
-        return fromCache + missingFromCache
+        return (fromCache + missingFromCache)
+            .distinctBy { it.id }
+            .sortedWith(
+                compareBy<SiriusXmStation> { if (it.channelNumber > 0) 0 else 1 }
+                    .thenBy { it.channelNumber }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
+            )
     }
 
     /** Looks up a SiriusXM [RadioStation] by `sxm-<id>` UUID across cache and saved bookmarks. */

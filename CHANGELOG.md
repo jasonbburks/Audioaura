@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.22
+
+- **Rock-Solid v1.5.14 SiriusXM Base + New Episodes Play All & Channel-Sorted Favorites**: Restored the complete v1.5.14 SiriusXM audio/artwork pipeline to eliminate all crash vectors and memory pressure, while adding a dedicated **"Play" Action** at index 0 of Android Auto **New Episodes** for sequential auto-play, and categorizing/sorting SiriusXM library favorites strictly by channel number.
+
 ## 1.5.14
 
 - **Real DJ-Style AutoMix Upgrades**: Unlocked all 6 Orpheon `MixIdea` switches (`Bass handover`, `Clear vocals`, `Echo tail`, `Fades on the beat`, `Style by energy`, `Gentle tempo`) in regular Potify builds, added a one-tap **Apply Club DJ Preset** button (keeping consecutive album tracks gapless), respected the user's Crossfade slider on Spotify when AutoMix is enabled, added `tickCrossfade` skip logging, and added an inline note explaining dual-deck local/extension routing vs. Spotify Web Player sequential fade.
