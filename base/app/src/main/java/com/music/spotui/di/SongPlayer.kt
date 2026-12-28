@@ -1810,24 +1810,30 @@ object SongPlayer {
         cancelBurst()
         cancelPendingToggle()
         val trackId = if (spoken) song.substringAfterLast(':') else spotifyTrackIdForPlayback(song) ?: return
-        val itemUri = when {
-            song.startsWith("spotify:") -> song
-            song.startsWith("episode:") || song.startsWith("chapter:") -> "spotify:$song"
-            spoken -> "spotify:episode:$trackId"
-            else -> SPOTIFY_TRACK_PREFIX + trackId
-        }
-        // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
-        // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
         val songBare = song.substringAfterLast(':')
         val isAudiobookChapter = song.startsWith("chapter:") ||
             song.startsWith("spotify:chapter:") ||
             contextUri?.startsWith("spotify:audiobook:") == true ||
             contextRegistry[song]?.startsWith("spotify:audiobook:") == true ||
-            contextRegistry[itemUri]?.startsWith("spotify:audiobook:") == true ||
             contextRegistry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
             contextRegistry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
             contextRegistry[songBare]?.startsWith("spotify:audiobook:") == true ||
-            songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
+            songs?.firstOrNull { it.url == song || "spotify:${it.url}" == song || it.id.toString() == songBare }?.let {
+                com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it)
+            } == true
+
+        val itemUri = when {
+            song.startsWith("spotify:chapter:") || (song.startsWith("spotify:") && isAudiobookChapter) ->
+                "spotify:chapter:$songBare"
+            song.startsWith("spotify:") -> song
+            song.startsWith("chapter:") -> "spotify:chapter:$songBare"
+            song.startsWith("episode:") -> if (isAudiobookChapter) "spotify:chapter:$songBare" else "spotify:$song"
+            isAudiobookChapter -> "spotify:chapter:$trackId"
+            spoken -> "spotify:episode:$trackId"
+            else -> SPOTIFY_TRACK_PREFIX + trackId
+        }
+        // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
+        // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
         val rawBookId = contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
             ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
             ?: contextRegistry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }

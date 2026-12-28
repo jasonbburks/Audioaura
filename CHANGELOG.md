@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.26
+
+- **Spotify Audiobook `spotify:chapter:` URI Formatting Fix**: Fixed Spotify playback refusal (`status=403 errorMessage="command_rejected"`) by formatting audiobook chapter item URIs as `spotify:chapter:<id>` instead of defaulting to `spotify:episode:<id>`. Paid Spotify audiobooks now play immediately via Spotify Web Player / Connect session using the user's paid listening hours.
+
 ## 1.5.25
 
 - **Spotify Audiobook Entitlement Fix**: Removed pre-flight REST API restriction blocks (`isPlayable = false` / `restrictions.reason`), allowing play commands for Spotify audiobooks to issue directly to Spotify Connect / Web Player session where paid user hours are validated.
