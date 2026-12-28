@@ -491,6 +491,25 @@ object SiriusXmProxyClient {
         }
     }
 
+    fun highResArtworkCandidates(rawUrl: String): List<String> {
+        if (rawUrl.isBlank()) return emptyList()
+        val httpsUrl = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
+        val candidates = mutableListOf<String>()
+        if (httpsUrl.contains("_t.jpg", ignoreCase = true)) {
+            candidates += httpsUrl.replace("_t.jpg", "_xl.jpg", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.jpg", "_l.jpg", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.jpg", ".jpg", ignoreCase = true)
+        } else if (httpsUrl.contains("_t.png", ignoreCase = true)) {
+            candidates += httpsUrl.replace("_t.png", "_xl.png", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.png", "_l.png", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.png", ".png", ignoreCase = true)
+        }
+        if (!candidates.contains(httpsUrl)) {
+            candidates += httpsUrl
+        }
+        return candidates
+    }
+
     /**
      * Parses a `/nowplaying/<channelId>` JSON payload:
      * `{"title":"Day Tripper","artist":"The Beatles","album":"Yesterday...and Today","channelId":"...","artUrl":"http://..."}`.

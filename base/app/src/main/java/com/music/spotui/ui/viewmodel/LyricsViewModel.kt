@@ -147,12 +147,17 @@ class LyricsViewModel constructor() : ViewModel() {
         }
     }
 
+    private var activeFetchJob: kotlinx.coroutines.Job? = null
+    private var earlyCollectJob: kotlinx.coroutines.Job? = null
+
     fun load(track: LyricsApi.Track, force: Boolean = false) {
         val key = track.key
         if (!force && loadedKey == key && _state.value !is State.NotFound) return
         loadedKey = key
         stopSelecting()
         _triedNothing.value = null
+        activeFetchJob?.cancel()
+        earlyCollectJob?.cancel()
         if (force) LyricsApi.forget(track)
         // Already resolved (prefetched while the track started): no loading flash. Found while an
         // extension had not answered: shown, and asked again (its answer replaces them).
@@ -177,7 +182,8 @@ class LyricsViewModel constructor() : ViewModel() {
                 }
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        earlyCollectJob = earlyJob
+        activeFetchJob = viewModelScope.launch(Dispatchers.IO) {
             // The cache holds the latest: romanizations that came while this answer was on its way.
             val lyrics = LyricsApi.fetch(track)?.let { LyricsApi.cached(track) ?: it }
             earlyJob.cancel()

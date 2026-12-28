@@ -84,12 +84,25 @@ fun NowPlayingBackdrop(
                 animationSpec = tween(durationMillis = if (lowPower) 220 else 520),
                 label = "now_playing_artwork_backdrop",
             ) { model ->
-                if (model.isNotBlank()) {
+                val isTiny = model.contains("_t.jpg", ignoreCase = true) ||
+                    model.contains("_t.png", ignoreCase = true) ||
+                    model.contains("icon?url=", ignoreCase = true)
+                if (model.isNotBlank() && !isTiny) {
                     GlideImage(
                         model = model,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = imageMod,
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(Color(0xFF1F2937), Color(0xFF0B1120)),
+                                ),
+                            ),
                     )
                 }
             }

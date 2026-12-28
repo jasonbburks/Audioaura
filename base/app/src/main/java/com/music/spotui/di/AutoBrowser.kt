@@ -1313,14 +1313,18 @@ class ArtworkProvider : android.content.ContentProvider() {
         }
         // 3. Allowlisted HTTPS CDN image cached via Glide, with styled fallback on error/timeout.
         val rawUrl = uri.getQueryParameter("u").orEmpty()
-        val url = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
         val fbKind = uri.getQueryParameter("k").orEmpty().ifBlank { "music" }
         val fbLabel = uri.getQueryParameter("l").orEmpty()
-        if (url.isBlank() || !allowed(url)) return openFallbackPng(ctx, fbKind, fbLabel)
-        val file = runCatching {
-            com.bumptech.glide.Glide.with(ctx).asFile().load(url).submit()
-                .get(10, java.util.concurrent.TimeUnit.SECONDS)
-        }.getOrNull()
+        val candidates = com.music.spotui.radio.SiriusXmProxyClient.highResArtworkCandidates(rawUrl)
+        var file: java.io.File? = null
+        for (candidate in candidates) {
+            if (!allowed(candidate)) continue
+            file = runCatching {
+                com.bumptech.glide.Glide.with(ctx).asFile().load(candidate).submit()
+                    .get(8, java.util.concurrent.TimeUnit.SECONDS)
+            }.getOrNull()
+            if (file != null && file.isFile && file.length() > 0L) break
+        }
         return if (file != null && file.isFile) {
             android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
         } else {

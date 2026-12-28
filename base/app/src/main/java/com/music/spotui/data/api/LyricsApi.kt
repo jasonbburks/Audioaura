@@ -1487,7 +1487,7 @@ object LyricsApi {
                 if (code != 200) {
                     Log.d("LyricsApi", "HTTP $code for $spec")
                     if (provider == null) health.skipped()
-                    else if (code >= 500 || code == 429 || code == 408) health.failed(provider)
+                    else if (code >= 500 || code in setOf(401, 403, 404, 429, 408, 530)) health.failed(provider)
                     else health.answered(provider)
                     return null
                 }

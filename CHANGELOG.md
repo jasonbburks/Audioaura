@@ -2,6 +2,12 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.27
+
+- **SiriusXM Per-Channel Lag Queue (`SxmNowPlaying`)**: Polling coroutines are dispatched off-thread on `Dispatchers.IO` with `req` generation IDs and deduplicated updates.
+- **SiriusXM High-Res Artwork Upgrade**: `ArtworkProvider` fetches high-resolution URL variants (`_xl.jpg`, `_l.jpg`) before falling back to channel monograms or vector fallbacks.
+- **LyricsApi Circuit-Breaker**: Added 401, 403, 530, and TLS failure cooldowns to prevent hammering failing lyrics servers, with clean cancellation on track switch.
+
 ## 1.5.26
 
 - **Spotify Audiobook `spotify:chapter:` URI Formatting Fix**: Fixed Spotify playback refusal (`status=403 errorMessage="command_rejected"`) by formatting audiobook chapter item URIs as `spotify:chapter:<id>` instead of defaulting to `spotify:episode:<id>`. Paid Spotify audiobooks now play immediately via Spotify Web Player / Connect session using the user's paid listening hours.
