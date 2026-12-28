@@ -1272,15 +1272,7 @@ class ArtworkProvider : android.content.ContentProvider() {
         val fbLabel = uri.getQueryParameter("l").orEmpty()
         val channelIconUrl = uri.getQueryParameter("ch").orEmpty()
         if (url.isBlank() || !allowed(url)) return openFallbackPng(ctx, fbKind, fbLabel)
-        if (fbKind.equals("siriusxm", ignoreCase = true) || com.music.spotui.radio.SiriusXmArtResolver.isSiriusXmArtUrl(url)) {
-            val sxmFile = com.music.spotui.radio.SiriusXmArtResolver.resolveToDiskFile(
-                context = ctx,
-                rawArtUrl = url,
-                channelIconUrl = channelIconUrl,
-            )
-            if (sxmFile != null && sxmFile.isFile && sxmFile.length() > 0L) {
-                return android.os.ParcelFileDescriptor.open(sxmFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
-            }
+        if (fbKind.equals("siriusxm", ignoreCase = true)) {
             return openFallbackPng(ctx, "siriusxm", fbLabel)
         }
         val file = runCatching {

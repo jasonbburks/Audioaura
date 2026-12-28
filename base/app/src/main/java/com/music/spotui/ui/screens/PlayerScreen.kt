@@ -168,30 +168,6 @@ fun PlayerScreen(navController: NavController) {
     val radioActive = com.music.spotui.radio.RadioPlayer.isActive()
     val lyricsVm = viewModel<com.music.spotui.ui.viewmodel.LyricsViewModel>()
     val sxmLyricsResetToken = SongPlayer.lyricsResetToken.value
-    val activeSxmForArt = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-    val activeSxmRawArt = activeSxmForArt?.let {
-        com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
-            com.music.spotui.radio.RadioPlayer.stableId(it),
-        )?.artUrl?.takeIf { u -> u.isNotBlank() }
-    }
-    var activeSxmResolvedArt by remember(activeSxmForArt?.stationUuid, activeSxmRawArt) {
-        mutableStateOf(
-            if (activeSxmForArt != null && activeSxmRawArt != null) {
-                com.music.spotui.radio.SiriusXmArtResolver.getCached(context, activeSxmRawArt, activeSxmForArt.favicon)
-            } else null,
-        )
-    }
-    LaunchedEffect(activeSxmForArt?.stationUuid, activeSxmRawArt) {
-        if (activeSxmForArt != null && !activeSxmRawArt.isNullOrBlank()) {
-            activeSxmResolvedArt = com.music.spotui.radio.SiriusXmArtResolver.resolve(
-                context = context,
-                rawArtUrl = activeSxmRawArt,
-                channelIconUrl = activeSxmForArt.favicon,
-            )
-        } else {
-            activeSxmResolvedArt = null
-        }
-    }
     LaunchedEffect(radioActive, sxmLyricsResetToken) {
         if (radioActive || sxmLyricsResetToken > 0) {
             if (radioActive) {
@@ -582,8 +558,7 @@ fun PlayerScreen(navController: NavController) {
             isCarConnected = carConnected,
         )
         com.music.spotui.ui.components.NowPlayingBackdrop(
-            coverUri = if (activeSxmForArt != null) (activeSxmResolvedArt?.url ?: activeSxmRawArt ?: songCoverUri) else songCoverUri,
-            backdropBitmap = if (activeSxmForArt != null) activeSxmResolvedArt?.bitmap else null,
+            coverUri = songCoverUri,
             fallbackTintColor = backdropColor,
             scrimTopAlpha = 0.42f,
             scrimMidAlpha = 0.56f,
@@ -884,19 +859,7 @@ fun PlayerScreen(navController: NavController) {
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
                                 val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-                                val sxmLiveBmp = if (activeSxmStation != null && page == 1) activeSxmResolvedArt?.bitmap else null
-                                val sxmLiveArt = if (activeSxmStation != null && page == 1) (activeSxmResolvedArt?.url ?: activeSxmRawArt) else null
-                                val sxmImageBitmap = if (activeSxmStation != null && page == 1 && sxmLiveBmp != null && !sxmLiveBmp.isRecycled) {
-                                    runCatching { sxmLiveBmp.asImageBitmap() }.getOrNull()
-                                } else null
-                                if (sxmImageBitmap != null) {
-                                    androidx.compose.foundation.Image(
-                                        bitmap = sxmImageBitmap,
-                                        contentDescription = "",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else if (activeSxmStation != null && page == 1 && sxmLiveArt == null) {
+                                if (activeSxmStation != null && page == 1) {
                                     com.music.spotui.radio.ui.RadioStationCover(
                                         station = activeSxmStation,
                                         compact = false,
@@ -905,7 +868,7 @@ fun PlayerScreen(navController: NavController) {
                                 } else {
                                     GlideImage(
                                         modifier = Modifier.fillMaxSize(),
-                                        model = if (activeSxmStation != null && page == 1 && sxmLiveArt != null) sxmLiveArt else animFrame.second,
+                                        model = animFrame.second,
                                         contentScale = ContentScale.Crop,
                                         contentDescription = "",
                                     )
@@ -1408,25 +1371,7 @@ private fun ImmersiveStrip(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val sxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-            val sxmLiveArt = sxmStation?.let {
-                com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
-                    com.music.spotui.radio.RadioPlayer.stableId(it),
-                )?.artUrl?.takeIf { u -> u.isNotBlank() }
-            }
-            val stripContext = androidx.compose.ui.platform.LocalContext.current
-            val sxmStripBmp = remember(sxmStation?.stationUuid, sxmLiveArt) {
-                if (sxmStation != null && !sxmLiveArt.isNullOrBlank()) {
-                    com.music.spotui.radio.SiriusXmArtResolver.getCached(stripContext, sxmLiveArt, sxmStation.favicon)?.bitmap
-                } else null
-            }
-            if (sxmStation != null && sxmStripBmp != null && !sxmStripBmp.isRecycled) {
-                androidx.compose.foundation.Image(
-                    bitmap = sxmStripBmp.asImageBitmap(),
-                    contentDescription = "",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
-                )
-            } else if (sxmStation != null && sxmLiveArt == null) {
+            if (sxmStation != null) {
                 com.music.spotui.radio.ui.RadioStationCover(
                     station = sxmStation,
                     compact = true,
@@ -1434,7 +1379,7 @@ private fun ImmersiveStrip(
                 )
             } else {
                 GlideImage(
-                    model = sxmLiveArt ?: coverUri,
+                    model = coverUri,
                     contentDescription = "",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),

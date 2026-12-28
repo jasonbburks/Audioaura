@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.19
+
+- **Streamlined SiriusXM Pipeline (v1.5.14 Revert + Features)**: Completely reverted to the rock-solid v1.5.14 artwork pipeline using static station logos/monograms (zero dynamic per-track album art network requests or bitmap memory allocations), while retaining **Live Song Title & Artist updates** from `/nowplaying/`, **Live Edge Audio Sync** (no 3–5 min audio lag), and **Channel-Number Categorized Favorites** in Your Library.
+
 ## 1.5.18
 
 - **SiriusXM Library Favorites Categorized by Channel Number**: SiriusXM favorites in Your Library, SiriusXmScreen, Search, and Android Auto are now strictly categorized and sorted by channel number (Ch. 1, Ch. 2, Ch. 18, Ch. 36... followed A–Z by unnumbered channels).

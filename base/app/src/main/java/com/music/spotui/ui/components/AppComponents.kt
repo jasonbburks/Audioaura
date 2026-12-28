@@ -393,33 +393,8 @@ fun MiniPlayer() {
                             com.music.spotui.radio.RadioPlayer.stableId(it),
                         )?.artUrl?.takeIf { u -> u.isNotBlank() }
                     }
-                    val miniCtx = androidx.compose.ui.platform.LocalContext.current
-                    var miniSxmArt by remember(miniSxmStation?.stationUuid, miniSxmLiveArt) {
-                        mutableStateOf(
-                            if (miniSxmStation != null && !miniSxmLiveArt.isNullOrBlank()) {
-                                com.music.spotui.radio.SiriusXmArtResolver.getCached(miniCtx, miniSxmLiveArt, miniSxmStation.favicon)
-                            } else null,
-                        )
-                    }
-                    LaunchedEffect(miniSxmStation?.stationUuid, miniSxmLiveArt) {
-                        if (miniSxmStation != null && !miniSxmLiveArt.isNullOrBlank() && miniSxmArt?.bitmap == null) {
-                            miniSxmArt = com.music.spotui.radio.SiriusXmArtResolver.resolve(
-                                context = miniCtx,
-                                rawArtUrl = miniSxmLiveArt,
-                                channelIconUrl = miniSxmStation.favicon,
-                            )
-                        }
-                    }
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
-                        val miniBmp = miniSxmArt?.bitmap
-                        if (miniSxmStation != null && page == 1 && miniBmp != null && !miniBmp.isRecycled) {
-                            androidx.compose.foundation.Image(
-                                bitmap = miniBmp.asImageBitmap(),
-                                contentDescription = "",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(40.dp),
-                            )
-                        } else if (miniSxmStation != null && page == 1 && miniSxmLiveArt == null) {
+                        if (miniSxmStation != null && page == 1) {
                             com.music.spotui.radio.ui.RadioStationCover(
                                 station = miniSxmStation,
                                 compact = true,
@@ -428,7 +403,7 @@ fun MiniPlayer() {
                         } else {
                             GlideImage(
                                 modifier = Modifier.size(40.dp),
-                                model = if (miniSxmStation != null && page == 1 && miniSxmLiveArt != null) (miniSxmArt?.url ?: miniSxmLiveArt) else m.cover,
+                                model = m.cover,
                                 contentScale = ContentScale.Crop,
                                 failure = placeholder(R.drawable.placeholder),
                                 loading = placeholder(R.drawable.placeholder),

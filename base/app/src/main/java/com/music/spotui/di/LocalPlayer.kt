@@ -90,8 +90,9 @@ object LocalPlayer {
             if (headers.isEmpty()) spec
             else spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
         }
-        // SiriusXM proxy runs on Render free-tier (slow cold starts): match SiriusXmProxyClient timeouts
-        // and bypass HTTP/CDN caches so channel switches never pull stale manifests or segments.
+        val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(plainHttpFactory)
+            .setAllowChunklessPreparation(true)
+            .setLoadErrorHandlingPolicy(NoAudioNotRetried)
         val sxmHttpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(45_000)
             .setReadTimeoutMs(60_000)
@@ -103,9 +104,6 @@ object LocalPlayer {
             headers["Expires"] = "0"
             spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
         }
-        val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(plainHttpFactory)
-            .setAllowChunklessPreparation(true)
-            .setLoadErrorHandlingPolicy(NoAudioNotRetried)
         val sxmHlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(sxmDataSourceFactory)
             .setAllowChunklessPreparation(false)
             .setLoadErrorHandlingPolicy(NoAudioNotRetried)
@@ -136,14 +134,14 @@ object LocalPlayer {
                 val uri = mediaItem.localConfiguration?.uri
                 val mime = mediaItem.localConfiguration?.mimeType
                 val isHttp = uri?.scheme.equals("http", ignoreCase = true) || uri?.scheme.equals("https", ignoreCase = true)
+                val isSxm = isHttp && com.music.spotui.radio.SiriusXmProxyClient.isSiriusXmProxyUrl(uri.toString())
                 val isHls = isHttp && (
                     mime == androidx.media3.common.MimeTypes.APPLICATION_M3U8 ||
                         com.music.spotui.radio.RadioBrowserApi.looksHls(uri.toString())
                     )
-                val isSxm = isHttp && com.music.spotui.radio.SiriusXmProxyClient.isSiriusXmProxyUrl(uri.toString())
                 val isDash = isHttp && mime == androidx.media3.common.MimeTypes.APPLICATION_MPD
                 return when {
-                    isHls && isSxm -> sxmHlsFactory.createMediaSource(mediaItem)
+                    isSxm -> sxmHlsFactory.createMediaSource(mediaItem)
                     isHls -> hlsFactory.createMediaSource(mediaItem)
                     isDash -> dashFactory.createMediaSource(mediaItem)
                     else -> defaultFactory.createMediaSource(mediaItem)
@@ -272,7 +270,6 @@ object LocalPlayer {
     @Volatile private var episodeSpeed: Float? = null
     @Volatile private var pauseAtChapterEnd = false
     @Volatile private var holdSkipSilenceNearEnd = false
-    @Volatile private var liveEdgeSynced = false
 
     val activeBookChapters = androidx.compose.runtime.mutableStateOf<List<com.music.spotui.data.audiobooks.OpenAudiobookChapter>>(emptyList())
 
@@ -380,22 +377,13 @@ object LocalPlayer {
                 if (current()?.isRadio == true) {
                     com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
                     com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = ""
-                    if (!liveEdgeSynced && !p.currentTimeline.isEmpty && p.isCurrentMediaItemLive) {
-                        liveEdgeSynced = true
-                        runCatching { p.seekToDefaultPosition() }
-                    }
                 }
             } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true) {
                 if (com.music.spotui.radio.RadioPlayer.streamStatus.value == com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE) {
                     com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.BUFFERING
                 }
-                val timeoutMs = if (com.music.spotui.radio.RadioPlayer.current()?.isSiriusXm == true) {
-                    SXM_BUFFER_TIMEOUT_MS
-                } else {
-                    RADIO_BUFFER_TIMEOUT_MS
-                }
                 handler.removeCallbacks(radioBufferWatchdog)
-                handler.postDelayed(radioBufferWatchdog, timeoutMs)
+                handler.postDelayed(radioBufferWatchdog, RADIO_BUFFER_TIMEOUT_MS)
             } else if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
                 handler.removeCallbacks(radioBufferWatchdog)
             }
@@ -453,9 +441,6 @@ object LocalPlayer {
                 mixPaused()
             } else mixPaused()
             if (playWhenReady && CastPlayback.active) { p.pause(); CastPlayback.play() }
-            if (playWhenReady && current()?.isRadio == true && !p.currentTimeline.isEmpty && p.isCurrentMediaItemLive) {
-                runCatching { p.seekToDefaultPosition() }
-            }
         }
         // Moves the player makes by itself (not a seek, not a song's end): logged, so a song
         // jumping elsewhere shows where it went and why.
@@ -486,17 +471,6 @@ object LocalPlayer {
         }
         override fun onPlaybackSuppressionReasonChanged(reason: Int) =
             log("suppressed: ${if (reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) "no" else "reason $reason"}")
-
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-            // SiriusXM live metadata comes exclusively from /nowplaying/<channelId>; ignore embedded HLS ID3/EMSG tags.
-            val sxmLaunch = com.music.spotui.radio.RadioPlayer.activeSiriusXmLaunch()
-            if (sxmLaunch != null && current()?.isRadio == true) {
-                android.util.Log.d(
-                    com.music.spotui.radio.SiriusXmProxyClient.SYNC_LOG_TAG,
-                    "Ignored ExoPlayer onMediaMetadataChanged on SiriusXM channelId='${sxmLaunch.channelId}' mediaId='${p.currentMediaItem?.mediaId}' (embeddedTitle='${mediaMetadata.title}' embeddedArtist='${mediaMetadata.artist}')",
-                )
-            }
-        }
 
         // The next song an extension streams is asked for as soon as this one starts: it then
         // starts at once instead of waiting for the extension when this one ends.
@@ -817,7 +791,6 @@ object LocalPlayer {
         forgetRadio(); this.continues = continues
         // A station is a queue of its own: no Spotify songs after it, and its reconnect tries start afresh.
         val isStation = list.singleOrNull()?.isRadio == true
-        if (isStation) liveEdgeSynced = false
         radioRetries = 0; handler.removeCallbacks(radioSteady)
         // Spotify's queued songs (the account's: maybe queued on another device or install) play first.
         val (all, fromSpotify) = if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
@@ -854,8 +827,6 @@ object LocalPlayer {
         applyRepeat(p)
         // Paused before it loads: a player left playing by a song before never starts this one.
         if (paused) p.pause()
-        // Flush any buffered audio segments from a previous live radio / SiriusXM channel immediately.
-        if (isStation) p.stop()
         // Timed (on the main thread, as Media3 wants): a long list's timeline is built here, the
         // hotspot of a 2.3.0 ANR (an audit asked for the measure before any change to it).
         val built = android.os.SystemClock.elapsedRealtime()
@@ -2495,11 +2466,11 @@ object LocalPlayer {
         if (isLiveAdaptive) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(15_000L)
-                    .setMinOffsetMs(5_000L)
+                    .setTargetOffsetMs(5_000L)
+                    .setMinOffsetMs(2_000L)
                     .setMaxOffsetMs(30_000L)
                     .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.05f)
+                    .setMaxPlaybackSpeed(1.03f)
                     .build(),
             )
         }
@@ -2648,18 +2619,12 @@ object LocalPlayer {
     private const val RADIO_TRIES = 5
     private const val RADIO_STEADY_MS = 30_000L
     private const val RADIO_BUFFER_TIMEOUT_MS = 15_000L
-    private const val SXM_BUFFER_TIMEOUT_MS = 45_000L
     private val radioSteady = Runnable { radioRetries = 0 }
     private val radioBufferWatchdog = Runnable {
         val p = exo ?: return@Runnable
         val t = current()?.takeIf { it.isRadio } ?: return@Runnable
         if (p.playbackState != Player.STATE_BUFFERING || !p.playWhenReady) return@Runnable
-        val timeoutSec = if (com.music.spotui.radio.RadioPlayer.current()?.isSiriusXm == true) {
-            SXM_BUFFER_TIMEOUT_MS / 1000
-        } else {
-            RADIO_BUFFER_TIMEOUT_MS / 1000
-        }
-        log("${t.title}: radio buffering timed out after ${timeoutSec}s")
+        log("${t.title}: radio buffering timed out after ${RADIO_BUFFER_TIMEOUT_MS / 1000}s")
         val ytStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isYouTubeLive }
         if (ytStation != null && com.music.spotui.radio.RadioPlayer.reResolveCurrent()) return@Runnable
         if (ytStation != null) {
@@ -2830,7 +2795,6 @@ object LocalPlayer {
         val own = player.currentMediaItem?.mediaMetadata?.title?.toString()
         return announced?.takeIf { it != own }
     }
-    fun activeMediaId(): String? = exo?.currentMediaItem?.mediaId
     fun current(): LocalTrack? = exo?.currentMediaItemIndex?.let { tracks.getOrNull(it) }
 
     /**

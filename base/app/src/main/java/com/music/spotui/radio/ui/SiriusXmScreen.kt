@@ -162,7 +162,7 @@ fun SiriusXmScreen(navController: NavController) {
             sort = sortOrder,
             favorites = savedIds,
             recents = recents,
-        ).distinctBy { it.id.ifBlank { it.stationUuid } }
+        )
     }
 
     val statusDotColor = when (wakeState) {
@@ -640,6 +640,7 @@ private fun SxmChannelGridCard(
                     .background(tone(0xFF161C29))
                     .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
             )
+            .pressable(0.96f) { SiriusXmProxyClient.play(channel) }
             .padding(8.dp),
     ) {
         Box(
@@ -647,8 +648,7 @@ private fun SxmChannelGridCard(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(artShape)
-                .border(1.dp, if (current) SxmBlue else Color.White.copy(alpha = 0.14f), artShape)
-                .pressable(0.96f) { SiriusXmProxyClient.play(channel) },
+                .border(1.dp, if (current) SxmBlue else Color.White.copy(alpha = 0.14f), artShape),
         ) {
             SxmChannelLogo(channel = channel, compact = false, modifier = Modifier.fillMaxSize())
             if (playing) {
@@ -680,11 +680,7 @@ private fun SxmChannelGridCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .pressable(0.98f) { SiriusXmProxyClient.play(channel) },
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = channel.name,
                     color = if (current) SxmBlue else AppText,
@@ -751,65 +747,59 @@ private fun SxmChannelRow(
                     .background(tone(0xFF161C29))
                     .border(1.dp, Color.White.copy(alpha = 0.08f), shape),
             )
+            .pressable(0.98f) { SiriusXmProxyClient.play(channel) }
             .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 5.dp else 8.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .pressable(0.98f) { SiriusXmProxyClient.play(channel) },
+                .size(artSize)
+                .clip(artShape)
+                .border(1.dp, if (current) SxmBlue else Color.White.copy(alpha = 0.14f), artShape),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(artSize)
-                    .clip(artShape)
-                    .border(1.dp, if (current) SxmBlue else Color.White.copy(alpha = 0.14f), artShape),
-            ) {
-                SxmChannelLogo(channel = channel, compact = compact, modifier = Modifier.fillMaxSize())
-                if (playing) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
-                    ) { PlayingBars(Modifier) }
-                }
+            SxmChannelLogo(channel = channel, compact = compact, modifier = Modifier.fillMaxSize())
+            if (playing) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
+                ) { PlayingBars(Modifier) }
             }
-            Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = channel.name,
-                        color = if (current) SxmBlue else AppText,
-                        fontSize = if (compact) 13.5.sp else 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    SourceBadgePill(
-                        source = SourceBadgeType.SIRIUSXM,
-                        fontSize = if (compact) 7.5.sp else 8.sp,
-                        paddingHorizontal = 5.dp,
-                        paddingVertical = 1.dp,
-                    )
-                }
-                val meta = listOfNotNull(
-                    channel.channelBadge.takeIf { it.isNotBlank() },
-                    channel.rawCategory.ifBlank { channel.normalizedCategory.label },
-                    channel.nowPlaying.takeIf { it.isNotBlank() && !compact },
-                ).joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
-                    Text(
-                        text = meta,
-                        color = AppMuted,
-                        fontSize = if (compact) 11.sp else 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        }
+        Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = channel.name,
+                    color = if (current) SxmBlue else AppText,
+                    fontSize = if (compact) 13.5.sp else 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                SourceBadgePill(
+                    source = SourceBadgeType.SIRIUSXM,
+                    fontSize = if (compact) 7.5.sp else 8.sp,
+                    paddingHorizontal = 5.dp,
+                    paddingVertical = 1.dp,
+                )
+            }
+            val meta = listOfNotNull(
+                channel.channelBadge.takeIf { it.isNotBlank() },
+                channel.rawCategory.ifBlank { channel.normalizedCategory.label },
+                channel.nowPlaying.takeIf { it.isNotBlank() && !compact },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
+                Text(
+                    text = meta,
+                    color = AppMuted,
+                    fontSize = if (compact) 11.sp else 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Row(

@@ -905,12 +905,7 @@ object SongPlayer {
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
         }
-        if (radioStation?.isSiriusXm == true) {
-            Log.d(
-                com.music.spotui.radio.SiriusXmProxyClient.SYNC_LOG_TAG,
-                "PlaybackService.update: channelId='${com.music.spotui.radio.RadioPlayer.activeSiriusXmLaunch()?.channelId}' mediaId='${LocalPlayer.activeMediaId()}' title='$title' artist='$artist' autoCover='$autoCover'",
-            )
-        }
+
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = if (ad) "spotify:ad" else _nowPlaying.value.uri,
             title = title,

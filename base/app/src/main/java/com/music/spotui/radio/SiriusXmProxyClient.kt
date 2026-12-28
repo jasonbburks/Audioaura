@@ -49,7 +49,6 @@ object SiriusXmProxyClient {
     const val SOURCE_TYPE = "SIRIUSXM"
     const val STATION_PREFIX = "sxm-"
     const val NOW_PLAYING_LOG_TAG = "SxmNowPlaying"
-    const val SYNC_LOG_TAG = "SxmSync"
 
     private const val CONNECT_TIMEOUT_SEC = 45L
     private const val READ_TIMEOUT_SEC = 60L
@@ -152,10 +151,10 @@ object SiriusXmProxyClient {
             p.edit().putInt(K_CACHE_VERSION, CURRENT_CACHE_VERSION).apply()
             channels = emptyList()
         } else if (cached.isNotEmpty()) {
-            channels = deduplicateChannels(cached.map { fromCached(it) })
+            channels = cached.map { fromCached(it) }
             if (wakeState == WakeState.IDLE) {
                 wakeState = WakeState.OFFLINE
-                wakeMessage = "Loaded ${channels.size} cached channels"
+                wakeMessage = "Loaded ${cached.size} cached channels"
             }
         }
         reloadSavedIds()
@@ -222,6 +221,15 @@ object SiriusXmProxyClient {
             trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
             else -> "https://$trimmed"
         }
+    }
+
+    fun isSiriusXmProxyUrl(url: String): Boolean {
+        if (url.isBlank()) return false
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host.orEmpty()
+        return host.endsWith("onrender.com", ignoreCase = true) ||
+            host.contains("siriusxm", ignoreCase = true) ||
+            url.contains("/channel/", ignoreCase = true)
     }
 
     fun reloadSavedIds() {
@@ -302,7 +310,7 @@ object SiriusXmProxyClient {
                     name = row.title.ifBlank { "SXM $id" },
                     channelNumber = num,
                     logoUrl = unwrapProxiedIconUrl(row.coverUrl),
-                    streamUrl = normalizeStreamUrl(row.streamUrl),
+                    streamUrl = row.streamUrl,
                     normalizedCategory = ChannelCategory.ALL,
                     isFavoriteRemote = true,
                 )
@@ -336,12 +344,8 @@ object SiriusXmProxyClient {
     }
 
     fun play(channel: SiriusXmChannel) {
-        runCatching {
-            recordPlayed(channel.id)
-            RadioPlayer.play(toRadioStation(channel, activeProxyUrl()))
-        }.onFailure { err ->
-            android.util.Log.e(SYNC_LOG_TAG, "Failed playing SiriusXM channel '${channel.name}' (${channel.id}): ${err.message}", err)
-        }
+        recordPlayed(channel.id)
+        RadioPlayer.play(toRadioStation(channel, activeProxyUrl()))
     }
 
     /**
@@ -442,31 +446,15 @@ object SiriusXmProxyClient {
             .build()
     }
 
-    fun normalizeChannelId(raw: String): String =
-        raw.trim().removePrefix(STATION_PREFIX).trim().lowercase(Locale.ROOT)
-
-    /**
-     * Returns `true` when [returnedChannelId] matches [expectedChannelId] (or is omitted by the proxy).
-     * Strictly returns `false` when the proxy reports a different non-blank `channelId` so stale or
-     * cross-channel responses never pollute the active player.
-     */
-    fun channelIdMatches(expectedChannelId: String, returnedChannelId: String): Boolean {
-        val ret = normalizeChannelId(returnedChannelId)
-        if (ret.isBlank()) return true
-        val exp = normalizeChannelId(expectedChannelId)
-        if (exp.isBlank()) return true
-        return ret == exp
-    }
-
     /**
      * Fetches live track metadata from `GET <baseUrl>/nowplaying/<channelId>`.
-     * Logs every step under Logcat tags `SxmNowPlaying` and `SxmSync` for end-to-end diagnostics.
-     * Rejects responses whose `channelId` does not match [expectedChannelId].
+     * Logs every step under Logcat tag `SxmNowPlaying` for end-to-end diagnostics.
+     * Returns `null` on timeout, network failure, or empty metadata so callers keep displaying
+     * the previous valid track or channel fallback without flickering.
      */
     suspend fun fetchNowPlaying(
         channelId: String,
         baseUrl: String = activeProxyUrl(),
-        expectedChannelId: String = channelId,
     ): YouTubeLiveStations.LiveNowPlaying? = withContext(Dispatchers.IO) {
         val cleanId = channelId.removePrefix(STATION_PREFIX).trim()
         if (cleanId.isBlank()) {
@@ -480,8 +468,6 @@ object SiriusXmProxyClient {
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("Cache-Control", "no-cache, no-store")
-            .header("Pragma", "no-cache")
             .build()
         try {
             nowPlayingHttp.newCall(req).execute().use { resp ->
@@ -506,10 +492,8 @@ object SiriusXmProxyClient {
                     )
                     return@use null
                 }
-                parseNowPlaying(rawBody, cleanBase, expectedChannelId = expectedChannelId)
+                parseNowPlaying(rawBody, cleanBase)
             }
-        } catch (e: java.util.concurrent.CancellationException) {
-            throw e
         } catch (e: Exception) {
             android.util.Log.e(
                 NOW_PLAYING_LOG_TAG,
@@ -523,14 +507,12 @@ object SiriusXmProxyClient {
     /**
      * Parses a `/nowplaying/<channelId>` JSON payload:
      * `{"title":"Day Tripper","artist":"The Beatles","album":"Yesterday...and Today","channelId":"...","artUrl":"http://..."}`.
-     * Rejects mismatched `channelId` payloads when [expectedChannelId] is provided.
-     * Upgrades/proxies [artUrl] through HTTPS `/icon?url=` via [proxiedIconUrl] so callers keep a
-     * stable HTTPS fallback while [highResArtworkCandidates] upgrades `_t.*` thumbnails to `_xl`/`_l`.
+     * Upgrades/proxies [artUrl] through HTTPS `/icon?url=` via [proxiedIconUrl] so Glide,
+     * `ArtworkProvider`, and `PlaybackService` load album art reliably across all surfaces.
      */
     internal fun parseNowPlaying(
         json: String,
         baseUrl: String = activeProxyUrl(),
-        expectedChannelId: String = "",
     ): YouTubeLiveStations.LiveNowPlaying? {
         if (json.isBlank()) {
             android.util.Log.w(NOW_PLAYING_LOG_TAG, "Parse skipped: blank JSON body")
@@ -551,13 +533,6 @@ object SiriusXmProxyClient {
         val album = obj.firstNonBlank("album")
         val respChannelId = obj.firstNonBlank("channelId", "channel_id", "id")
         val rawArt = obj.firstNonBlank("artUrl", "art_url", "artworkUrl", "artwork", "coverUrl", "image")
-        if (expectedChannelId.isNotBlank() && !channelIdMatches(expectedChannelId, respChannelId)) {
-            android.util.Log.w(
-                SYNC_LOG_TAG,
-                "REJECTED mismatched /nowplaying/ response: expected='$expectedChannelId' returned='$respChannelId' title='$title' artist='$artist'",
-            )
-            return null
-        }
         if (title.isBlank() && artist.isBlank()) {
             android.util.Log.w(
                 NOW_PLAYING_LOG_TAG,
@@ -570,14 +545,9 @@ object SiriusXmProxyClient {
             artist.takeIf { it.isNotBlank() },
             title.takeIf { it.isNotBlank() },
         ).joinToString(" - ")
-        val effectiveChannelId = respChannelId.ifBlank { expectedChannelId.removePrefix(STATION_PREFIX).trim() }
-        android.util.Log.d(
-            SYNC_LOG_TAG,
-            "Parsed /nowplaying/: requested='$expectedChannelId' returned='$respChannelId' title='$title' artist='$artist'",
-        )
         android.util.Log.d(
             NOW_PLAYING_LOG_TAG,
-            "Parsed OK: channelId='$effectiveChannelId' title='$title' artist='$artist' album='$album' rawArt='$rawArt' resolvedArt='$resolvedArt'",
+            "Parsed OK: channelId='$respChannelId' title='$title' artist='$artist' album='$album' rawArt='$rawArt' resolvedArt='$resolvedArt'",
         )
         return YouTubeLiveStations.LiveNowPlaying(
             title = title,
@@ -585,7 +555,6 @@ object SiriusXmProxyClient {
             rawSubtitle = subtitle,
             album = album,
             artUrl = resolvedArt,
-            channelId = effectiveChannelId,
         )
     }
 
@@ -671,33 +640,15 @@ object SiriusXmProxyClient {
         return out
     }
 
-    /**
-     * Normalizes a SiriusXM HLS stream URL so legacy `<proxy>/channel/<id>.m3u8` URLs
-     * (which return HTTP 500 on `siriusxm-perl-proxy`) rewrite to `<proxy>/<id>.m3u8`.
-     */
-    internal fun normalizeStreamUrl(rawUrl: String, baseUrl: String = activeProxyUrl()): String {
-        val raw = rawUrl.trim()
-        if (raw.isBlank()) return ""
-        val base = normalizeProxyUrl(baseUrl)
-        val resolved = when {
-            raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
-            raw.startsWith("/") -> "$base$raw"
-            else -> "$base/$raw"
-        }
-        val matchesProxy = resolved.startsWith(base, ignoreCase = true) || isSiriusXmProxyUrl(resolved)
-        if (!matchesProxy) return resolved
-        return LEGACY_CHANNEL_M3U8_REGEX.replace(resolved, "/$1")
-    }
-
-    private val LEGACY_CHANNEL_M3U8_REGEX = Regex("""/channel/([^/?#]+\.m3u8(?:[?#].*)?)$""", RegexOption.IGNORE_CASE)
-
     fun resolveStreamUrl(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): String {
         val raw = channel.streamUrl.trim()
-        val base = normalizeProxyUrl(baseUrl)
-        if (raw.isBlank()) {
-            return "$base/${URLEncoder.encode(channel.id, "UTF-8")}.m3u8"
+        val base = baseUrl.trim().trimEnd('/')
+        return when {
+            raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true) -> raw
+            raw.startsWith("/") -> "$base$raw"
+            raw.isNotBlank() -> "$base/$raw"
+            else -> "$base/channel/${URLEncoder.encode(channel.id, "UTF-8")}.m3u8"
         }
-        return normalizeStreamUrl(raw, base)
     }
 
     fun toRadioStation(channel: SiriusXmChannel, baseUrl: String = activeProxyUrl()): RadioStation {
@@ -807,54 +758,6 @@ object SiriusXmProxyClient {
         return sanitizeLogoUrl(trimmed)
     }
 
-    /**
-     * Generates HTTPS artwork candidate URLs in strict high-res-first priority order:
-     * 1. High-res variants when the URL uses a SiriusXM `_t.<ext>` thumbnail suffix
-     *    (`_xl.<ext>`, `_l.<ext>`, suffix stripped)
-     * 2. Original HTTPS URL
-     * 3. Proxy-wrapped `/icon?url=<encoded>` fallback (when external HTTPS host may fail directly)
-     */
-    fun highResArtworkCandidates(rawArtUrl: String, baseUrl: String = activeProxyUrl()): List<String> {
-        val unwrapped = unwrapProxiedIconUrl(rawArtUrl)
-        if (unwrapped.isBlank()) return emptyList()
-        val cleanBase = normalizeProxyUrl(baseUrl)
-        val httpsOriginal = sanitizeLogoUrl(unwrapped)
-        val suffixMatch = THUMB_SUFFIX_REGEX.find(httpsOriginal)
-        val out = LinkedHashSet<String>()
-        if (suffixMatch != null) {
-            val prefix = suffixMatch.groupValues[1]
-            val ext = suffixMatch.groupValues[2]
-            val tail = suffixMatch.groupValues[3]
-            out += "${prefix}_xl.$ext$tail"
-            out += "${prefix}_l.$ext$tail"
-            out += "$prefix.$ext$tail"
-        }
-        out += httpsOriginal
-        // Add proxy fallback for external hosts (especially if direct albumart.siriusxm.com fails).
-        val directList = out.toList()
-        for (candidate in directList) {
-            if (!candidate.startsWith(cleanBase, ignoreCase = true) &&
-                (candidate.startsWith("https://", ignoreCase = true) || candidate.startsWith("http://", ignoreCase = true))
-            ) {
-                out += "$cleanBase/icon?url=${URLEncoder.encode(candidate, "UTF-8")}"
-            }
-        }
-        return out.toList()
-    }
-
-    /** True when [url] targets the active or default SiriusXM proxy host. */
-    fun isSiriusXmProxyUrl(url: String): Boolean {
-        val u = url.trim().lowercase(Locale.ROOT)
-        if (u.isBlank()) return false
-        val defaultHost = runCatching { java.net.URI(DEFAULT_PROXY_URL).host?.lowercase(Locale.ROOT) }.getOrNull()
-        val activeHost = runCatching { java.net.URI(activeProxyUrl()).host?.lowercase(Locale.ROOT) }.getOrNull()
-        val host = runCatching { java.net.URI(u).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return false
-        return (!defaultHost.isNullOrBlank() && host == defaultHost) ||
-            (!activeHost.isNullOrBlank() && host == activeHost)
-    }
-
-    private val THUMB_SUFFIX_REGEX = Regex("""^(.*)_t\.(jpe?g|png|webp)([?#].*)?$""", RegexOption.IGNORE_CASE)
-
     internal fun parseChannels(json: String, baseUrl: String): List<SiriusXmChannel> {
         if (json.isBlank()) return emptyList()
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -873,7 +776,7 @@ object SiriusXmProxyClient {
         val out = ArrayList<SiriusXmChannel>(arr.length())
         for (i in 0 until arr.length()) {
             val c = arr.optJSONObject(i) ?: continue
-            val id = c.firstNonBlank("channelId", "channel_id", "id", "slug", "key")
+            val id = c.firstNonBlank("id", "channelId", "channel_id", "slug", "key")
             val name = c.firstNonBlank("name", "title", "channelName", "channel_name").ifBlank { "SXM $id" }
             if (id.isBlank()) continue
             val numStr = c.firstNonBlank("channelNumber", "channel_number", "siriusChannelNumber", "sirius_channel_number", "number", "num")
@@ -996,7 +899,7 @@ object SiriusXmProxyClient {
         category = c.category,
         genre = c.category,
         logoUrl = c.logoUrl,
-        streamUrl = normalizeStreamUrl(c.streamUrl),
+        streamUrl = c.streamUrl,
         nowPlaying = c.nowPlaying,
         description = c.description,
         normalizedCategory = classifyCategory(c.category.ifBlank { c.name }),
