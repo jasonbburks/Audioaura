@@ -127,6 +127,14 @@ object SpokenSpeedPrefs {
         SongPlayer.setSpeed(clamped.toDouble())
     }
 
+    fun applyPodcastSpeedToPlayer() {
+        SongPlayer.setSpeed(podcastSpeed.toDouble())
+    }
+
+    fun applyAudiobookSpeedToPlayer() {
+        SongPlayer.setSpeed(audiobookSpeed.toDouble())
+    }
+
     fun format(speed: Float): String =
         if (speed == speed.toInt().toFloat()) speed.toInt().toString()
         else String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')

@@ -2,6 +2,15 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.23
+
+- **Android Auto New Episodes Auto-Play & Wi-Fi/Cellular Hand-Off Position Lock**:
+  - **Android Auto Episode Tap**: Tapping any episode in Android Auto *New Episodes* immediately resolves and starts playing that episode via `EpisodeListQueue`, automatically queuing all subsequent new episodes in order.
+  - **"Play" Action Button**: Added a prominent **"Play"** item at index 0 of the *New Episodes* node to auto-play all new episodes sequentially from episode 1.
+  - **Wi-Fi ↔ Cellular Hand-Off Recovery**: Continuously records `lastKnownGoodPositionMs` while playing on-demand media (podcasts, audiobooks, songs), recovering at the exact millisecond upon network switches without jumping back 1–2 minutes.
+  - **Playback Speed Lock**: Re-asserts saved spoken playback speeds (`podcastSpeed` e.g. `1.5x`, `audiobookSpeed`) across network handoffs, item transitions, and buffering state recoveries.
+  - **Unit Tests**: Added `AutoPodcastAndNetworkRecoveryTest` verifying Android Auto episode resolution, auto-advance queueing, position tracking, and speed formatting.
+
 ## 1.5.22
 
 - **Rock-Solid v1.5.14 SiriusXM Base + New Episodes Play All & Channel-Sorted Favorites**: Restored the complete v1.5.14 SiriusXM audio/artwork pipeline to eliminate all crash vectors and memory pressure, while adding a dedicated **"Play" Action** at index 0 of Android Auto **New Episodes** for sequential auto-play, and categorizing/sorting SiriusXM library favorites strictly by channel number.

@@ -805,7 +805,11 @@ object AutoBrowser {
                     val eps = newEpisodesCache.ifEmpty {
                         runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { newEpisodesCache = it }
                     }
-                    if (eps.isEmpty()) return@launch
+                    android.util.Log.d("AutoPodcast", "AutoPodcast play_all: queueSize=${eps.size}, startIndex=0")
+                    if (eps.isEmpty()) {
+                        android.util.Log.e("AutoPodcast", "AutoPodcast error: empty new episodes list for play_all")
+                        return@launch
+                    }
                     val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
                     onMain {
                         EpisodeListQueue.start(
@@ -814,21 +818,35 @@ object AutoBrowser {
                             contextName = ctxTitle,
                             contextUri = EpisodeListQueue.NEW_EPISODES_CONTEXT_URI,
                         )
+                        com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
                     }
                 }
             }
-            "newep_play" -> {
+            "newep_play", "new_episode", "spotify" -> {
                 val idx = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                val fallbackUrl = parts.getOrNull(2).orEmpty()
+                val fallbackUrl = if (parts.size >= 3) parts[2] else mediaId
                 scope.launch {
                     val eps = newEpisodesCache.ifEmpty {
                         runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { newEpisodesCache = it }
                     }
-                    if (eps.isEmpty()) return@launch
                     val startIdx = if (fallbackUrl.isNotBlank()) {
-                        eps.indexOfFirst { it.url == fallbackUrl }.takeIf { it >= 0 } ?: idx.coerceIn(0, eps.lastIndex)
+                        eps.indexOfFirst {
+                            it.url == fallbackUrl ||
+                                it.spotifyTrackId == fallbackUrl ||
+                                "spotify:episode:${it.spotifyTrackId}" == fallbackUrl ||
+                                "newep_play|${eps.indexOf(it)}|${it.url}" == mediaId
+                        }.takeIf { it >= 0 } ?: idx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
                     } else {
-                        idx.coerceIn(0, eps.lastIndex)
+                        idx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
+                    }
+                    val selected = eps.getOrNull(startIdx)
+                    android.util.Log.d(
+                        "AutoPodcast",
+                        "AutoPodcast tapped: mediaId='$mediaId', queueSize=${eps.size}, startIndex=$startIdx, selectedTitle='${selected?.title}', url='${selected?.url}'",
+                    )
+                    if (eps.isEmpty()) {
+                        android.util.Log.e("AutoPodcast", "AutoPodcast error: failed to resolve episodes for mediaId='$mediaId'")
+                        return@launch
                     }
                     val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
                     onMain {
@@ -838,6 +856,7 @@ object AutoBrowser {
                             contextName = ctxTitle,
                             contextUri = EpisodeListQueue.NEW_EPISODES_CONTEXT_URI,
                         )
+                        com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
                     }
                 }
             }
