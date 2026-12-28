@@ -217,10 +217,23 @@ object SiriusXmArtResolver {
             )
             val resolved = ResolvedArt(url = candidate, bitmap = bmp, tier = tier)
             saveHighestRes(context, key, bmp, tier, candidate)
-            // High-res candidate succeeded (>= 300px) -> stop immediately and use it.
-            if (bmp.width >= 300 && bmp.height >= 300) return resolved
-            if (best == null || (bmp.width * bmp.height > best.widthPx * best.heightPx)) {
+            if (bmp.width >= 300 && bmp.height >= 300) {
+                if (best != null && best.bitmap != null && best.bitmap != bmp && best.bitmap != cached?.bitmap) {
+                    best.bitmap.recycle()
+                }
+                return resolved
+            }
+            val currentBestArea = best?.let { it.widthPx * it.heightPx } ?: 0
+            val newArea = bmp.width * bmp.height
+            if (newArea > currentBestArea) {
+                if (best != null && best.bitmap != null && best.bitmap != bmp && best.bitmap != cached?.bitmap) {
+                    best.bitmap.recycle()
+                }
                 best = resolved
+            } else {
+                if (bmp != cached?.bitmap) {
+                    bmp.recycle()
+                }
             }
         }
         if (best?.bitmap != null) return best
@@ -265,7 +278,8 @@ object SiriusXmArtResolver {
             }
             val bytes = resp.body.bytes()
             if (bytes.isEmpty()) return null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         }
     } catch (e: Exception) {
         android.util.Log.d(
@@ -283,7 +297,7 @@ object SiriusXmArtResolver {
             memoryCache.put(key, ResolvedArt(url = url, bitmap = bmp, tier = tier))
             runCatching {
                 val out = diskFile(context, key)
-                val tmp = File(out.parentFile, "${out.name}.${Thread.currentThread().id}.tmp")
+                val tmp = File(out.parentFile, "${out.name}.${System.currentTimeMillis()}.tmp")
                 FileOutputStream(tmp).use { fos ->
                     bmp.compress(Bitmap.CompressFormat.PNG, 95, fos)
                     fos.flush()

@@ -133,12 +133,19 @@ fun NowPlayingBackdrop(
                         blurRequested = blurDp > 0.dp,
                         lowPower = lowPower,
                     ) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    Image(
-                        bitmap = backdropBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = if (useBlur) Modifier.fillMaxSize().blur(blurDp) else Modifier.fillMaxSize(),
-                    )
+                    val directImageBmp = remember(backdropBitmap) {
+                        if (!backdropBitmap.isRecycled) {
+                            runCatching { backdropBitmap.asImageBitmap() }.getOrNull()
+                        } else null
+                    }
+                    if (directImageBmp != null) {
+                        Image(
+                            bitmap = directImageBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = if (useBlur) Modifier.fillMaxSize().blur(blurDp) else Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             } else {
                 Crossfade(
