@@ -75,7 +75,7 @@ class BottomNavLiveRadioUiTest {
 
         val homeLabel = rule.activity.getString(R.string.navigationbar_musicappitems_home_title)
         val searchLabel = rule.activity.getString(R.string.navigationbar_musicappitems_search_title)
-        val libraryLabel = rule.activity.getString(R.string.navigationbar_musicappitems_library_title)
+        val libraryLabel = rule.activity.getString(R.string.navigationbar_musicappitems_yourlibrary_title)
         val liveRadioLabel = rule.activity.getString(R.string.live_radio_title)
 
         rule.onNodeWithText(homeLabel).assertIsDisplayed().assertIsSelected()
