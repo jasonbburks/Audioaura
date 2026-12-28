@@ -441,12 +441,12 @@
       "tag": "v1.5.19"
     },
     "960904766": {
-      "count": 0,
+      "count": 1,
       "name": "Potify-1.5.20-arm32.apk",
       "tag": "v1.5.20"
     },
     "960904772": {
-      "count": 0,
+      "count": 1,
       "name": "Potify-1.5.20-TV.apk",
       "tag": "v1.5.20"
     },
@@ -456,7 +456,7 @@
       "tag": "v1.5.20"
     },
     "960904782": {
-      "count": 0,
+      "count": 3,
       "name": "Potify-1.5.20-arm64.apk",
       "tag": "v1.5.20"
     }
