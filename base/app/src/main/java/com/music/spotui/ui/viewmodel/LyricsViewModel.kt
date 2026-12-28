@@ -73,6 +73,14 @@ class LyricsViewModel constructor() : ViewModel() {
         _picked.value = null
     }
 
+    /** Clears loaded lyrics immediately so stale text never lingers across channel or track switches. */
+    fun clear() {
+        loadedKey = null
+        stopSelecting()
+        _triedNothing.value = null
+        _state.value = State.Loading
+    }
+
     /**
      * A tap on [line] while selecting: outside the run it extends it to there, on its first line
      * it drops that one, on any other it cuts the run just before it. False when the run would

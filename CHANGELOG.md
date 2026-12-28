@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.15
+
+- **Spotify Audiobook Refusal Diagnostics & Chapter Recovery**: Fixed malformed `spotify:audiobook:spotify:show:<id>` parent context URIs in `SongPlayer.kt` (using `substringAfterLast(':')`), updated `SpotifyPlayer.handleChapterRefusal(...)` to retry refused `spotify:chapter:<id>` URIs as `spotify:episode:<id>` inside the parent audiobook context, expanded `RefusalDetail` payment/hours detection (`audiobook_not_purchased`, `no_audiobook_hours`, `not_entitled`, `upsell`, `subscriber_only`, and Premium-gated `hours_exhausted`), and surfaced compact `(status / reason)` diagnostics on release chapter `PLAYBACK_TEMPORARY` toasts. Expanded `PlaybackFollowUpTest`.
+- **SiriusXM Artwork Resolver & Channel-Switch Sync**: Added `SiriusXmArtResolver`, synchronized stale-track/lyrics/artwork resets on channel switches (`clearForSiriusXmSwitch`, `lyricsResetToken`), routed live SiriusXM track artwork with channel-icon fallback through `ArtworkProvider` into `PlaybackService` and `NowPlayingBackdrop`, and tightened `RadioPlayer`, `LocalPlayer`, `AutoBrowser`, `PlayerScreen`, `AppComponents`, and `LyricsViewModel` channel-switch sync. Updated `SiriusXmIntegrationTest` and `AndroidAutoMedia3Test`.
+
 ## 1.5.14
 
 - **Real DJ-Style AutoMix Upgrades**: Unlocked all 6 Orpheon `MixIdea` switches (`Bass handover`, `Clear vocals`, `Echo tail`, `Fades on the beat`, `Style by energy`, `Gentle tempo`) in regular Potify builds, added a one-tap **Apply Club DJ Preset** button (keeping consecutive album tracks gapless), respected the user's Crossfade slider on Spotify when AutoMix is enabled, added `tickCrossfade` skip logging, and added an inline note explaining dual-deck local/extension routing vs. Spotify Web Player sequential fade.

@@ -117,4 +117,22 @@ class AndroidAutoMedia3Test {
         assertEquals("aa_root_talk_books", AutoBrowser.BROWSE_ROOT_TALK_BOOKS)
         assertEquals("aa_root_live", AutoBrowser.BROWSE_ROOT_LIVE)
     }
+
+    @Test fun artworkProviderSiriusXmUriCarriesChannelIconAndNeverReturnsWarningIcon() {
+        val uri = ArtworkProvider.uriFor(
+            url = "http://albumart.siriusxm.com/albumart/1930/TEST_t.jpg",
+            fallbackKind = "siriusxm",
+            label = "Ch. 15",
+            channelIconUrl = "http://pri.art.prod.streaming.siriusxm.com/ch15.png",
+        )
+        assertTrue(uri != null)
+        assertEquals("content", uri!!.scheme)
+        assertTrue(uri.getQueryParameter("u")!!.startsWith("https://albumart.siriusxm.com/"))
+        assertTrue(uri.getQueryParameter("ch")!!.startsWith("https://pri.art.prod.streaming.siriusxm.com/"))
+
+        val fbUri = ArtworkProvider.uriForFallback("siriusxm", "Ch. 15")
+        assertEquals("fallback", fbUri.lastPathSegment)
+        assertEquals("siriusxm", fbUri.getQueryParameter("k"))
+        assertEquals("Ch. 15", fbUri.getQueryParameter("l"))
+    }
 }

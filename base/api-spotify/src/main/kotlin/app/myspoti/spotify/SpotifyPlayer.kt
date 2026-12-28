@@ -1201,7 +1201,12 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             }
             lastPlay = last.copy(first = parentBook ?: last.first, second = targetChapter ?: last.second, third = clock())
             val retryCtx = parentBook ?: last.first
-            val retryTrack = if (parentBook != null) targetChapter else last.second
+            val retryTrack = when {
+                parentBook != null && last.first == parentBook && targetChapter?.startsWith("spotify:chapter:") == true ->
+                    "spotify:episode:${targetChapter.removePrefix("spotify:chapter:")}"
+                parentBook != null -> targetChapter
+                else -> last.second
+            }
             runCatching {
                 bridge.call("player.play", buildJsonObject {
                     put("contextUri", retryCtx)

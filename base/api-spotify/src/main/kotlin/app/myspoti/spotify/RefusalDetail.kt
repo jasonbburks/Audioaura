@@ -131,18 +131,23 @@ data class RefusalDetail(
             "payment required",
             "not_purchased",
             "not purchased",
+            "audiobook_not_purchased",
             "purchase",
             "paywall",
             "buy_audiobook",
             "listening_hours",
             "additional listening hours",
+            "no_audiobook_hours",
+            "not_entitled",
+            "upsell",
+            "subscriber_only",
         )
 
         fun isPaymentOrHoursRestriction(raw: String?): Boolean {
             val lower = raw?.lowercase().orEmpty()
             if (lower.isBlank()) return false
             return PAYMENT_HINTS.any { it in lower } ||
-                ("audiobook_hours" in lower && AccountPlan.isPremium) ||
+                (("audiobook_hours" in lower || "hours_exhausted" in lower) && AccountPlan.isPremium) ||
                 ("locked" in lower && "audiobook" in lower)
         }
 

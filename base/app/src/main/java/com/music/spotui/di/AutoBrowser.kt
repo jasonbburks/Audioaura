@@ -1144,18 +1144,24 @@ class ArtworkProvider : android.content.ContentProvider() {
          * Falls back to a styled 512x512 dark liquid-glass icon when missing/disallowed so
          * warning triangles (`!`) and blank squares never appear on the head unit.
          */
-        fun uriFor(url: String?, fallbackKind: String = "music", label: String = ""): Uri? {
+        fun uriFor(url: String?, fallbackKind: String = "music", label: String = "", channelIconUrl: String = ""): Uri? {
             val upgraded = url?.trim().orEmpty().let { raw ->
                 if (raw.startsWith("http://", ignoreCase = true)) "https://" + raw.substring(7) else raw
             }
             if (upgraded.isBlank() || !allowed(upgraded)) {
                 return if (fallbackKind.isNotBlank()) uriForFallback(fallbackKind, label) else null
             }
-            return Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img")
+            val b = Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("img")
                 .appendQueryParameter("u", upgraded)
                 .appendQueryParameter("k", fallbackKind)
                 .appendQueryParameter("l", label.take(24))
-                .build()
+            if (channelIconUrl.isNotBlank()) {
+                val chUpgraded = if (channelIconUrl.startsWith("http://", ignoreCase = true)) {
+                    "https://" + channelIconUrl.substring(7)
+                } else channelIconUrl
+                b.appendQueryParameter("ch", chUpgraded)
+            }
+            return b.build()
         }
 
         private fun allowed(url: String): Boolean {
@@ -1259,12 +1265,24 @@ class ArtworkProvider : android.content.ContentProvider() {
             }
             return openFallbackPng(ctx, fbKind, badge)
         }
-        // 3. Allowlisted HTTPS CDN image cached via Glide, with styled fallback on error/timeout.
+        // 3. Allowlisted HTTPS CDN image cached via Glide (or strict 4-step SiriusXM high-res chain), with styled fallback.
         val rawUrl = uri.getQueryParameter("u").orEmpty()
         val url = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
         val fbKind = uri.getQueryParameter("k").orEmpty().ifBlank { "music" }
         val fbLabel = uri.getQueryParameter("l").orEmpty()
+        val channelIconUrl = uri.getQueryParameter("ch").orEmpty()
         if (url.isBlank() || !allowed(url)) return openFallbackPng(ctx, fbKind, fbLabel)
+        if (fbKind.equals("siriusxm", ignoreCase = true) || com.music.spotui.radio.SiriusXmArtResolver.isSiriusXmArtUrl(url)) {
+            val sxmFile = com.music.spotui.radio.SiriusXmArtResolver.resolveToDiskFile(
+                context = ctx,
+                rawArtUrl = url,
+                channelIconUrl = channelIconUrl,
+            )
+            if (sxmFile != null && sxmFile.isFile && sxmFile.length() > 0L) {
+                return android.os.ParcelFileDescriptor.open(sxmFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            return openFallbackPng(ctx, "siriusxm", fbLabel)
+        }
         val file = runCatching {
             com.bumptech.glide.Glide.with(ctx).asFile().load(url).submit()
                 .get(10, java.util.concurrent.TimeUnit.SECONDS)

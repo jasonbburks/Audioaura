@@ -446,10 +446,12 @@ object SongPlayer {
                         Graph.app.getString(app.myspoti.engine.R.string.play_refused_network)
                     else -> Graph.app.getString(app.myspoti.engine.R.string.play_refused_temporary)
                 }
-                val message = if (app.myspoti.engine.BuildConfig.DEBUG && detail.isChapter) {
-                    "$baseMessage\nSpotify Audiobook Error: ${detail.shortRootCause()}"
-                } else {
-                    baseMessage
+                val message = when {
+                    detail.isChapter && app.myspoti.engine.BuildConfig.DEBUG ->
+                        "$baseMessage\nSpotify Audiobook Error: ${detail.shortRootCause()}"
+                    detail.isChapter && detail.category == app.myspoti.spotify.RefusalCategory.PLAYBACK_TEMPORARY ->
+                        "$baseMessage (${detail.shortRootCause()})"
+                    else -> baseMessage
                 }
                 android.widget.Toast.makeText(Graph.app, message, android.widget.Toast.LENGTH_LONG).show()
             }
@@ -838,17 +840,23 @@ object SongPlayer {
             com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(localCur.id)?.artUrl?.takeIf { it.isNotBlank() }
         } else null
         val autoCover = when {
-            sxmLiveArt != null -> if (sxmLiveArt.startsWith("https://", ignoreCase = true)) {
-                ArtworkProvider.uriFor(sxmLiveArt)?.toString() ?: sxmLiveArt
-            } else sxmLiveArt
+            sxmLiveArt != null && radioStation != null -> {
+                val badge = if (radioStation.channelNumber > 0) "Ch. ${radioStation.channelNumber}" else radioStation.name
+                ArtworkProvider.uriFor(
+                    url = sxmLiveArt,
+                    fallbackKind = "siriusxm",
+                    label = badge,
+                    channelIconUrl = radioStation.favicon,
+                )?.toString() ?: ArtworkProvider.uriForRadioCover(radioStation).toString()
+            }
             radioStation != null -> ArtworkProvider.uriForRadioCover(radioStation).toString()
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
         }
         if (radioStation?.isSiriusXm == true) {
             Log.d(
-                com.music.spotui.radio.SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                "PlaybackService.update: title='$title' artist='$artist' cover='$cover' autoCover='$autoCover' sxmLiveArt='$sxmLiveArt'",
+                com.music.spotui.radio.SiriusXmProxyClient.SYNC_LOG_TAG,
+                "PlaybackService.update: channelId='${com.music.spotui.radio.RadioPlayer.activeSiriusXmLaunch()?.channelId}' mediaId='${LocalPlayer.activeMediaId()}' title='$title' artist='$artist' autoCover='$autoCover'",
             )
         }
         PlaybackService.update(Graph.app, NowPlayingInfo(
@@ -1836,8 +1844,8 @@ object SongPlayer {
             ?: contextRegistry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
             ?: songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.showId?.takeIf { it.isNotBlank() }
         val chapterParent = rawBookId?.let {
-            val clean = it.removePrefix("spotify:audiobook:")
-            "spotify:audiobook:$clean"
+            val clean = it.substringAfterLast(':').trim()
+            clean.takeIf { id -> id.isNotBlank() }?.let { id -> "spotify:audiobook:$id" }
         }
         val ctx = when {
             chapterParent != null -> chapterParent
@@ -4822,6 +4830,35 @@ object SongPlayer {
     /** The Spotify id of a song an extension streams (audio-source), "" for files. */
     private fun streamedTrackId(t: com.music.spotui.data.local.LocalTrack) =
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
+
+    /** Incremented on every SiriusXM channel switch so open UI clears stale lyrics immediately. */
+    val lyricsResetToken = mutableStateOf(0)
+
+    /** Clears stale track, artwork, lyrics, and MediaSession metadata immediately before a SiriusXM channel switch. */
+    fun clearForSiriusXmSwitch(contextName: String, contextUri: String, channelId: String) {
+        val clear = {
+            _nowPlaying.value = NowPlaying(uri = "siriusxm:channel:$channelId", contextUri = contextUri, contextName = contextName, provider = "")
+            boundState?.updateSongState("", "", "", false, 0, 0, contextName)
+            lyricsResetToken.value = lyricsResetToken.value + 1
+            pushNotification(
+                SongsModel(
+                    id = 0,
+                    title = "",
+                    album = contextName,
+                    singer = "",
+                    coverUri = "",
+                    url = "",
+                    durationMs = 0,
+                ),
+                liked = false,
+            )
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            clear()
+        } else {
+            main.post(clear)
+        }
+    }
 
     /** Re-publishes the active local track's metadata (e.g., when a live SiriusXM/YouTube station's song changes). */
     fun refreshCurrentLocalMeta(): Boolean {

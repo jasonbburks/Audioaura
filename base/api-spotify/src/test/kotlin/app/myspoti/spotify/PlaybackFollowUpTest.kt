@@ -327,9 +327,33 @@ class PlaybackFollowUpTest {
             )
             assertEquals(502, RefusalDetail.extractHttpStatus("HTTP 502 Bad Gateway"))
             assertEquals("payment_required", RefusalDetail.extractRestrictionReason("""{"restrictions":{"reason":"payment_required"}}"""))
+            listOf("audiobook_not_purchased", "hours_exhausted", "no_audiobook_hours", "not_entitled", "upsell", "subscriber_only").forEach { reason ->
+                assertEquals(
+                    RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED,
+                    RefusalDetail(
+                        status = 403,
+                        contextUri = "spotify:audiobook:B",
+                        itemUri = "spotify:chapter:C",
+                        errorReason = reason,
+                    ).category,
+                    "expected AUDIOBOOK_PAYMENT_REQUIRED for $reason",
+                )
+            }
             w.cancel()
         } finally {
             AccountPlan.set(null)
         }
+    }
+
+    @Test fun `chapter play inside parent audiobook retries with spotify episode uri`() = time.test {
+        host.post("""{"type":"ready"}""")
+        player.play("spotify:audiobook:BOOK1", trackUri = "spotify:chapter:CH1", index = 0)
+        waitFor("initial play") { called("player.play") == 1 }
+
+        host.post("""{"type":"refused","status":403,"kind":"play","contextUri":"spotify:audiobook:BOOK1","itemUri":"spotify:chapter:CH1","errorType":"COMMAND_FAILED"}""")
+        waitFor("episode uri retry") { called("player.play") == 2 }
+        val retry = host.calls.filter { it.first == "player.play" }[1].second
+        assertTrue("spotify:audiobook:BOOK1" in retry, "retry should keep parent audiobook context: $retry")
+        assertTrue("spotify:episode:CH1" in retry, "retry should normalize chapter uri to episode uri: $retry")
     }
 }

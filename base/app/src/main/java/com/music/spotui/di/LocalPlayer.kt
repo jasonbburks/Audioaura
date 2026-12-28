@@ -86,7 +86,12 @@ object LocalPlayer {
             .setReadTimeoutMs(12_000)
             .setAllowCrossProtocolRedirects(true)
         val plainHttpFactory = androidx.media3.datasource.ResolvingDataSource.Factory(baseHttpFactory) { spec ->
-            val headers = com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString())
+            val headers = LinkedHashMap(com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString()))
+            if (com.music.spotui.radio.SiriusXmProxyClient.isSiriusXmProxyUrl(spec.uri.toString())) {
+                // Prevent HTTP/proxy/CDN caches from serving stale cross-channel HLS playlists or segments.
+                headers["Cache-Control"] = "no-cache, no-store"
+                headers["Pragma"] = "no-cache"
+            }
             if (headers.isEmpty()) spec
             else spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
         }
@@ -454,6 +459,17 @@ object LocalPlayer {
         override fun onPlaybackSuppressionReasonChanged(reason: Int) =
             log("suppressed: ${if (reason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) "no" else "reason $reason"}")
 
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+            // SiriusXM live metadata comes exclusively from /nowplaying/<channelId>; ignore embedded HLS ID3/EMSG tags.
+            val sxmLaunch = com.music.spotui.radio.RadioPlayer.activeSiriusXmLaunch()
+            if (sxmLaunch != null && current()?.isRadio == true) {
+                android.util.Log.d(
+                    com.music.spotui.radio.SiriusXmProxyClient.SYNC_LOG_TAG,
+                    "Ignored ExoPlayer onMediaMetadataChanged on SiriusXM channelId='${sxmLaunch.channelId}' mediaId='${p.currentMediaItem?.mediaId}' (embeddedTitle='${mediaMetadata.title}' embeddedArtist='${mediaMetadata.artist}')",
+                )
+            }
+        }
+
         // The next song an extension streams is asked for as soon as this one starts: it then
         // starts at once instead of waiting for the extension when this one ends.
         // The last one starting asks what goes on after it (see continueIfLast).
@@ -809,6 +825,8 @@ object LocalPlayer {
         applyRepeat(p)
         // Paused before it loads: a player left playing by a song before never starts this one.
         if (paused) p.pause()
+        // Flush any buffered audio segments from a previous live radio / SiriusXM channel immediately.
+        if (isStation) p.stop()
         // Timed (on the main thread, as Media3 wants): a long list's timeline is built here, the
         // hotspot of a 2.3.0 ANR (an audit asked for the measure before any change to it).
         val built = android.os.SystemClock.elapsedRealtime()
@@ -2777,6 +2795,7 @@ object LocalPlayer {
         val own = player.currentMediaItem?.mediaMetadata?.title?.toString()
         return announced?.takeIf { it != own }
     }
+    fun activeMediaId(): String? = exo?.currentMediaItem?.mediaId
     fun current(): LocalTrack? = exo?.currentMediaItemIndex?.let { tracks.getOrNull(it) }
 
     /**

@@ -25,6 +25,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -165,10 +166,39 @@ fun PlayerScreen(navController: NavController) {
     var mediaMode by remember(songId) { mutableStateOf(com.music.spotui.ui.components.NowPlayingMediaMode.ART) }
     // A Live Radio station has no lyrics and no queue: their entry points are off while it plays.
     val radioActive = com.music.spotui.radio.RadioPlayer.isActive()
-    LaunchedEffect(radioActive) {
-        if (radioActive) {
-            showLyrics = false
-            creditsFlipped = false
+    val lyricsVm = viewModel<com.music.spotui.ui.viewmodel.LyricsViewModel>()
+    val sxmLyricsResetToken = SongPlayer.lyricsResetToken.value
+    val activeSxmForArt = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
+    val activeSxmRawArt = activeSxmForArt?.let {
+        com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
+            com.music.spotui.radio.RadioPlayer.stableId(it),
+        )?.artUrl?.takeIf { u -> u.isNotBlank() }
+    }
+    var activeSxmResolvedArt by remember(activeSxmForArt?.stationUuid, activeSxmRawArt) {
+        mutableStateOf(
+            if (activeSxmForArt != null && activeSxmRawArt != null) {
+                com.music.spotui.radio.SiriusXmArtResolver.getCached(context, activeSxmRawArt, activeSxmForArt.favicon)
+            } else null,
+        )
+    }
+    LaunchedEffect(activeSxmForArt?.stationUuid, activeSxmRawArt) {
+        if (activeSxmForArt != null && !activeSxmRawArt.isNullOrBlank()) {
+            activeSxmResolvedArt = com.music.spotui.radio.SiriusXmArtResolver.resolve(
+                context = context,
+                rawArtUrl = activeSxmRawArt,
+                channelIconUrl = activeSxmForArt.favicon,
+            )
+        } else {
+            activeSxmResolvedArt = null
+        }
+    }
+    LaunchedEffect(radioActive, sxmLyricsResetToken) {
+        if (radioActive || sxmLyricsResetToken > 0) {
+            if (radioActive) {
+                showLyrics = false
+                creditsFlipped = false
+            }
+            lyricsVm.clear()
         }
     }
     val isAudiobookNow = SongPlayer.nowPlaying.value.uri.startsWith("spotify:chapter:") ||
@@ -552,7 +582,9 @@ fun PlayerScreen(navController: NavController) {
             isCarConnected = carConnected,
         )
         com.music.spotui.ui.components.NowPlayingBackdrop(
-            coverUri = songCoverUri,
+            coverUri = if (activeSxmForArt != null) (activeSxmResolvedArt?.url ?: activeSxmRawArt ?: songCoverUri) else songCoverUri,
+            backdropBitmap = if (activeSxmForArt != null) activeSxmResolvedArt?.bitmap else null,
+            fallbackTintColor = backdropColor,
             scrimTopAlpha = 0.42f,
             scrimMidAlpha = 0.56f,
             scrimBottomAlpha = 0.90f,
@@ -852,12 +884,16 @@ fun PlayerScreen(navController: NavController) {
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
                                 val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-                                val sxmLiveArt = activeSxmStation?.let {
-                                    com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
-                                        com.music.spotui.radio.RadioPlayer.stableId(it),
-                                    )?.artUrl?.takeIf { u -> u.isNotBlank() }
-                                }
-                                if (activeSxmStation != null && page == 1 && sxmLiveArt == null) {
+                                val sxmLiveBmp = if (activeSxmStation != null && page == 1) activeSxmResolvedArt?.bitmap else null
+                                val sxmLiveArt = if (activeSxmStation != null && page == 1) (activeSxmResolvedArt?.url ?: activeSxmRawArt) else null
+                                if (activeSxmStation != null && page == 1 && sxmLiveBmp != null && !sxmLiveBmp.isRecycled) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = sxmLiveBmp.asImageBitmap(),
+                                        contentDescription = "",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else if (activeSxmStation != null && page == 1 && sxmLiveArt == null) {
                                     com.music.spotui.radio.ui.RadioStationCover(
                                         station = activeSxmStation,
                                         compact = false,
@@ -1374,7 +1410,20 @@ private fun ImmersiveStrip(
                     com.music.spotui.radio.RadioPlayer.stableId(it),
                 )?.artUrl?.takeIf { u -> u.isNotBlank() }
             }
-            if (sxmStation != null && sxmLiveArt == null) {
+            val stripContext = androidx.compose.ui.platform.LocalContext.current
+            val sxmStripBmp = remember(sxmStation?.stationUuid, sxmLiveArt) {
+                if (sxmStation != null && !sxmLiveArt.isNullOrBlank()) {
+                    com.music.spotui.radio.SiriusXmArtResolver.getCached(stripContext, sxmLiveArt, sxmStation.favicon)?.bitmap
+                } else null
+            }
+            if (sxmStation != null && sxmStripBmp != null && !sxmStripBmp.isRecycled) {
+                androidx.compose.foundation.Image(
+                    bitmap = sxmStripBmp.asImageBitmap(),
+                    contentDescription = "",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                )
+            } else if (sxmStation != null && sxmLiveArt == null) {
                 com.music.spotui.radio.ui.RadioStationCover(
                     station = sxmStation,
                     compact = true,
