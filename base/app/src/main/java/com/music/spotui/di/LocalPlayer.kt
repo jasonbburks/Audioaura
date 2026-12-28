@@ -380,9 +380,9 @@ object LocalPlayer {
                 if (current()?.isRadio == true) {
                     com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
                     com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = ""
-                    if (!liveEdgeSynced) {
+                    if (!liveEdgeSynced && !p.currentTimeline.isEmpty && p.isCurrentMediaItemLive) {
                         liveEdgeSynced = true
-                        p.seekToDefaultPosition()
+                        runCatching { p.seekToDefaultPosition() }
                     }
                 }
             } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true) {
@@ -453,7 +453,7 @@ object LocalPlayer {
                 mixPaused()
             } else mixPaused()
             if (playWhenReady && CastPlayback.active) { p.pause(); CastPlayback.play() }
-            if (playWhenReady && current()?.isRadio == true) {
+            if (playWhenReady && current()?.isRadio == true && !p.currentTimeline.isEmpty && p.isCurrentMediaItemLive) {
                 runCatching { p.seekToDefaultPosition() }
             }
         }
@@ -866,7 +866,6 @@ object LocalPlayer {
         if (took >= 50) log("setMediaItems: ${order.size} songs in $took ms")
         tune(p)
         p.prepare()
-        if (isStation) p.seekToDefaultPosition()
         if (shuffle && !whole) setShuffle(true)
         if (!paused) {
             p.playWhenReady = true

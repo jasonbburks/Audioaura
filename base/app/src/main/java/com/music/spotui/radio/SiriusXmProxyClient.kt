@@ -217,7 +217,11 @@ object SiriusXmProxyClient {
 
     fun normalizeProxyUrl(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
-        return if (trimmed.isBlank()) DEFAULT_PROXY_URL else trimmed
+        if (trimmed.isBlank()) return DEFAULT_PROXY_URL
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            else -> "https://$trimmed"
+        }
     }
 
     fun reloadSavedIds() {

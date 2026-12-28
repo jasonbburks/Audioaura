@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.18
+
+- **SiriusXM Library Favorites Categorized by Channel Number**: SiriusXM favorites in Your Library, SiriusXmScreen, Search, and Android Auto are now strictly categorized and sorted by channel number (Ch. 1, Ch. 2, Ch. 18, Ch. 36... followed A–Z by unnumbered channels).
+- **SiriusXM Live Edge Sync & Memory Leak Fix**: Synchronized live HLS playback directly with the live edge on stream start and resume, eliminated bitmap memory leaks in `SiriusXmArtResolver`, and fixed touch gesture isolation.
+
 ## 1.5.17
 
 - **SiriusXM Station Selection Crash Prevention & Dedicated HLS Timeouts**: Fixed Jetpack Compose LazyList/LazyGrid key collision crash by deduplicating channels with `distinctBy { it.id }` in `SiriusXmScreen.kt` and `SiriusXmProxyClient.kt`, added `runCatching` safety guards around station playback and bitmap rendering, extended HTTP connection timeouts (45s connect, 60s read) with `no-cache, no-store` headers for Render free-tier proxy cold starts, and expanded `SiriusXmIntegrationTest`.
