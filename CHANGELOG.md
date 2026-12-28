@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.20
+
+- **SiriusXM Live Edge Audio & Metadata Matching**: Fixed the 10-minute audio lag by explicitly marking SiriusXM streams with `APPLICATION_M3U8` MIME type and snapping playback to the live edge (`dur - 3000L`) on `STATE_READY`, guaranteeing that live audio matches the `/nowplaying/` live song title and artist.
+- **Streamlined v1.5.14 Artwork Pipeline**: Reverted to static SiriusXM station logos/monograms to eliminate all bitmap memory allocations, keeping memory usage minimal and crash-free.
+
 ## 1.5.19
 
 - **Streamlined SiriusXM Pipeline (v1.5.14 Revert + Features)**: Completely reverted to the rock-solid v1.5.14 artwork pipeline using static station logos/monograms (zero dynamic per-track album art network requests or bitmap memory allocations), while retaining **Live Song Title & Artist updates** from `/nowplaying/`, **Live Edge Audio Sync** (no 3–5 min audio lag), and **Channel-Number Categorized Favorites** in Your Library.

@@ -2,7 +2,6 @@ package com.music.spotui.ui.components
 
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
-import androidx.compose.ui.graphics.asImageBitmap
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -394,7 +393,7 @@ fun MiniPlayer() {
                         )?.artUrl?.takeIf { u -> u.isNotBlank() }
                     }
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
-                        if (miniSxmStation != null && page == 1) {
+                        if (miniSxmStation != null && page == 1 && miniSxmLiveArt == null) {
                             com.music.spotui.radio.ui.RadioStationCover(
                                 station = miniSxmStation,
                                 compact = true,
@@ -403,7 +402,7 @@ fun MiniPlayer() {
                         } else {
                             GlideImage(
                                 modifier = Modifier.size(40.dp),
-                                model = m.cover,
+                                model = if (miniSxmStation != null && page == 1 && miniSxmLiveArt != null) miniSxmLiveArt else m.cover,
                                 contentScale = ContentScale.Crop,
                                 failure = placeholder(R.drawable.placeholder),
                                 loading = placeholder(R.drawable.placeholder),

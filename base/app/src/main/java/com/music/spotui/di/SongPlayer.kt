@@ -45,58 +45,6 @@ import java.util.concurrent.ConcurrentHashMap
  * player heard. The account's player keeps its own queue, so next/previous/shuffle/repeat are its
  * own while it plays.
  */
-internal data class ResolvedPlayContext(
-    val isAudiobookChapter: Boolean,
-    val chapterParent: String?,
-    val contextUri: String?,
-)
-
-/**
- * Resolves playback context for [SongPlayer.playSong].
- * Only audiobook chapters bind to a parent `spotify:audiobook:<id>` context; podcast episodes also
- * populate [SongsModel.showId], so reading `showId` unconditionally sent podcasts as audiobooks (HTTP 403).
- */
-internal fun resolvePlayContext(
-    song: String,
-    itemUri: String,
-    contextUri: String?,
-    alone: Boolean,
-    matchedSong: SongsModel?,
-    registry: Map<String, String> = emptyMap(),
-): ResolvedPlayContext {
-    val songBare = song.substringAfterLast(':')
-    val isAudiobookChapter = song.startsWith("chapter:") ||
-        song.startsWith("spotify:chapter:") ||
-        contextUri?.startsWith("spotify:audiobook:") == true ||
-        registry[song]?.startsWith("spotify:audiobook:") == true ||
-        registry[itemUri]?.startsWith("spotify:audiobook:") == true ||
-        registry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
-        registry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
-        registry[songBare]?.startsWith("spotify:audiobook:") == true ||
-        matchedSong?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
-    val rawBookId = if (isAudiobookChapter) {
-        contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: registry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: registry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: registry["chapter:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: registry["episode:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: registry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
-            ?: matchedSong?.showId?.takeIf { it.isNotBlank() }
-    } else {
-        null
-    }
-    val chapterParent = rawBookId?.let {
-        val clean = it.substringAfterLast(':').trim()
-        clean.takeIf { id -> id.isNotBlank() }?.let { id -> "spotify:audiobook:$id" }
-    }
-    val ctx = when {
-        chapterParent != null -> chapterParent
-        alone -> null
-        else -> contextUri?.takeIf { it.isNotBlank() }
-    }
-    return ResolvedPlayContext(isAudiobookChapter, chapterParent, ctx)
-}
-
 object SongPlayer {
     private const val SPOTIFY_TRACK_PREFIX = "spotify:track:"
     private const val PENDING_MS = 6000L
@@ -498,12 +446,10 @@ object SongPlayer {
                         Graph.app.getString(app.myspoti.engine.R.string.play_refused_network)
                     else -> Graph.app.getString(app.myspoti.engine.R.string.play_refused_temporary)
                 }
-                val message = when {
-                    detail.isChapter && app.myspoti.engine.BuildConfig.DEBUG ->
-                        "$baseMessage\nSpotify Audiobook Error: ${detail.shortRootCause()}"
-                    detail.isChapter && detail.category == app.myspoti.spotify.RefusalCategory.PLAYBACK_TEMPORARY ->
-                        "$baseMessage (${detail.shortRootCause()})"
-                    else -> baseMessage
+                val message = if (app.myspoti.engine.BuildConfig.DEBUG && detail.isChapter) {
+                    "$baseMessage\nSpotify Audiobook Error: ${detail.shortRootCause()}"
+                } else {
+                    baseMessage
                 }
                 android.widget.Toast.makeText(Graph.app, message, android.widget.Toast.LENGTH_LONG).show()
             }
@@ -892,20 +838,19 @@ object SongPlayer {
             com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(localCur.id)?.artUrl?.takeIf { it.isNotBlank() }
         } else null
         val autoCover = when {
-            sxmLiveArt != null && radioStation != null -> {
-                val badge = if (radioStation.channelNumber > 0) "Ch. ${radioStation.channelNumber}" else radioStation.name
-                ArtworkProvider.uriFor(
-                    url = sxmLiveArt,
-                    fallbackKind = "siriusxm",
-                    label = badge,
-                    channelIconUrl = radioStation.favicon,
-                )?.toString() ?: ArtworkProvider.uriForRadioCover(radioStation).toString()
-            }
+            sxmLiveArt != null -> if (sxmLiveArt.startsWith("https://", ignoreCase = true)) {
+                ArtworkProvider.uriFor(sxmLiveArt)?.toString() ?: sxmLiveArt
+            } else sxmLiveArt
             radioStation != null -> ArtworkProvider.uriForRadioCover(radioStation).toString()
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
         }
-
+        if (radioStation?.isSiriusXm == true) {
+            Log.d(
+                com.music.spotui.radio.SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                "PlaybackService.update: title='$title' artist='$artist' cover='$cover' autoCover='$autoCover' sxmLiveArt='$sxmLiveArt'",
+            )
+        }
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = if (ad) "spotify:ad" else _nowPlaying.value.uri,
             title = title,
@@ -1874,18 +1819,33 @@ object SongPlayer {
         // Only bind a context when explicitly requested by the screen/queue (never leak an old playlist onto standalone picks),
         // except audiobook chapters which require their parent `spotify:audiobook:<id>` context when known.
         val songBare = song.substringAfterLast(':')
-        val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
-        val resolvedPlayCtx = resolvePlayContext(
-            song = song,
-            itemUri = itemUri,
-            contextUri = contextUri,
-            alone = alone,
-            matchedSong = matchedSong,
-        )
-        val isAudiobookChapter = resolvedPlayCtx.isAudiobookChapter
-        val chapterParent = resolvedPlayCtx.chapterParent
-        val ctx = resolvedPlayCtx.contextUri
+        val isAudiobookChapter = song.startsWith("chapter:") ||
+            song.startsWith("spotify:chapter:") ||
+            contextUri?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[song]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[itemUri]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry["chapter:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry["episode:$songBare"]?.startsWith("spotify:audiobook:") == true ||
+            contextRegistry[songBare]?.startsWith("spotify:audiobook:") == true ||
+            songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.let { com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it) } == true
+        val rawBookId = contextUri?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[song]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[itemUri]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry["chapter:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry["episode:$songBare"]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: contextRegistry[songBare]?.takeIf { it.startsWith("spotify:audiobook:") }
+            ?: songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }?.showId?.takeIf { it.isNotBlank() }
+        val chapterParent = rawBookId?.let {
+            val clean = it.removePrefix("spotify:audiobook:")
+            "spotify:audiobook:$clean"
+        }
+        val ctx = when {
+            chapterParent != null -> chapterParent
+            alone -> null
+            else -> contextUri?.takeIf { it.isNotBlank() }
+        }
         if (isAudiobookChapter) {
+            val matchedSong = songs?.firstOrNull { it.url == song || "spotify:${it.url}" == itemUri }
             if (matchedSong != null) {
                 registerChapterMeta(itemUri, matchedSong.playable, matchedSong.unplayableReason)
             }
@@ -4862,35 +4822,6 @@ object SongPlayer {
     /** The Spotify id of a song an extension streams (audio-source), "" for files. */
     private fun streamedTrackId(t: com.music.spotui.data.local.LocalTrack) =
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
-
-    /** Incremented on every SiriusXM channel switch so open UI clears stale lyrics immediately. */
-    val lyricsResetToken = mutableStateOf(0)
-
-    /** Clears stale track, artwork, lyrics, and MediaSession metadata immediately before a SiriusXM channel switch. */
-    fun clearForSiriusXmSwitch(contextName: String, contextUri: String, channelId: String) {
-        val clear = {
-            _nowPlaying.value = NowPlaying(uri = "siriusxm:channel:$channelId", contextUri = contextUri, contextName = contextName, provider = "")
-            boundState?.updateSongState("", "", "", false, 0, 0, contextName)
-            lyricsResetToken.value = lyricsResetToken.value + 1
-            pushNotification(
-                SongsModel(
-                    id = 0,
-                    title = "",
-                    album = contextName,
-                    singer = "",
-                    coverUri = "",
-                    url = "",
-                    durationMs = 0,
-                ),
-                liked = false,
-            )
-        }
-        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            clear()
-        } else {
-            main.post(clear)
-        }
-    }
 
     /** Re-publishes the active local track's metadata (e.g., when a live SiriusXM/YouTube station's song changes). */
     fun refreshCurrentLocalMeta(): Boolean {
