@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.17
+
+- **SiriusXM Station Selection Crash Prevention & Dedicated HLS Timeouts**: Fixed Jetpack Compose LazyList/LazyGrid key collision crash by deduplicating channels with `distinctBy { it.id }` in `SiriusXmScreen.kt` and `SiriusXmProxyClient.kt`, added `runCatching` safety guards around station playback and bitmap rendering, extended HTTP connection timeouts (45s connect, 60s read) with `no-cache, no-store` headers for Render free-tier proxy cold starts, and expanded `SiriusXmIntegrationTest`.
+
 ## 1.5.16
 
 - **Automix Camelot Key Matching, AI Audiobook Recaps & Playback Analytics**: Integrated Camelot wheel harmonic key matching for DJ transitions, expanded AI Audiobook recap synthesis and chapter context handling, and added comprehensive playback analytics tracking across playback sessions.
