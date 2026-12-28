@@ -886,9 +886,12 @@ fun PlayerScreen(navController: NavController) {
                                 val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
                                 val sxmLiveBmp = if (activeSxmStation != null && page == 1) activeSxmResolvedArt?.bitmap else null
                                 val sxmLiveArt = if (activeSxmStation != null && page == 1) (activeSxmResolvedArt?.url ?: activeSxmRawArt) else null
-                                if (activeSxmStation != null && page == 1 && sxmLiveBmp != null && !sxmLiveBmp.isRecycled) {
+                                val sxmImageBitmap = if (activeSxmStation != null && page == 1 && sxmLiveBmp != null && !sxmLiveBmp.isRecycled) {
+                                    runCatching { sxmLiveBmp.asImageBitmap() }.getOrNull()
+                                } else null
+                                if (sxmImageBitmap != null) {
                                     androidx.compose.foundation.Image(
-                                        bitmap = sxmLiveBmp.asImageBitmap(),
+                                        bitmap = sxmImageBitmap,
                                         contentDescription = "",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),

@@ -152,10 +152,10 @@ object SiriusXmProxyClient {
             p.edit().putInt(K_CACHE_VERSION, CURRENT_CACHE_VERSION).apply()
             channels = emptyList()
         } else if (cached.isNotEmpty()) {
-            channels = cached.map { fromCached(it) }
+            channels = deduplicateChannels(cached.map { fromCached(it) })
             if (wakeState == WakeState.IDLE) {
                 wakeState = WakeState.OFFLINE
-                wakeMessage = "Loaded ${cached.size} cached channels"
+                wakeMessage = "Loaded ${channels.size} cached channels"
             }
         }
         reloadSavedIds()
@@ -326,8 +326,12 @@ object SiriusXmProxyClient {
     }
 
     fun play(channel: SiriusXmChannel) {
-        recordPlayed(channel.id)
-        RadioPlayer.play(toRadioStation(channel, activeProxyUrl()))
+        runCatching {
+            recordPlayed(channel.id)
+            RadioPlayer.play(toRadioStation(channel, activeProxyUrl()))
+        }.onFailure { err ->
+            android.util.Log.e(SYNC_LOG_TAG, "Failed playing SiriusXM channel '${channel.name}' (${channel.id}): ${err.message}", err)
+        }
     }
 
     /**

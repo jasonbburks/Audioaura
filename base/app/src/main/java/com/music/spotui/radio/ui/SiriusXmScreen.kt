@@ -162,7 +162,7 @@ fun SiriusXmScreen(navController: NavController) {
             sort = sortOrder,
             favorites = savedIds,
             recents = recents,
-        )
+        ).distinctBy { it.id.ifBlank { it.stationUuid } }
     }
 
     val statusDotColor = when (wakeState) {
