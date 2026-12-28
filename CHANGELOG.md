@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.14
+
+- **Real DJ-Style AutoMix Upgrades**: Unlocked all 6 Orpheon `MixIdea` switches (`Bass handover`, `Clear vocals`, `Echo tail`, `Fades on the beat`, `Style by energy`, `Gentle tempo`) in regular Potify builds, added a one-tap **Apply Club DJ Preset** button (keeping consecutive album tracks gapless), respected the user's Crossfade slider on Spotify when AutoMix is enabled, added `tickCrossfade` skip logging, and added an inline note explaining dual-deck local/extension routing vs. Spotify Web Player sequential fade.
+- **3-Tab Phone Bottom Navigation**: Removed only the `Live Radio` tab button from `MainBottomNavigation` and `MainNavigationRail` so **Home**, **Search**, and **Your Library** balance evenly. Kept all Live Radio / SiriusXM screens, Library pills, Search integration, and Android Auto intact, redirecting any restored/root `LiveRadio` tab cleanly to **Your Library**. Updated `BottomNavLiveRadioUiTest`.
+- **Android Auto 4-Tab Architecture**: Rebuilt `AutoBrowser` root tabs into strictly **Home** (`Quick Start` + `Recently Played & Live`), **Music** (`Liked Songs`, `Playlists`, `Artists`, `Albums` + recents), **Talk & Books** (`Podcasts` with **New Episodes** (`NEW` badge) before **Subscribed Shows**, `Audiobooks`, `Local Files`), and **Live** (`SiriusXM` favorites + `All Channels` + category folders, `YouTube Stations`, `Live Radio` favorites + top stations). Tapping any episode in **New Episodes** now loads the full remaining list into `EpisodeListQueue` for automatic sequential playback at saved podcast speed. Wired SiriusXM channel voice search (`search` & `playFromSearch`).
+- **Unified `ArtworkProvider` & Zero Warning Triangles**: Routed all Android Auto artwork through `content://${applicationId}.artwork/...` with `http://` → `https://` rewriting (including `albumart.siriusxm.com`), proxy host allowlisting, memory+disk caching, and styled 512×512 dark liquid-glass vector fallback PNGs for every media type and SiriusXM channel badge. Fixed playable content style hints so Grid sections render properly as grids. Updated `AndroidAutoMedia3Test`.
+
 ## 1.5.13
 
 - **SiriusXM Proxied Station Icons & Fallbacks**: Routed SiriusXM station logos through `<BASE_URL>/icon?url=<encoded>` across Grid, List, Compact views, Library Hub, mini-player, Now Playing, and Media3/Android Auto metadata (`ArtworkProvider` updated with proxy host allowlisting and `albumart.siriusxm.com` support). Added channel-number/initials monogram fallbacks whenever a logo URL is missing or fails to load.

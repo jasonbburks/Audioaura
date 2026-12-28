@@ -92,4 +92,29 @@ class AndroidAutoMedia3Test {
 
         assertNull(provider.openFile(Uri.parse("content://${BuildConfig.APPLICATION_ID}.artwork/cover?f=../../secret"), "r"))
     }
+
+    @Test fun artworkProviderUpgradesHttpAndProvidesStyledFallback() {
+        val upgraded = ArtworkProvider.uriFor(
+            "http://albumart.siriusxm.com/albumart/1930/WBBTLS_GDCA-109689144-001_t.jpg",
+            fallbackKind = "siriusxm",
+            label = "Ch. 18",
+        )
+        assertTrue(upgraded != null)
+        assertEquals("content", upgraded!!.scheme)
+        assertEquals("img", upgraded.lastPathSegment)
+        assertTrue(upgraded.getQueryParameter("u")!!.startsWith("https://albumart.siriusxm.com/"))
+
+        val fb = ArtworkProvider.uriFor("", fallbackKind = "newep", label = "NEW")
+        assertTrue(fb != null)
+        assertEquals("content", fb!!.scheme)
+        assertEquals("fallback", fb.lastPathSegment)
+        assertEquals("newep", fb.getQueryParameter("k"))
+    }
+
+    @Test fun browseRootConstantsMatchFourTabArchitecture() {
+        assertEquals("aa_root_home", AutoBrowser.BROWSE_ROOT_HOME)
+        assertEquals("aa_root_music", AutoBrowser.BROWSE_ROOT_MUSIC)
+        assertEquals("aa_root_talk_books", AutoBrowser.BROWSE_ROOT_TALK_BOOKS)
+        assertEquals("aa_root_live", AutoBrowser.BROWSE_ROOT_LIVE)
+    }
 }

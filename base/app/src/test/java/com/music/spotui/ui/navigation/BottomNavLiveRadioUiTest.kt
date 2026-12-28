@@ -48,11 +48,9 @@ class BottomNavLiveRadioUiTest {
     }
 
     @Test
-    fun liveRadioTabHasIconLabelAndRoutesToLiveRadio() {
-        assertTrue(Routes.LiveRadio.icon != 0)
-        assertTrue(Routes.LiveRadio.selectedIcon != 0)
-        assertEquals(R.string.live_radio_title, Routes.LiveRadio.labelRes)
-        assertTrue(Routes.LiveRadio in TabItems)
+    fun bottomBarShowsExactlyThreeTabsEvenWhenPrefIsTrue() {
+        assertEquals(listOf(Routes.Home, Routes.Search, Routes.Library), TabItems)
+        assertTrue(Routes.LiveRadio !in TabItems)
 
         lateinit var navController: NavHostController
         rule.setContent {
@@ -67,6 +65,7 @@ class BottomNavLiveRadioUiTest {
                             composable(Routes.Search.route) { Box(Modifier.fillMaxSize()) }
                             composable(Routes.Library.route) { Box(Modifier.fillMaxSize()) }
                             composable(Routes.LiveRadio.route) { Box(Modifier.fillMaxSize()) }
+                            composable(Routes.SiriusXm.route) { Box(Modifier.fillMaxSize()) }
                         }
                     }
                 }
@@ -75,32 +74,29 @@ class BottomNavLiveRadioUiTest {
         rule.waitForIdle()
 
         val homeLabel = rule.activity.getString(R.string.navigationbar_musicappitems_home_title)
-        val liveRadioLabel = rule.activity.getString(R.string.live_radio_title)
         val searchLabel = rule.activity.getString(R.string.navigationbar_musicappitems_search_title)
+        val libraryLabel = rule.activity.getString(R.string.navigationbar_musicappitems_library_title)
+        val liveRadioLabel = rule.activity.getString(R.string.live_radio_title)
 
-        rule.onNodeWithText(homeLabel).assertIsSelected()
-        rule.onNodeWithText(liveRadioLabel).assertIsDisplayed().assertIsNotSelected().performClick()
+        rule.onNodeWithText(homeLabel).assertIsDisplayed().assertIsSelected()
+        rule.onNodeWithText(searchLabel).assertIsDisplayed().assertIsNotSelected()
+        rule.onNodeWithText(libraryLabel).assertIsDisplayed().assertIsNotSelected()
+        rule.onNodeWithText(liveRadioLabel).assertDoesNotExist()
+
+        rule.onNodeWithText(searchLabel).performClick()
         rule.waitForIdle()
-
-        assertEquals(Routes.LiveRadio.route, navController.currentBackStackEntry?.destination?.route)
-        rule.onNodeWithText(liveRadioLabel).assertIsSelected()
-        rule.onNodeWithText(homeLabel).assertIsNotSelected()
-
-        rule.onNodeWithText(searchLabel).assertIsDisplayed().performClick()
-        rule.waitForIdle()
-
         assertEquals(Routes.Search.route, navController.currentBackStackEntry?.destination?.route)
         rule.onNodeWithText(searchLabel).assertIsSelected()
-        rule.onNodeWithText(liveRadioLabel).assertIsNotSelected()
+        rule.onNodeWithText(homeLabel).assertIsNotSelected()
+
+        rule.onNodeWithText(libraryLabel).performClick()
+        rule.waitForIdle()
+        assertEquals(Routes.Library.route, navController.currentBackStackEntry?.destination?.route)
+        rule.onNodeWithText(libraryLabel).assertIsSelected()
     }
 
     @Test
-    fun hidingLiveRadioTabPersistsRedirectsActiveTabAndKeepsFallbackReachable() {
-        val app = rule.activity.application
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.init(app)
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, true)
-        assertTrue(Routes.LiveRadio in TabItems)
-
+    fun pushedLiveRadioAndSiriusXmStayNavigableAndPopBackToLibrary() {
         lateinit var navController: NavHostController
         rule.setContent {
             SpotuiTheme {
@@ -109,12 +105,12 @@ class BottomNavLiveRadioUiTest {
                     Scaffold(
                         bottomBar = { MainBottomNavigation(navController) },
                     ) { innerPadding ->
-                        NavHost(navController, startDestination = Routes.Home.route, modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        NavHost(navController, startDestination = Routes.Library.route, modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                             composable(Routes.Home.route) { Box(Modifier.fillMaxSize()) }
                             composable(Routes.Search.route) { Box(Modifier.fillMaxSize()) }
                             composable(Routes.Library.route) { Box(Modifier.fillMaxSize()) }
                             composable(Routes.LiveRadio.route) { Box(Modifier.fillMaxSize()) }
-                            composable(Routes.Settings.route) { Box(Modifier.fillMaxSize()) }
+                            composable(Routes.SiriusXm.route) { Box(Modifier.fillMaxSize()) }
                         }
                     }
                 }
@@ -122,99 +118,59 @@ class BottomNavLiveRadioUiTest {
         }
         rule.waitForIdle()
 
-        val homeLabel = rule.activity.getString(R.string.navigationbar_musicappitems_home_title)
-        val searchLabel = rule.activity.getString(R.string.navigationbar_musicappitems_search_title)
-        val libraryLabel = rule.activity.getString(R.string.navigationbar_musicappitems_yourlibrary_title)
         val liveRadioLabel = rule.activity.getString(R.string.live_radio_title)
 
-        // Open Live Radio as the active root tab.
-        rule.onNodeWithText(liveRadioLabel).assertIsDisplayed().performClick()
-        rule.waitForIdle()
-        assertEquals(Routes.LiveRadio.route, navController.currentBackStackEntry?.destination?.route)
-
-        // Hiding the bottom tab removes the item, persists across reload, and redirects cleanly to Library.
+        // Open Live Radio from Library, then press Back -> returns cleanly to Library.
         rule.runOnUiThread {
-            com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, false)
-        }
-        rule.waitForIdle()
-
-        assertEquals(false, com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab)
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.init(app)
-        assertEquals(false, com.music.spotui.data.preferences.AudioauraFilterPrefs.showLiveRadioTab)
-        assertTrue(Routes.LiveRadio !in TabItems)
-        rule.onNodeWithText(liveRadioLabel).assertDoesNotExist()
-        rule.onNodeWithText(homeLabel).assertIsDisplayed()
-        rule.onNodeWithText(searchLabel).assertIsDisplayed()
-        rule.onNodeWithText(libraryLabel).assertIsDisplayed()
-        assertEquals(Routes.Library.route, navController.currentBackStackEntry?.destination?.route)
-
-        // Pushed fallback navigation from Settings still opens Live Radio while the tab is hidden.
-        rule.runOnUiThread {
-            navController.navigate(Routes.Settings.route)
             navController.navigate(Routes.LiveRadio.route)
         }
         rule.waitForIdle()
         assertEquals(Routes.LiveRadio.route, navController.currentBackStackEntry?.destination?.route)
         rule.onNodeWithText(liveRadioLabel).assertDoesNotExist()
-
-        // Restore default so sibling tests start clean.
-        rule.runOnUiThread {
-            com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, true)
-        }
-        rule.waitForIdle()
-        assertTrue(Routes.LiveRadio in TabItems)
-    }
-
-    @Test
-    fun hidingLiveRadioTabFromSettingsRedirectsToRootTabOnBack() {
-        val app = rule.activity.application
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.init(app)
-        com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, true)
-
-        lateinit var navController: NavHostController
-        rule.setContent {
-            SpotuiTheme {
-                ProvideWindowSize {
-                    navController = rememberNavController()
-                    Scaffold(
-                        bottomBar = { MainBottomNavigation(navController) },
-                    ) { innerPadding ->
-                        NavHost(navController, startDestination = Routes.Home.route, modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                            composable(Routes.Home.route) { Box(Modifier.fillMaxSize()) }
-                            composable(Routes.Search.route) { Box(Modifier.fillMaxSize()) }
-                            composable(Routes.Library.route) { Box(Modifier.fillMaxSize()) }
-                            composable(Routes.LiveRadio.route) { Box(Modifier.fillMaxSize()) }
-                            composable(Routes.Settings.route) { Box(Modifier.fillMaxSize()) }
-                        }
-                    }
-                }
-            }
-        }
-        rule.waitForIdle()
-
-        // Flow: Library -> LiveRadio (root tab) -> Settings -> toggle Live Radio OFF -> Back
-        rule.runOnUiThread {
-            navController.navigate(Routes.Library.route)
-            navController.navigate(Routes.LiveRadio.route)
-            navController.currentBackStackEntry?.savedStateHandle?.set(KEY_LIVE_RADIO_TAB_ORIGIN, true)
-            navController.navigate(Routes.Settings.route)
-            com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, false)
-        }
-        rule.waitForIdle()
 
         rule.runOnUiThread {
             navController.popBackStack()
         }
         rule.waitForIdle()
+        assertEquals(Routes.Library.route, navController.currentBackStackEntry?.destination?.route)
 
-        val current = navController.currentBackStackEntry?.destination?.route
-        assertTrue(current == Routes.Library.route || current == Routes.Home.route)
-
-        // Restore default
+        // Open SiriusXM from Library, then press Back -> returns cleanly to Library.
         rule.runOnUiThread {
-            com.music.spotui.data.preferences.AudioauraFilterPrefs.setShowLiveRadioTab(app, true)
+            navController.navigate(Routes.SiriusXm.route)
         }
         rule.waitForIdle()
+        assertEquals(Routes.SiriusXm.route, navController.currentBackStackEntry?.destination?.route)
+
+        rule.runOnUiThread {
+            navController.popBackStack()
+        }
+        rule.waitForIdle()
+        assertEquals(Routes.Library.route, navController.currentBackStackEntry?.destination?.route)
+    }
+
+    @Test
+    fun restoredRootLiveRadioTabRedirectsToLibrary() {
+        lateinit var navController: NavHostController
+        rule.setContent {
+            SpotuiTheme {
+                ProvideWindowSize {
+                    navController = rememberNavController()
+                    Scaffold(
+                        bottomBar = { MainBottomNavigation(navController) },
+                    ) { innerPadding ->
+                        NavHost(navController, startDestination = Routes.LiveRadio.route, modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                            composable(Routes.Home.route) { Box(Modifier.fillMaxSize()) }
+                            composable(Routes.Search.route) { Box(Modifier.fillMaxSize()) }
+                            composable(Routes.Library.route) { Box(Modifier.fillMaxSize()) }
+                            composable(Routes.LiveRadio.route) { Box(Modifier.fillMaxSize()) }
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+
+        assertEquals(Routes.Library.route, navController.currentBackStackEntry?.destination?.route)
     }
 
     @Test
