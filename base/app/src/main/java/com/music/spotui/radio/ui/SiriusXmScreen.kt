@@ -147,9 +147,9 @@ fun SiriusXmScreen(navController: NavController) {
     val wakeMessage = SiriusXmProxyClient.wakeMessage
     val isEnabled = SiriusXmProxyClient.enabled
 
-    // Kick off a non-blocking refresh when opened if enabled and idle/empty/stale.
+    // Kick off a non-blocking refresh when opened if enabled and idle/empty/offline/stale.
     LaunchedEffect(isEnabled) {
-        if (isEnabled && (wakeState == WakeState.IDLE || allChannels.isEmpty())) {
+        if (isEnabled && (wakeState != WakeState.READY || allChannels.isEmpty())) {
             SiriusXmProxyClient.testAndRefresh()
         }
     }

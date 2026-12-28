@@ -845,6 +845,12 @@ object SongPlayer {
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
         }
+        if (radioStation?.isSiriusXm == true) {
+            Log.d(
+                com.music.spotui.radio.SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                "PlaybackService.update: title='$title' artist='$artist' cover='$cover' autoCover='$autoCover' sxmLiveArt='$sxmLiveArt'",
+            )
+        }
         PlaybackService.update(Graph.app, NowPlayingInfo(
             id = if (ad) "spotify:ad" else _nowPlaying.value.uri,
             title = title,
@@ -1163,6 +1169,28 @@ object SongPlayer {
         }
         saveLastTrack(song, uri, liked, s.contextUri.orEmpty(), s.contextName.orEmpty(), queue = spotifyQueueOf(id))
         trackListen(uri, song, com.music.spotui.data.local.ListenHistory.Source.SPOTIFY, playing)
+        val spotifyCtxId = s.contextUri.orEmpty().ifBlank { uri }
+        val spotifyCtxName = s.contextName.orEmpty().ifBlank { song.album }.ifBlank { "Spotify" }
+        com.music.spotui.data.local.UnifiedListeningTracker.onPlaybackState(
+            source = com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SPOTIFY,
+            contextId = spotifyCtxId,
+            contextName = spotifyCtxName,
+            channelNumber = null,
+            isPlaying = playing && !adState.value,
+            isBuffering = isBuffering,
+        )
+        if (!adState.value) {
+            com.music.spotui.data.local.UnifiedListeningTracker.onTrackMetadata(
+                source = com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SPOTIFY,
+                contextName = spotifyCtxName,
+                title = song.title,
+                artist = song.singer,
+                album = song.album,
+                artUrl = song.coverUri,
+                isPlaying = playing,
+                isBuffering = isBuffering,
+            )
+        }
         // A song never asked about (the one restored at launch is not a change): its state is asked
         // once, not read as "not liked" until the next song. A failed ask is not repeated by every state.
         if (!trackChanged && library[uri] == null) refreshCurrentLiked(fromState = true)
@@ -4653,6 +4681,12 @@ object SongPlayer {
             val liked = likeUri?.let { likedFor(it, library[it] ?: false) } ?: false
             // Its large cover, as a song Spotify plays shows (the queue keeps the small one).
             val cover = app.myspoti.host.android.Covers.large(song.coverUri)
+            if (t.isRadio && com.music.spotui.radio.RadioPlayer.current()?.isSiriusXm == true) {
+                Log.d(
+                    com.music.spotui.radio.SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                    "CurrentSongState.update: title='${song.title}' artist='${song.singer}' album='${song.album}' cover='$cover' ctx='${shown.contextName}'",
+                )
+            }
             boundState?.let { st ->
                 st.likeState.value = liked
                 st.updateSongState(cover, song.title, song.singer, isPlaying, song.id, 0, song.album)
@@ -4692,6 +4726,46 @@ object SongPlayer {
                 "local:${t.id}"
             }
             trackListen(listenKey, song, source, isPlaying)
+            val activeRadio = com.music.spotui.radio.RadioPlayer.current()
+            val trackingSource = when {
+                activeRadio?.isSiriusXm == true -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SIRIUSXM
+                activeRadio?.isYouTubeLive == true || isYtLive || ytVideoId.isNotBlank() || com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(t.uri) ->
+                    com.music.spotui.data.local.ListenLedgerDb.TrackingSource.YOUTUBE
+                t.isRadio -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.RADIO
+                else -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.LOCAL
+            }
+            val trackingContextId = when {
+                activeRadio?.isSiriusXm == true -> com.music.spotui.radio.RadioPlayer.siriusXmChannelIdOf(activeRadio)
+                activeRadio?.isYouTubeLive == true -> activeRadio.youtubeVideoId.ifBlank { activeRadio.stationUuid }
+                activeRadio != null -> activeRadio.stationUuid
+                ytVideoId.isNotBlank() -> ytVideoId
+                else -> LocalPlayer.contextUri.ifBlank { "local:${t.id}" }
+            }
+            val trackingContextName = when {
+                activeRadio != null -> activeRadio.name
+                t.isAudiobook -> LocalPlayer.contextName.ifBlank { song.album.ifBlank { "Audiobook" } }
+                else -> LocalPlayer.contextName.ifBlank { song.album.ifBlank { trackingSource.displayName } }
+            }
+            val trackingChannelNum = activeRadio?.takeIf { it.isSiriusXm && it.channelNumber > 0 }?.channelNumber
+            val localBuffering = LocalPlayer.isBuffering()
+            com.music.spotui.data.local.UnifiedListeningTracker.onPlaybackState(
+                source = trackingSource,
+                contextId = trackingContextId,
+                contextName = trackingContextName,
+                channelNumber = trackingChannelNum,
+                isPlaying = isPlaying,
+                isBuffering = localBuffering,
+            )
+            com.music.spotui.data.local.UnifiedListeningTracker.onTrackMetadata(
+                source = trackingSource,
+                contextName = trackingContextName,
+                title = song.title,
+                artist = song.singer,
+                album = song.album,
+                artUrl = cover,
+                isPlaying = isPlaying,
+                isBuffering = localBuffering,
+            )
             // An extension's stream, download, or local device track: kept as the latest session track
             // so offline notifications/restores never revert to an earlier Spotify track.
             val persistUri = likeUri ?: "local:${t.id}"
@@ -4749,11 +4823,12 @@ object SongPlayer {
     private fun streamedTrackId(t: com.music.spotui.data.local.LocalTrack) =
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
 
-    /** Re-publishes the active local track's metadata (e.g., when a live YouTube station's song changes). */
-    fun refreshCurrentLocalMeta() {
-        val t = LocalPlayer.current() ?: return
-        if (!LocalPlayer.active.value) return
+    /** Re-publishes the active local track's metadata (e.g., when a live SiriusXM/YouTube station's song changes). */
+    fun refreshCurrentLocalMeta(): Boolean {
+        val t = LocalPlayer.current() ?: return false
+        if (!LocalPlayer.active.value) return false
         onLocalState(t, playing, getCurrentPosition(), durationMs)
+        return true
     }
 
     private fun localSong(t: com.music.spotui.data.local.LocalTrack, dur: Long = t.durationMs): SongsModel {

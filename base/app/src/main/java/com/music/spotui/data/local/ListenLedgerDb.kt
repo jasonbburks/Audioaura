@@ -18,10 +18,86 @@ import java.util.Locale
  */
 object ListenLedgerDb {
     private const val DB_NAME = "audioaura_listen_ledger.db"
-    private const val DB_VERSION = 3
+    private const val DB_VERSION = 4
     private const val TABLE = "listens"
     private const val TABLE_SAVED_STATIONS = "saved_stations"
     private const val TABLE_SXM_CHANNELS = "sxm_channels"
+    private const val TABLE_LISTENING_SESSIONS = "listening_sessions"
+    private const val TABLE_PLAYED_TRACKS = "played_tracks"
+
+    /** Unified source enum for session time tracking and track play logging. */
+    enum class TrackingSource(val displayName: String) {
+        SIRIUSXM("SiriusXM"),
+        YOUTUBE("YouTube"),
+        RADIO("Live Radio"),
+        SPOTIFY("Spotify"),
+        LOCAL("Local"),
+    }
+
+    /** Supported aggregation time ranges for unified listening stats. */
+    enum class StatsTimeRange(val label: String, val durationMs: Long?) {
+        WEEKLY("Weekly", 7L * 86_400_000L),
+        MONTHLY("Monthly", 30L * 86_400_000L),
+        YEARLY("Yearly", 365L * 86_400_000L),
+        ALL_TIME("All-Time", null),
+    }
+
+    /** A contiguous active playback session (paused and buffering time excluded). */
+    data class ListeningSession(
+        val id: Long = 0L,
+        val source: TrackingSource,
+        val contextId: String,
+        val contextName: String,
+        val channelNumber: Int? = null,
+        val startedAtMs: Long,
+        val endedAtMs: Long,
+        val durationMs: Long,
+    )
+
+    /** A qualified track play logged after remaining active for at least 30 seconds. */
+    data class PlayedTrack(
+        val id: Long = 0L,
+        val source: TrackingSource,
+        val contextName: String,
+        val title: String,
+        val artist: String,
+        val album: String? = null,
+        val artUrl: String? = null,
+        val playedAtMs: Long,
+    )
+
+    /** Aggregated active listening time grouped by [TrackingSource]. */
+    data class SourceTimeTotal(
+        val source: TrackingSource,
+        val durationMs: Long,
+    ) {
+        val minutes: Long get() = durationMs / 60_000L
+        val formattedDuration: String get() = formatDurationMs(durationMs)
+    }
+
+    /** Aggregated active listening time grouped by channel / station / context. */
+    data class ContextTimeTotal(
+        val source: TrackingSource,
+        val contextId: String,
+        val contextName: String,
+        val channelNumber: Int? = null,
+        val durationMs: Long,
+    ) {
+        val minutes: Long get() = durationMs / 60_000L
+        val displayLabel: String
+            get() = "$contextName (${source.displayName}) — $minutes min"
+    }
+
+    fun formatDurationMs(durationMs: Long): String {
+        val totalMin = (durationMs.coerceAtLeast(0L)) / 60_000L
+        val hours = totalMin / 60L
+        val remMin = totalMin % 60L
+        return when {
+            hours > 0L && remMin > 0L -> "${hours}h ${remMin}m"
+            hours > 0L -> "${hours}h"
+            else -> "$totalMin min"
+        }
+    }
 
     /** Cached SiriusXM channel lineup stored in WAL SQLite for instant cold-start rendering. */
     data class CachedSiriusXmChannel(
@@ -249,7 +325,244 @@ object ListenLedgerDb {
             db.delete(TABLE, null, null)
             db.delete(TABLE_SAVED_STATIONS, null, null)
             db.delete(TABLE_SXM_CHANNELS, null, null)
+            db.delete(TABLE_LISTENING_SESSIONS, null, null)
+            db.delete(TABLE_PLAYED_TRACKS, null, null)
         }
+    }
+
+    // ── Unified Listening Sessions & Played Tracks ──
+
+    /** Inserts a new [ListeningSession] (when `id <= 0`) or updates an existing active session row. */
+    fun upsertListeningSession(session: ListeningSession): Long {
+        val h = helper ?: return -1L
+        if (session.contextId.isBlank() || session.contextName.isBlank()) return -1L
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return -1L
+        val safeDuration = session.durationMs.coerceAtLeast(0L)
+        val values = ContentValues().apply {
+            put("source", session.source.name)
+            put("context_id", session.contextId)
+            put("context_name", session.contextName)
+            if (session.channelNumber != null && session.channelNumber > 0) {
+                put("channel_number", session.channelNumber)
+            } else {
+                putNull("channel_number")
+            }
+            put("started_at_ms", session.startedAtMs)
+            put("ended_at_ms", session.endedAtMs.coerceAtLeast(session.startedAtMs))
+            put("duration_ms", safeDuration)
+        }
+        return runCatching {
+            if (session.id > 0L) {
+                val updated = db.update(TABLE_LISTENING_SESSIONS, values, "id = ?", arrayOf(session.id.toString()))
+                if (updated > 0) session.id else db.insert(TABLE_LISTENING_SESSIONS, null, values)
+            } else {
+                db.insert(TABLE_LISTENING_SESSIONS, null, values)
+            }
+        }.getOrDefault(-1L)
+    }
+
+    /** Inserts a qualified played track row into `played_tracks`. */
+    fun insertPlayedTrack(track: PlayedTrack): Long {
+        val h = helper ?: return -1L
+        if (track.title.isBlank()) return -1L
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return -1L
+        val values = ContentValues().apply {
+            put("source", track.source.name)
+            put("context_name", track.contextName)
+            put("title", track.title.trim())
+            put("artist", track.artist.trim())
+            if (!track.album.isNullOrBlank()) put("album", track.album.trim()) else putNull("album")
+            if (!track.artUrl.isNullOrBlank()) put("art_url", track.artUrl.trim()) else putNull("art_url")
+            put("played_at_ms", track.playedAtMs)
+        }
+        return runCatching {
+            db.insert(TABLE_PLAYED_TRACKS, null, values)
+        }.getOrDefault(-1L)
+    }
+
+    private fun sinceMsFor(range: StatsTimeRange, nowMs: Long): Long =
+        range.durationMs?.let { (nowMs - it).coerceAtLeast(0L) } ?: 0L
+
+    /** Sums active listening duration grouped by [TrackingSource] within [range]. */
+    fun sumDurationBySource(
+        range: StatsTimeRange,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<SourceTimeTotal> = sumDurationBySourceSince(sinceMsFor(range, nowMs))
+
+    fun sumDurationBySourceSince(sinceMs: Long = 0L): List<SourceTimeTotal> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val out = ArrayList<SourceTimeTotal>()
+        runCatching {
+            db.rawQuery(
+                """
+                SELECT source, SUM(duration_ms) AS total_ms
+                FROM $TABLE_LISTENING_SESSIONS
+                WHERE started_at_ms >= ?
+                GROUP BY source
+                ORDER BY total_ms DESC
+                """.trimIndent(),
+                arrayOf(sinceMs.toString()),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val src = runCatching { TrackingSource.valueOf(c.getString(0).orEmpty()) }.getOrNull() ?: continue
+                    val ms = c.getLong(1)
+                    if (ms > 0L) out += SourceTimeTotal(source = src, durationMs = ms)
+                }
+            }
+        }
+        return out
+    }
+
+    /** Sums active listening duration grouped by channel/station/context within [range]. */
+    fun sumDurationByContext(
+        range: StatsTimeRange,
+        source: TrackingSource? = null,
+        limit: Int = 20,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<ContextTimeTotal> = sumDurationByContextSince(sinceMsFor(range, nowMs), source, limit)
+
+    fun sumDurationByContextSince(
+        sinceMs: Long = 0L,
+        source: TrackingSource? = null,
+        limit: Int = 20,
+    ): List<ContextTimeTotal> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val out = ArrayList<ContextTimeTotal>()
+        val where = if (source != null) "WHERE started_at_ms >= ? AND source = ?" else "WHERE started_at_ms >= ?"
+        val args = if (source != null) arrayOf(sinceMs.toString(), source.name, limit.toString()) else arrayOf(sinceMs.toString(), limit.toString())
+        runCatching {
+            db.rawQuery(
+                """
+                SELECT source, context_id, MAX(context_name), MAX(channel_number), SUM(duration_ms) AS total_ms
+                FROM $TABLE_LISTENING_SESSIONS
+                $where
+                GROUP BY source, context_id
+                ORDER BY total_ms DESC
+                LIMIT ?
+                """.trimIndent(),
+                args,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val src = runCatching { TrackingSource.valueOf(c.getString(0).orEmpty()) }.getOrNull() ?: continue
+                    val chNum = if (c.isNull(3)) null else c.getInt(3).takeIf { it > 0 }
+                    val ms = c.getLong(4)
+                    if (ms > 0L) {
+                        out += ContextTimeTotal(
+                            source = src,
+                            contextId = c.getString(1).orEmpty(),
+                            contextName = c.getString(2).orEmpty(),
+                            channelNumber = chNum,
+                            durationMs = ms,
+                        )
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Total active listening duration in ms across all (or one) source within [range]. */
+    fun totalListeningDurationMs(
+        range: StatsTimeRange,
+        source: TrackingSource? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long {
+        val sinceMs = sinceMsFor(range, nowMs)
+        val h = helper ?: return 0L
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return 0L
+        val sql = if (source != null) {
+            "SELECT COALESCE(SUM(duration_ms), 0) FROM $TABLE_LISTENING_SESSIONS WHERE started_at_ms >= ? AND source = ?"
+        } else {
+            "SELECT COALESCE(SUM(duration_ms), 0) FROM $TABLE_LISTENING_SESSIONS WHERE started_at_ms >= ?"
+        }
+        val args = if (source != null) arrayOf(sinceMs.toString(), source.name) else arrayOf(sinceMs.toString())
+        return runCatching {
+            db.rawQuery(sql, args).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+        }.getOrDefault(0L)
+    }
+
+    /** Reads raw [ListeningSession] rows (newest first). */
+    fun listListeningSessions(sinceMs: Long = 0L, source: TrackingSource? = null): List<ListeningSession> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val sel = if (source != null) "started_at_ms >= ? AND source = ?" else "started_at_ms >= ?"
+        val args = if (source != null) arrayOf(sinceMs.toString(), source.name) else arrayOf(sinceMs.toString())
+        val out = ArrayList<ListeningSession>()
+        runCatching {
+            db.query(
+                TABLE_LISTENING_SESSIONS,
+                arrayOf("id", "source", "context_id", "context_name", "channel_number", "started_at_ms", "ended_at_ms", "duration_ms"),
+                sel,
+                args,
+                null,
+                null,
+                "started_at_ms DESC",
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val src = runCatching { TrackingSource.valueOf(c.getString(1).orEmpty()) }.getOrNull() ?: continue
+                    out += ListeningSession(
+                        id = c.getLong(0),
+                        source = src,
+                        contextId = c.getString(2).orEmpty(),
+                        contextName = c.getString(3).orEmpty(),
+                        channelNumber = if (c.isNull(4)) null else c.getInt(4).takeIf { it > 0 },
+                        startedAtMs = c.getLong(5),
+                        endedAtMs = c.getLong(6),
+                        durationMs = c.getLong(7),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    /** Reads qualified [PlayedTrack] rows (newest first) within [range]. */
+    fun listRecentPlayedTracks(
+        range: StatsTimeRange = StatsTimeRange.ALL_TIME,
+        source: TrackingSource? = null,
+        limit: Int = 50,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<PlayedTrack> = listRecentPlayedTracksSince(sinceMsFor(range, nowMs), source, limit)
+
+    fun listRecentPlayedTracksSince(
+        sinceMs: Long = 0L,
+        source: TrackingSource? = null,
+        limit: Int = 50,
+    ): List<PlayedTrack> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val sel = if (source != null) "played_at_ms >= ? AND source = ?" else "played_at_ms >= ?"
+        val args = if (source != null) arrayOf(sinceMs.toString(), source.name) else arrayOf(sinceMs.toString())
+        val out = ArrayList<PlayedTrack>()
+        runCatching {
+            db.query(
+                TABLE_PLAYED_TRACKS,
+                arrayOf("id", "source", "context_name", "title", "artist", "album", "art_url", "played_at_ms"),
+                sel,
+                args,
+                null,
+                null,
+                "played_at_ms DESC",
+                limit.toString(),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val src = runCatching { TrackingSource.valueOf(c.getString(1).orEmpty()) }.getOrNull() ?: continue
+                    out += PlayedTrack(
+                        id = c.getLong(0),
+                        source = src,
+                        contextName = c.getString(2).orEmpty(),
+                        title = c.getString(3).orEmpty(),
+                        artist = c.getString(4).orEmpty(),
+                        album = if (c.isNull(5)) null else c.getString(5),
+                        artUrl = if (c.isNull(6)) null else c.getString(6),
+                        playedAtMs = c.getLong(7),
+                    )
+                }
+            }
+        }
+        return out
     }
 
     /** Atomically replaces the cached SiriusXM channel lineup in WAL SQLite. */
@@ -453,6 +766,8 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_listens_type ON $TABLE ($COL_ACCOUNT, $COL_MEDIA_TYPE)")
             createSavedStationsTable(db)
             createSiriusXmChannelsTable(db)
+            createListeningSessionsTable(db)
+            createPlayedTracksTable(db)
         }
 
         private fun createSavedStationsTable(db: SQLiteDatabase) {
@@ -494,12 +809,55 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_sxm_channels_num ON $TABLE_SXM_CHANNELS (channel_number, name)")
         }
 
+        private fun createListeningSessionsTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_LISTENING_SESSIONS (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    context_id TEXT NOT NULL,
+                    context_name TEXT NOT NULL,
+                    channel_number INTEGER,
+                    started_at_ms INTEGER NOT NULL,
+                    ended_at_ms INTEGER NOT NULL,
+                    duration_ms INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sessions_started ON $TABLE_LISTENING_SESSIONS (started_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sessions_source_started ON $TABLE_LISTENING_SESSIONS (source, started_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_sessions_context ON $TABLE_LISTENING_SESSIONS (source, context_id, started_at_ms DESC)")
+        }
+
+        private fun createPlayedTracksTable(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_PLAYED_TRACKS (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    context_name TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    artist TEXT NOT NULL,
+                    album TEXT,
+                    art_url TEXT,
+                    played_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_played_tracks_time ON $TABLE_PLAYED_TRACKS (played_at_ms DESC)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_played_tracks_source_time ON $TABLE_PLAYED_TRACKS (source, played_at_ms DESC)")
+        }
+
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
                 createSavedStationsTable(db)
             }
             if (oldVersion < 3) {
                 createSiriusXmChannelsTable(db)
+            }
+            if (oldVersion < 4) {
+                createListeningSessionsTable(db)
+                createPlayedTracksTable(db)
             }
         }
     }

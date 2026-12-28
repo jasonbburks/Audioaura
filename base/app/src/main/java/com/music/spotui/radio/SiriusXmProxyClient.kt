@@ -42,10 +42,13 @@ object SiriusXmProxyClient {
     private const val K_SORT_ORDER = "sort_order"
     private const val K_RECENTS_JSON = "recents_json"
     private const val K_LAST_UPDATED_MS = "last_updated_ms"
+    private const val K_CACHE_VERSION = "sxm_cache_version"
+    private const val CURRENT_CACHE_VERSION = 2
 
     const val DEFAULT_PROXY_URL = "https://siriusxm-perl-proxy-ou2u.onrender.com"
     const val SOURCE_TYPE = "SIRIUSXM"
     const val STATION_PREFIX = "sxm-"
+    const val NOW_PLAYING_LOG_TAG = "SxmNowPlaying"
 
     private const val CONNECT_TIMEOUT_SEC = 45L
     private const val READ_TIMEOUT_SEC = 60L
@@ -140,9 +143,14 @@ object SiriusXmProxyClient {
         lastUpdatedMs = p.getLong(K_LAST_UPDATED_MS, 0L)
         recentPlayedMs = loadRecentsJson(p.getString(K_RECENTS_JSON, null))
 
-        // Hydrate instantaneously from WAL SQLite cache.
+        // Invalidate stale cache if version bumped or containing un-sanitized http logo URLs
+        val storedVer = p.getInt(K_CACHE_VERSION, 0)
         val cached = ListenLedgerDb.getCachedSiriusXmChannels()
-        if (cached.isNotEmpty()) {
+        if (storedVer < CURRENT_CACHE_VERSION || cached.any { it.logoUrl.isBlank() || it.logoUrl.startsWith("http://") }) {
+            ListenLedgerDb.clearSiriusXmChannels()
+            p.edit().putInt(K_CACHE_VERSION, CURRENT_CACHE_VERSION).apply()
+            channels = emptyList()
+        } else if (cached.isNotEmpty()) {
             channels = cached.map { fromCached(it) }
             if (wakeState == WakeState.IDLE) {
                 wakeState = WakeState.OFFLINE
@@ -421,6 +429,7 @@ object SiriusXmProxyClient {
 
     /**
      * Fetches live track metadata from `GET <baseUrl>/nowplaying/<channelId>`.
+     * Logs every step under Logcat tag `SxmNowPlaying` for end-to-end diagnostics.
      * Returns `null` on timeout, network failure, or empty metadata so callers keep displaying
      * the previous valid track or channel fallback without flickering.
      */
@@ -429,20 +438,51 @@ object SiriusXmProxyClient {
         baseUrl: String = activeProxyUrl(),
     ): YouTubeLiveStations.LiveNowPlaying? = withContext(Dispatchers.IO) {
         val cleanId = channelId.removePrefix(STATION_PREFIX).trim()
-        if (cleanId.isBlank()) return@withContext null
+        if (cleanId.isBlank()) {
+            android.util.Log.w(NOW_PLAYING_LOG_TAG, "Skipping fetch: blank channelId (raw='$channelId')")
+            return@withContext null
+        }
         val cleanBase = normalizeProxyUrl(baseUrl)
         val encodedId = URLEncoder.encode(cleanId, "UTF-8")
         val url = "$cleanBase/nowplaying/$encodedId"
+        android.util.Log.d(NOW_PLAYING_LOG_TAG, "Requesting GET $url (rawChannelId='$channelId', cleanId='$cleanId')")
         val req = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .build()
-        runCatching {
+        try {
             nowPlayingHttp.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                parseNowPlaying(resp.body.string(), cleanBase)
+                val rawBody = try {
+                    resp.body.string()
+                } catch (e: Exception) {
+                    android.util.Log.e(
+                        NOW_PLAYING_LOG_TAG,
+                        "Failed reading body for $url (HTTP ${resp.code}): ${e.javaClass.simpleName}: ${e.message}",
+                        e,
+                    )
+                    return@use null
+                }
+                android.util.Log.d(
+                    NOW_PLAYING_LOG_TAG,
+                    "Response HTTP ${resp.code} from $url | body=${rawBody.take(1000)}",
+                )
+                if (!resp.isSuccessful) {
+                    android.util.Log.w(
+                        NOW_PLAYING_LOG_TAG,
+                        "Non-2xx HTTP ${resp.code} from $url | body=${rawBody.take(500)}",
+                    )
+                    return@use null
+                }
+                parseNowPlaying(rawBody, cleanBase)
             }
-        }.getOrNull()
+        } catch (e: Exception) {
+            android.util.Log.e(
+                NOW_PLAYING_LOG_TAG,
+                "Request failed for $url: ${e.javaClass.simpleName}: ${e.message}",
+                e,
+            )
+            null
+        }
     }
 
     /**
@@ -455,18 +495,41 @@ object SiriusXmProxyClient {
         json: String,
         baseUrl: String = activeProxyUrl(),
     ): YouTubeLiveStations.LiveNowPlaying? {
-        if (json.isBlank()) return null
-        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        if (json.isBlank()) {
+            android.util.Log.w(NOW_PLAYING_LOG_TAG, "Parse skipped: blank JSON body")
+            return null
+        }
+        val obj = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            android.util.Log.e(
+                NOW_PLAYING_LOG_TAG,
+                "JSON parse error: ${e.javaClass.simpleName}: ${e.message} | raw=${json.take(500)}",
+                e,
+            )
+            return null
+        }
         val title = obj.firstNonBlank("title", "song", "track")
         val artist = obj.firstNonBlank("artist", "performer")
         val album = obj.firstNonBlank("album")
+        val respChannelId = obj.firstNonBlank("channelId", "channel_id", "id")
         val rawArt = obj.firstNonBlank("artUrl", "art_url", "artworkUrl", "artwork", "coverUrl", "image")
-        if (title.isBlank() && artist.isBlank()) return null
+        if (title.isBlank() && artist.isBlank()) {
+            android.util.Log.w(
+                NOW_PLAYING_LOG_TAG,
+                "Parsed empty title & artist (channelId='$respChannelId') | raw=${json.take(500)}",
+            )
+            return null
+        }
         val resolvedArt = if (rawArt.isNotBlank()) proxiedIconUrl(rawArt, baseUrl) else ""
         val subtitle = listOfNotNull(
             artist.takeIf { it.isNotBlank() },
             title.takeIf { it.isNotBlank() },
         ).joinToString(" - ")
+        android.util.Log.d(
+            NOW_PLAYING_LOG_TAG,
+            "Parsed OK: channelId='$respChannelId' title='$title' artist='$artist' album='$album' rawArt='$rawArt' resolvedArt='$resolvedArt'",
+        )
         return YouTubeLiveStations.LiveNowPlaying(
             title = title,
             artist = artist,
@@ -649,18 +712,21 @@ object SiriusXmProxyClient {
             }
         }
         val resolved = when {
+            trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
             trimmed.startsWith("/") -> "$cleanBase$trimmed"
-            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) ->
-                sanitizeLogoUrl(trimmed)
+            trimmed.contains('/') || trimmed.contains('.') -> "$cleanBase/$trimmed"
             else -> return ""
         }
         // Only proxy external logo URLs; if it already points directly to our proxy origin, leave it as-is.
-        if (resolved.startsWith("$cleanBase/icon", ignoreCase = true)) return resolved
+        if (resolved.startsWith("$cleanBase/icon", ignoreCase = true) || resolved.startsWith("$cleanBase/images", ignoreCase = true)) {
+            return resolved
+        }
         return "$cleanBase/icon?url=${URLEncoder.encode(resolved, "UTF-8")}"
     }
 
     /** Extracts the original logo URL when given a `/icon?url=<encoded>` URL, otherwise sanitizes it. */
-    private fun unwrapProxiedIconUrl(raw: String): String {
+    fun unwrapProxiedIconUrl(raw: String): String {
         val trimmed = raw.trim()
         val idx = trimmed.indexOf("/icon?url=", ignoreCase = true)
         if (idx >= 0) {
@@ -699,9 +765,15 @@ object SiriusXmProxyClient {
             val rawCat = c.firstNonBlank("category", "superCategory", "group", "genre", "shortCategory")
             val rawGenre = c.firstNonBlank("genre", "category", "shortCategory")
             val rawLogo = c.firstNonBlank("logoUrl", "image", "largeLogoUrl", "logo_url", "logo", "artwork", "icon", "coverUrl", "cover_url")
-            val logo = sanitizeLogoUrl(rawLogo)
             val rawStream = c.firstNonBlank("streamUrl", "stream_url", "hlsUrl", "hls_url", "url")
             val stream = rawStream.ifBlank { "$cleanBase/$id.m3u8" }
+            if (i == 0 && rawLogo.isNotBlank()) {
+                android.util.Log.d(
+                    NOW_PLAYING_LOG_TAG,
+                    "Sample /channels[0]: id='$id' jsonChannelId='${c.optString("channelId")}' name='$name' num=$number stream='$stream' rawLogo='$rawLogo'",
+                )
+            }
+            val logo = sanitizeLogoUrl(rawLogo)
             val isFav = c.optBoolean("isFavorite", false) || c.optBoolean("is_favorite", false)
             val nowPlayingObj = c.optJSONObject("nowPlaying") ?: c.optJSONObject("now_playing")
             val nowPlaying = if (nowPlayingObj != null) {

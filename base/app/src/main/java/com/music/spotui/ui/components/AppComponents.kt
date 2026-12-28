@@ -387,8 +387,13 @@ fun MiniPlayer() {
                 ) { m ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     val miniSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
+                    val miniSxmLiveArt = miniSxmStation?.let {
+                        com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
+                            com.music.spotui.radio.RadioPlayer.stableId(it),
+                        )?.artUrl?.takeIf { u -> u.isNotBlank() }
+                    }
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
-                        if (miniSxmStation != null && page == 1) {
+                        if (miniSxmStation != null && page == 1 && miniSxmLiveArt == null) {
                             com.music.spotui.radio.ui.RadioStationCover(
                                 station = miniSxmStation,
                                 compact = true,
@@ -397,7 +402,7 @@ fun MiniPlayer() {
                         } else {
                             GlideImage(
                                 modifier = Modifier.size(40.dp),
-                                model = m.cover,
+                                model = if (miniSxmStation != null && page == 1 && miniSxmLiveArt != null) miniSxmLiveArt else m.cover,
                                 contentScale = ContentScale.Crop,
                                 failure = placeholder(R.drawable.placeholder),
                                 loading = placeholder(R.drawable.placeholder),

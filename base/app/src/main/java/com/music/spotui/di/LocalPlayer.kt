@@ -831,6 +831,7 @@ object LocalPlayer {
     fun stop() {
         if (!active.value) return
         saveAudiobookProgress(force = true)
+        com.music.spotui.data.local.UnifiedListeningTracker.flushAndClose()
         handler.removeCallbacks(audiobookTick)
         handler.removeCallbacks(radioBufferWatchdog)
         CastPlayback.stop(back = false)

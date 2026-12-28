@@ -97,7 +97,8 @@ object RadioCoverMetadataParser {
         if (!url.startsWith("http://", ignoreCase = true) &&
             !url.startsWith("https://", ignoreCase = true) &&
             !url.startsWith("content://", ignoreCase = true) &&
-            !url.startsWith("file://", ignoreCase = true)
+            !url.startsWith("file://", ignoreCase = true) &&
+            !url.startsWith("/")
         ) {
             return true
         }

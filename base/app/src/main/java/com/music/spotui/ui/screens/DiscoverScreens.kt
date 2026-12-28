@@ -481,6 +481,52 @@ fun RecapScreen(navController: NavController) {
     var showPhoneInfo by remember { mutableStateOf(false) }
 
     val selectedSource = sourceFilters.getOrNull(sourceFilterIdx)?.second
+    val trackingRange = when (period) {
+        0 -> com.music.spotui.data.local.ListenLedgerDb.StatsTimeRange.WEEKLY
+        1 -> com.music.spotui.data.local.ListenLedgerDb.StatsTimeRange.MONTHLY
+        2 -> com.music.spotui.data.local.ListenLedgerDb.StatsTimeRange.YEARLY
+        else -> com.music.spotui.data.local.ListenLedgerDb.StatsTimeRange.ALL_TIME
+    }
+    val trackingFilter = when (selectedSource) {
+        ListenHistory.Source.SPOTIFY -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SPOTIFY
+        ListenHistory.Source.YOUTUBE -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.YOUTUBE
+        ListenHistory.Source.RADIO -> null // radio filter shows Live Radio + SiriusXM in unified totals
+        ListenHistory.Source.LOCAL -> com.music.spotui.data.local.ListenLedgerDb.TrackingSource.LOCAL
+        else -> null
+    }
+    val sessionStats by produceState(
+        initialValue = Triple(
+            emptyList<com.music.spotui.data.local.ListenLedgerDb.SourceTimeTotal>(),
+            emptyList<com.music.spotui.data.local.ListenLedgerDb.ContextTimeTotal>(),
+            emptyList<com.music.spotui.data.local.ListenLedgerDb.PlayedTrack>(),
+        ),
+        trackingRange,
+        selectedSource,
+        tab,
+    ) {
+        com.music.spotui.data.local.UnifiedListeningTracker.onHeartbeat()
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val db = com.music.spotui.data.local.ListenLedgerDb
+            val bySource = db.sumDurationBySource(trackingRange)
+            val byContext = if (selectedSource == ListenHistory.Source.RADIO) {
+                db.sumDurationByContext(trackingRange, limit = 50).filter {
+                    it.source == com.music.spotui.data.local.ListenLedgerDb.TrackingSource.RADIO ||
+                        it.source == com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SIRIUSXM
+                }.take(15)
+            } else {
+                db.sumDurationByContext(trackingRange, source = trackingFilter, limit = 15)
+            }
+            val recentTracks = if (selectedSource == ListenHistory.Source.RADIO) {
+                db.listRecentPlayedTracks(trackingRange, limit = 60).filter {
+                    it.source == com.music.spotui.data.local.ListenLedgerDb.TrackingSource.RADIO ||
+                        it.source == com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SIRIUSXM
+                }.take(20)
+            } else {
+                db.listRecentPlayedTracks(trackingRange, source = trackingFilter, limit = 20)
+            }
+            Triple(bySource, byContext, recentTracks)
+        }
+    }
     val loaded by produceState<Triple<ListenHistory.Recap, List<ListenHistory.WeekSummary>, Map<String, Int>>?>(null, period, sourceFilterIdx) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -748,6 +794,176 @@ fun RecapScreen(navController: NavController) {
                 phoneRanked(R.string.recap_top_albums, recap.topAlbums)
                 phoneRanked(R.string.recap_top_podcasts, recap.topPodcasts)
                 phoneRanked(R.string.recap_top_radio_stations, recap.topRadioStations)
+
+                // ── Unified Listening Sessions & Track Log (all sources) ──
+                val sourceTotals = sessionStats.first
+                val contextTotals = sessionStats.second
+                val recentPlayedTracks = sessionStats.third
+                if (sourceTotals.isNotEmpty()) {
+                    val maxSrcMs = sourceTotals.maxOf { it.durationMs }.coerceAtLeast(1L)
+                    item(key = "unified:sources-hdr") {
+                        Text(
+                            text = "Time by source",
+                            color = AppText,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 8.dp),
+                        )
+                    }
+                    items(sourceTotals.size, key = { i -> "unified:src:${sourceTotals[i].source.name}" }) { i ->
+                        val row = sourceTotals[i]
+                        val barColor = when (row.source) {
+                            com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SIRIUSXM -> Color(0xFF93C5FD)
+                            com.music.spotui.data.local.ListenLedgerDb.TrackingSource.YOUTUBE -> Color(0xFFFF4D4D)
+                            com.music.spotui.data.local.ListenLedgerDb.TrackingSource.RADIO -> Color(0xFF00E5FF)
+                            com.music.spotui.data.local.ListenLedgerDb.TrackingSource.SPOTIFY -> Color(0xFF1DB954)
+                            com.music.spotui.data.local.ListenLedgerDb.TrackingSource.LOCAL -> Color(0xFFFFC107)
+                        }
+                        val fraction = (row.durationMs.toFloat() / maxSrcMs.toFloat()).coerceIn(0.03f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = row.source.displayName,
+                                    color = AppText,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = row.formattedDuration,
+                                    color = Subtle,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White.copy(alpha = 0.08f)),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(barColor),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (contextTotals.isNotEmpty()) {
+                    item(key = "unified:contexts-hdr") {
+                        Text(
+                            text = "Channels & stations",
+                            color = AppText,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 8.dp),
+                        )
+                    }
+                    items(contextTotals.size, key = { i -> "unified:ctx:${contextTotals[i].source.name}:${contextTotals[i].contextId}" }) { i ->
+                        val row = contextTotals[i]
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 7.dp),
+                        ) {
+                            Text("${i + 1}", color = Subtle, fontSize = 15.sp, modifier = Modifier.width(26.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = row.displayLabel,
+                                    color = AppText,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (row.channelNumber != null && row.channelNumber > 0) {
+                                    Text(
+                                        text = "Ch. ${row.channelNumber}",
+                                        color = Subtle,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (recentPlayedTracks.isNotEmpty()) {
+                    item(key = "unified:tracks-hdr") {
+                        Text(
+                            text = "Recent played tracks",
+                            color = AppText,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(16.dp, 20.dp, 16.dp, 8.dp),
+                        )
+                    }
+                    items(recentPlayedTracks.size, key = { i -> "unified:trk:${recentPlayedTracks[i].id}" }) { i ->
+                        val trk = recentPlayedTracks[i]
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        ) {
+                            if (!trk.artUrl.isNullOrBlank()) {
+                                GlideImage(
+                                    model = trk.artUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                                )
+                            } else {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.08f)),
+                                ) {
+                                    Text(
+                                        text = trk.title.take(1).uppercase(),
+                                        color = AppText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
+                                Text(
+                                    text = trk.title,
+                                    color = AppText,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = listOf(trk.artist, trk.contextName, trk.source.displayName)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" • "),
+                                    color = Subtle,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
 
                 item {
                     Text(stringResource(R.string.recap_private_note), color = Color(0xFF7A7A7A), fontSize = 12.sp, modifier = Modifier.padding(16.dp, 24.dp))

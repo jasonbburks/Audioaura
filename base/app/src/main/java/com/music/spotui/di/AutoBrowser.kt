@@ -884,6 +884,7 @@ class ArtworkProvider : android.content.ContentProvider() {
             "i.scdn.co", "mosaic.scdn.co", "image-cdn-ak.spotifycdn.com", "image-cdn-fa.spotifycdn.com",
             "thisis-images.spotifycdn.com", "seeded-session-images.scdn.co", "pickasso.spotifycdn.com",
             "i.ytimg.com", "yt3.ggpht.com", "lh3.googleusercontent.com",
+            "albumart.siriusxm.com",
         )
 
         fun uriForDownloaded(t: OfflineTrack): Uri? {

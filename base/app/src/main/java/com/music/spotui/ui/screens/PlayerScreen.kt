@@ -852,7 +852,12 @@ fun PlayerScreen(navController: NavController) {
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
                                 val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-                                if (activeSxmStation != null && page == 1) {
+                                val sxmLiveArt = activeSxmStation?.let {
+                                    com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
+                                        com.music.spotui.radio.RadioPlayer.stableId(it),
+                                    )?.artUrl?.takeIf { u -> u.isNotBlank() }
+                                }
+                                if (activeSxmStation != null && page == 1 && sxmLiveArt == null) {
                                     com.music.spotui.radio.ui.RadioStationCover(
                                         station = activeSxmStation,
                                         compact = false,
@@ -861,7 +866,7 @@ fun PlayerScreen(navController: NavController) {
                                 } else {
                                     GlideImage(
                                         modifier = Modifier.fillMaxSize(),
-                                        model = animFrame.second,
+                                        model = if (activeSxmStation != null && page == 1 && sxmLiveArt != null) sxmLiveArt else animFrame.second,
                                         contentScale = ContentScale.Crop,
                                         contentDescription = "",
                                     )
@@ -1364,7 +1369,12 @@ private fun ImmersiveStrip(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val sxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-            if (sxmStation != null) {
+            val sxmLiveArt = sxmStation?.let {
+                com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
+                    com.music.spotui.radio.RadioPlayer.stableId(it),
+                )?.artUrl?.takeIf { u -> u.isNotBlank() }
+            }
+            if (sxmStation != null && sxmLiveArt == null) {
                 com.music.spotui.radio.ui.RadioStationCover(
                     station = sxmStation,
                     compact = true,
@@ -1372,7 +1382,7 @@ private fun ImmersiveStrip(
                 )
             } else {
                 GlideImage(
-                    model = coverUri,
+                    model = sxmLiveArt ?: coverUri,
                     contentDescription = "",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
@@ -1494,6 +1504,7 @@ private fun playingFromLabels(np: SongPlayer.NowPlaying, fallbackName: String): 
     val name = contextDisplayName(np, fallbackName)
     return when {
         isLikedContext(np.contextUri) -> stringResource(R.string.context_type_description_collection_your_library) to stringResource(R.string.collection_liked_songs_title)
+        np.contextUri.startsWith("siriusxm:") -> "Now Playing from" to name
         com.music.spotui.video.YouTubeStreamPlayback.isTrackStationUri(np.contextUri) -> stringResource(R.string.youtube_radio_playing_from) to name
         np.contextUri.startsWith(com.music.spotui.video.YouTubeStreamPlayback.STATION_CONTEXT_PREFIX) -> stringResource(R.string.youtube_station_playing_from) to name
         type == "playlist" -> stringResource(R.string.context_type_description_playlist) to name

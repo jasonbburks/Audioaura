@@ -289,4 +289,21 @@ class SiriusXmIntegrationTest {
         assertEquals("", partial?.artist)
         assertEquals("", partial?.artUrl)
     }
+
+    @Test
+    fun siriusXmContextHeaderAndChannelIdMappingMatchSpotifyLayout() {
+        val beatles = SiriusXmProxyClient.toRadioStation(
+            SiriusXmProxyClient.SiriusXmStation(
+                id = "thebeatleschannel",
+                name = "The Beatles Channel",
+                channelNumber = 18,
+                streamUrl = "https://siriusxm-perl-proxy-ou2u.onrender.com/thebeatleschannel.m3u8",
+            ),
+        )
+        assertEquals("thebeatleschannel", RadioPlayer.siriusXmChannelIdOf(beatles))
+        assertEquals("SiriusXM - The Beatles Channel (18)", RadioPlayer.siriusXmContextHeader(beatles))
+
+        val noNumber = beatles.copy(channelNumber = 0)
+        assertEquals("SiriusXM - The Beatles Channel", RadioPlayer.siriusXmContextHeader(noNumber))
+    }
 }

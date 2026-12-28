@@ -94,32 +94,54 @@ fun RadioStationCover(
                     Glide.with(context).asBitmap().load(Uri.parse(localOverride)).submit().get()
                 }.getOrNull()?.let { return@withContext it }
             }
-            // 2. Try station favicon (proxied through /icon?url=... for SiriusXM).
+            // 2. Try station favicon (proxied through /icon?url=... and fallback to direct HTTPS for SiriusXM).
             val candidateUrl = if (station.isSiriusXm) {
                 com.music.spotui.radio.SiriusXmProxyClient.proxiedIconUrl(station.favicon)
             } else {
                 station.favicon.trim()
             }
-            val hasCandidateUrl = !RadioCoverMetadataParser.shouldUseGeneratedCover(
-                favicon = candidateUrl,
-                autoGenerateEnabled = true,
+            val directUrl = if (station.isSiriusXm) {
+                com.music.spotui.radio.SiriusXmProxyClient.sanitizeLogoUrl(
+                    com.music.spotui.radio.SiriusXmProxyClient.unwrapProxiedIconUrl(station.favicon)
+                )
+            } else {
+                ""
+            }
+
+            val urlsToTry = listOfNotNull(
+                candidateUrl.takeIf { it.isNotBlank() },
+                directUrl.takeIf { it.isNotBlank() && it != candidateUrl },
             )
-            if (hasCandidateUrl) {
-                val fetched: Drawable? = runCatching {
-                    Glide.with(context).asDrawable().load(candidateUrl).submit().get()
-                }.getOrNull()
-                val rawBmp = (fetched as? BitmapDrawable)?.bitmap
+
+            var loadedBmp: Bitmap? = null
+            for (url in urlsToTry) {
+                if (RadioCoverMetadataParser.shouldUseGeneratedCover(favicon = url, autoGenerateEnabled = true)) {
+                    continue
+                }
+                val fetchedResult = runCatching {
+                    Glide.with(context).asDrawable().load(url).submit().get()
+                }
+                fetchedResult.onFailure { err ->
+                    if (station.isSiriusXm) {
+                        android.util.Log.e("RadioStationCover", "Glide failed loading SiriusXM artwork for '${station.name}' (URL: $url): ${err.message}", err)
+                    }
+                }
+                val rawBmp = (fetchedResult.getOrNull() as? BitmapDrawable)?.bitmap
                 if (rawBmp != null &&
                     !RadioCoverMetadataParser.shouldUseGeneratedCover(
-                        favicon = candidateUrl,
+                        favicon = url,
                         widthPx = rawBmp.width,
                         heightPx = rawBmp.height,
                         loadFailed = false,
                         autoGenerateEnabled = autoGen,
                     )
                 ) {
-                    return@withContext rawBmp
+                    loadedBmp = rawBmp
+                    break
                 }
+            }
+            if (loadedBmp != null) {
+                return@withContext loadedBmp
             }
             // 3. Fallback: SiriusXM uses crisp channel-number/initials monogram; others use generated cover.
             if (station.isSiriusXm) {

@@ -50,7 +50,16 @@ object RadioPlayer {
 
     private var metadataPollJob: Job? = null
     private const val LIVE_METADATA_POLL_MS = 15_000L
-    private const val SXM_METADATA_POLL_MS = 12_000L
+    private const val SXM_METADATA_POLL_MS = 15_000L
+
+    /** Spotify-style context header: `SiriusXM - <Channel Name> (<Channel Number>)`. */
+    fun siriusXmContextHeader(station: RadioStation): String =
+        if (station.channelNumber > 0) "SiriusXM - ${station.name} (${station.channelNumber})"
+        else "SiriusXM - ${station.name}"
+
+    /** Resolves the proxy `channelId` slug for `/nowplaying/<channelId>`. */
+    fun siriusXmChannelIdOf(station: RadioStation): String =
+        station.stationUuid.removePrefix(SiriusXmProxyClient.STATION_PREFIX).trim()
 
     /** Returns the parsed live song/artist only when [trackId] is the active YouTube Live or SiriusXM station. */
     fun liveNowPlayingFor(trackId: Long): YouTubeLiveStations.LiveNowPlaying? {
@@ -80,30 +89,58 @@ object RadioPlayer {
                     }
                 }
                 delay(LIVE_METADATA_POLL_MS)
+                com.music.spotui.data.local.UnifiedListeningTracker.onHeartbeat()
             }
         }
     }
 
-    /** Polls `GET <proxy>/nowplaying/<channelId>` while a SiriusXM channel is playing. */
+    /** Polls `GET <proxy>/nowplaying/<channelId>` immediately on start and every 15s while playing. */
     private fun startSiriusXmMetadataPolling(station: RadioStation, requestId: Int) {
-        val channelId = station.stationUuid.removePrefix(SiriusXmProxyClient.STATION_PREFIX).trim()
-        if (channelId.isBlank()) return
+        val channelId = siriusXmChannelIdOf(station)
+        if (channelId.isBlank()) {
+            android.util.Log.w(
+                SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                "Cannot start polling: blank channelId for stationUuid='${station.stationUuid}' name='${station.name}' stream='${station.streamUrl}'",
+            )
+            return
+        }
+        android.util.Log.d(
+            SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+            "Starting /nowplaying poll: req=$requestId channelId='$channelId' stationUuid='${station.stationUuid}' name='${station.name}' ch=${station.channelNumber} stream='${station.streamUrl}'",
+        )
         metadataPollJob?.cancel()
         liveNowPlaying.value = null
         metadataPollJob = scope.launch {
+            var lastApplied: YouTubeLiveStations.LiveNowPlaying? = null
             while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
                 val parsed = SiriusXmProxyClient.fetchNowPlaying(channelId)
-                if (playRequest != requestId) break
-                if (parsed != null && parsed != liveNowPlaying.value) {
+                if (playRequest != requestId || started?.stationUuid != station.stationUuid) {
+                    android.util.Log.d(
+                        SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                        "Poll aborted (stale): req=$requestId currentReq=$playRequest startedUuid='${started?.stationUuid}'",
+                    )
+                    break
+                }
+                if (parsed != null && (parsed != liveNowPlaying.value || parsed != lastApplied)) {
                     withContext(Dispatchers.Main) {
                         if (playRequest == requestId && started?.stationUuid == station.stationUuid) {
                             liveNowPlaying.value = parsed
+                            lastApplied = parsed
                             com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
+                            android.util.Log.d(
+                                SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                                "Applied live metadata to player/UI/MediaSession: title='${parsed.title}' artist='${parsed.artist}' album='${parsed.album}' art='${parsed.artUrl}'",
+                            )
                         }
                     }
                 }
                 delay(SXM_METADATA_POLL_MS)
+                com.music.spotui.data.local.UnifiedListeningTracker.onHeartbeat()
             }
+            android.util.Log.d(
+                SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                "Stopped /nowplaying poll for channelId='$channelId' (req=$requestId)",
+            )
         }
     }
 
@@ -235,11 +272,17 @@ object RadioPlayer {
         // Strictly isolate SiriusXM playback: always HLS M3U8, never touches radio-browser.info.
         if (station.isSiriusXm) {
             if (!RadioBrowserApi.playable(station.streamUrl)) {
+                android.util.Log.e(
+                    SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
+                    "Invalid SiriusXM stream URL for '${station.name}': '${station.streamUrl}'",
+                )
                 streamStatus.value = StreamStatus.ERROR
                 streamErrorMessage.value = "Invalid SiriusXM stream URL"
                 return
             }
             val sxmStation = station.copy(hls = true, codec = "HLS", source = RadioSource.SIRIUSXM)
+            val sxmChannelId = siriusXmChannelIdOf(sxmStation)
+            val headerName = siriusXmContextHeader(sxmStation)
             started = sxmStation
             ytLiveReResolved = false
             stopMetadataPolling()
@@ -249,8 +292,8 @@ object RadioPlayer {
             LocalPlayer.play(
                 listOf(track(sxmStation)),
                 0,
-                context = "SiriusXM",
-                contextUri = "",
+                context = headerName,
+                contextUri = "siriusxm:channel:$sxmChannelId",
             )
             startSiriusXmMetadataPolling(sxmStation, req)
             return
@@ -453,6 +496,7 @@ object RadioPlayer {
     fun stop() {
         playRequest++
         stopMetadataPolling()
+        com.music.spotui.data.local.UnifiedListeningTracker.flushAndClose()
         if (LocalPlayer.current()?.isRadio == true) LocalPlayer.stop()
         started = null
         ytLiveReResolved = false
@@ -525,7 +569,7 @@ object RadioPlayer {
             else -> station.tags.firstOrNull()?.ifBlank { null } ?: station.country
         }
         val albumLabel = when {
-            station.isSiriusXm -> "SiriusXM"
+            station.isSiriusXm -> siriusXmContextHeader(station)
             station.isYouTubeLive -> station.name
             else -> Graph.app.getString(app.myspoti.engine.R.string.live_radio_title)
         }
