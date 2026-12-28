@@ -359,6 +359,26 @@
       "count": 0,
       "name": "Potify-Debug-TV.apk",
       "tag": "nightly"
+    },
+    "959986174": {
+      "count": 0,
+      "name": "Potify-1.5.16-universal.apk",
+      "tag": "v1.5.16"
+    },
+    "959986176": {
+      "count": 0,
+      "name": "Potify-1.5.16-arm64.apk",
+      "tag": "v1.5.16"
+    },
+    "959986177": {
+      "count": 0,
+      "name": "Potify-1.5.16-arm32.apk",
+      "tag": "v1.5.16"
+    },
+    "959986180": {
+      "count": 0,
+      "name": "Potify-1.5.16-TV.apk",
+      "tag": "v1.5.16"
     }
   },
   "retired": {
