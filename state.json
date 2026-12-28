@@ -494,6 +494,26 @@
       "count": 0,
       "name": "Potify-1.5.22-universal.apk",
       "tag": "v1.5.22"
+    },
+    "961283149": {
+      "count": 0,
+      "name": "Potify-1.5.23-TV.apk",
+      "tag": "v1.5.23"
+    },
+    "961283150": {
+      "count": 0,
+      "name": "Potify-1.5.23-arm32.apk",
+      "tag": "v1.5.23"
+    },
+    "961283156": {
+      "count": 0,
+      "name": "Potify-1.5.23-universal.apk",
+      "tag": "v1.5.23"
+    },
+    "961283157": {
+      "count": 0,
+      "name": "Potify-1.5.23-arm64.apk",
+      "tag": "v1.5.23"
     }
   },
   "retired": {
