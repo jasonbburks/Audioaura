@@ -1833,10 +1833,16 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         }
         if (remaining <= 0 || remaining > window) return
         // Nothing after it: a fade-out into silence is not a crossfade.
-        if (s.next == null && upcoming().isEmpty()) return
+        if (s.next == null && upcoming().isEmpty()) {
+            bridge.logger?.invoke("crossfade skipped on ${item.name}: no next track queued")
+            return
+        }
         val own = (media?.own ?: 1.0).coerceIn(0.0, 1.0)
         // Silent already (volume at 0): there is nothing to fade.
-        if (own <= 0.001) return
+        if (own <= 0.001) {
+            bridge.logger?.invoke("crossfade skipped on ${item.name}: volume already near zero")
+            return
+        }
         armCrossfade(item.uri, remaining, own)
     }
 

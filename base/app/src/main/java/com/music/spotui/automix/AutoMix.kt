@@ -214,6 +214,40 @@ object AutoMix {
         Graph.app.getSharedPreferences(PREFS, 0).edit().putInt("automix_ideas", ideas).apply()
         com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
     }
+    fun changeIdeasMask(mask: Int) {
+        ideas = mask
+        Graph.app.getSharedPreferences(PREFS, 0).edit().putInt("automix_ideas", mask).apply()
+        com.music.spotui.di.LocalPlayer.autoMixSettingsChanged()
+    }
+
+    /** Signature club/radio DJ mix mask (bass swap, vocal separation, echo-out, on-beat drops, energy-adaptive style). */
+    val REAL_DJ_IDEAS_MASK: Int get() = app.myspoti.automix.segue.MixIdea.mask(
+        setOf(
+            app.myspoti.automix.segue.MixIdea.BASS_HANDOVER,
+            app.myspoti.automix.segue.MixIdea.VOCAL_CLEAR,
+            app.myspoti.automix.segue.MixIdea.ECHO_TAIL,
+            app.myspoti.automix.segue.MixIdea.PHRASED_FADE,
+            app.myspoti.automix.segue.MixIdea.ENERGY_STYLE,
+        ),
+    )
+
+    /** Applies the recommended real-DJ AutoMix configuration while keeping consecutive album tracks gapless. */
+    fun applyRealDjPreset() {
+        set(true)
+        changeSegue(true)
+        changeOrpheon(true)
+        changeStyle(0)           // Beat Blend
+        changeDjEq(true)         // Bass swap & filters
+        changeHarmonic(true)     // Camelot wheel key matching
+        changeAlbumOrder(true)   // Keep albums whole & gapless
+        changeNextStyle(2)       // Real 4-bar mix on Skip
+        changeMixLength(1)       // Balanced 8-16 bars
+        changeTempoRange(1)      // Normal (12%)
+        changeMixPodcasts(false) // Never mix podcasts/audiobooks/radio
+        changeAnalyzeOnMobileData(true)
+        changeIdeasMask(REAL_DJ_IDEAS_MASK)
+        com.music.spotui.di.LocalPlayer.autoMixChanged(true)
+    }
 
     /** The tempo gap the Orpheon planner may close when the listener asks for the narrowest range. */
     private const val ORPHEON_NARROW_TEMPO = 0.06

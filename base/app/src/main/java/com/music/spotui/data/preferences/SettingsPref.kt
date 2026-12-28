@@ -338,8 +338,12 @@ fun applyCrossfade(seconds: Int) {
     com.music.spotui.di.LocalPlayer.crossfadeChanged()
     val runtime = app.myspoti.host.android.MyspotiRuntime
     if (!runtime.isStarted) return
-    // AutoMix on: the crossfade length is only kept for later, the Spotify songs get a short fade.
-    runtime.spotify.player.crossfadeSeconds = if (com.music.spotui.automix.AutoMix.on) TransitionPref.SPOTIFY_FADE_SECONDS else seconds
+    // AutoMix on: respect any user-selected crossfade slider length (else fall back to SPOTIFY_FADE_SECONDS).
+    runtime.spotify.player.crossfadeSeconds = if (com.music.spotui.automix.AutoMix.on) {
+        seconds.takeIf { it > 0 } ?: TransitionPref.SPOTIFY_FADE_SECONDS
+    } else {
+        seconds
+    }
 }
 
 fun getLyricTranslateLang(c: Context): String =

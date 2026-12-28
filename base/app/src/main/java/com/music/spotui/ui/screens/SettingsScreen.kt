@@ -1813,6 +1813,25 @@ private fun TransitionsRow() {
             if (mode == TransitionMode.AUTOMIX) com.music.spotui.ui.components.autoMixReasonText(automix.whyNot())?.let {
                 Text(stringResource(it), color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
             }
+            if (mode == TransitionMode.AUTOMIX && !com.music.spotui.extensions.Extensions.hasAudioSource()) {
+                Text(
+                    "Note: True dual-deck beat mixing, bass swaps, and echo tails run on local files, downloads, YouTube Music, and extension-routed Spotify tracks. Raw Spotify Web Player only supports a sequential fade.",
+                    color = AppMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (mode == TransitionMode.AUTOMIX) {
+                Spacer(Modifier.height(10.dp))
+                SettingsChoiceChip(
+                    label = "Apply Club DJ Preset",
+                    selected = automix.orpheon && automix.segue && automix.style == 0 && automix.djEq && automix.harmonic &&
+                        (automix.ideas and automix.REAL_DJ_IDEAS_MASK) == automix.REAL_DJ_IDEAS_MASK,
+                ) {
+                    automix.applyRealDjPreset()
+                }
+            }
             // Any length from 1 to 12 s on a slider (it was four fixed choices).
             if (mode == TransitionMode.CROSSFADE) com.music.spotui.ui.components.CrossfadeSlider(
                 com.music.spotui.ui.theme.AppAccent, AppText, AppMuted, Modifier.padding(top = 12.dp))
@@ -1835,13 +1854,11 @@ private fun TransitionsRow() {
             // The planner: Orpheon by default, the earlier one as a way back.
             OptionRow(stringResource(R.string.settings_automix_orpheon), stringResource(R.string.settings_automix_orpheon_detail),
                 checked = automix.orpheon, onChecked = automix::changeOrpheon)
-            // Each Orpheon idea on its own switch, only in the Mix Lab build, so their text is not translated.
-            if (app.myspoti.engine.BuildConfig.APPLICATION_ID == "app.potify.automixlab") {
-                for (idea in app.myspoti.automix.segue.MixIdea.values()) {
-                    SettingsCardDivider()
-                    OptionRow(idea.title, idea.detail,
-                        checked = automix.hasIdea(idea), enabled = automix.orpheon, onChecked = { automix.changeIdea(idea, it) })
-                }
+            // Expose Orpheon's DJ mix controls (bass handover, vocal clear, echo tail, on-beat drops, energy style, gentle tempo).
+            for (idea in app.myspoti.automix.segue.MixIdea.values()) {
+                SettingsCardDivider()
+                OptionRow(idea.title, idea.detail,
+                    checked = automix.hasIdea(idea), enabled = automix.orpheon, onChecked = { automix.changeIdea(idea, it) })
             }
             SettingsCardDivider()
             OptionRow(stringResource(R.string.settings_automix_album_order), stringResource(R.string.settings_automix_album_order_detail),
