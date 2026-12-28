@@ -98,15 +98,16 @@ object LocalPlayer {
             .setAllowCrossProtocolRedirects(true)
         val sxmDataSourceFactory = androidx.media3.datasource.ResolvingDataSource.Factory(sxmHttpFactory) { spec ->
             val headers = LinkedHashMap(com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString()))
-            headers["Cache-Control"] = "no-cache, no-store"
+            headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             headers["Pragma"] = "no-cache"
+            headers["Expires"] = "0"
             spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
         }
         val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(plainHttpFactory)
             .setAllowChunklessPreparation(true)
             .setLoadErrorHandlingPolicy(NoAudioNotRetried)
         val sxmHlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(sxmDataSourceFactory)
-            .setAllowChunklessPreparation(true)
+            .setAllowChunklessPreparation(false)
             .setLoadErrorHandlingPolicy(NoAudioNotRetried)
         val dashFactory = androidx.media3.exoplayer.dash.DashMediaSource.Factory(plainHttpFactory)
             .setLoadErrorHandlingPolicy(NoAudioNotRetried)
@@ -271,6 +272,7 @@ object LocalPlayer {
     @Volatile private var episodeSpeed: Float? = null
     @Volatile private var pauseAtChapterEnd = false
     @Volatile private var holdSkipSilenceNearEnd = false
+    @Volatile private var liveEdgeSynced = false
 
     val activeBookChapters = androidx.compose.runtime.mutableStateOf<List<com.music.spotui.data.audiobooks.OpenAudiobookChapter>>(emptyList())
 
@@ -378,6 +380,10 @@ object LocalPlayer {
                 if (current()?.isRadio == true) {
                     com.music.spotui.radio.RadioPlayer.streamStatus.value = com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE
                     com.music.spotui.radio.RadioPlayer.streamErrorMessage.value = ""
+                    if (!liveEdgeSynced) {
+                        liveEdgeSynced = true
+                        p.seekToDefaultPosition()
+                    }
                 }
             } else if (state == Player.STATE_BUFFERING && current()?.isRadio == true) {
                 if (com.music.spotui.radio.RadioPlayer.streamStatus.value == com.music.spotui.radio.RadioPlayer.StreamStatus.IDLE) {
@@ -447,6 +453,9 @@ object LocalPlayer {
                 mixPaused()
             } else mixPaused()
             if (playWhenReady && CastPlayback.active) { p.pause(); CastPlayback.play() }
+            if (playWhenReady && current()?.isRadio == true) {
+                runCatching { p.seekToDefaultPosition() }
+            }
         }
         // Moves the player makes by itself (not a seek, not a song's end): logged, so a song
         // jumping elsewhere shows where it went and why.
@@ -808,6 +817,7 @@ object LocalPlayer {
         forgetRadio(); this.continues = continues
         // A station is a queue of its own: no Spotify songs after it, and its reconnect tries start afresh.
         val isStation = list.singleOrNull()?.isRadio == true
+        if (isStation) liveEdgeSynced = false
         radioRetries = 0; handler.removeCallbacks(radioSteady)
         // Spotify's queued songs (the account's: maybe queued on another device or install) play first.
         val (all, fromSpotify) = if (isStation) list to emptyList<LocalTrack>() else AccountSync.withRemoteQueue(list, index.coerceIn(0, list.lastIndex))
@@ -856,6 +866,7 @@ object LocalPlayer {
         if (took >= 50) log("setMediaItems: ${order.size} songs in $took ms")
         tune(p)
         p.prepare()
+        if (isStation) p.seekToDefaultPosition()
         if (shuffle && !whole) setShuffle(true)
         if (!paused) {
             p.playWhenReady = true
@@ -2485,11 +2496,11 @@ object LocalPlayer {
         if (isLiveAdaptive) {
             builder.setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .setTargetOffsetMs(5_000L)
-                    .setMinOffsetMs(2_000L)
+                    .setTargetOffsetMs(15_000L)
+                    .setMinOffsetMs(5_000L)
                     .setMaxOffsetMs(30_000L)
                     .setMinPlaybackSpeed(0.97f)
-                    .setMaxPlaybackSpeed(1.03f)
+                    .setMaxPlaybackSpeed(1.05f)
                     .build(),
             )
         }
