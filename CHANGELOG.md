@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.13
+
+- **SiriusXM Proxied Station Icons & Fallbacks**: Routed SiriusXM station logos through `<BASE_URL>/icon?url=<encoded>` across Grid, List, Compact views, Library Hub, mini-player, Now Playing, and Media3/Android Auto metadata (`ArtworkProvider` updated with proxy host allowlisting and `albumart.siriusxm.com` support). Added channel-number/initials monogram fallbacks whenever a logo URL is missing or fails to load.
+- **Live SiriusXM Now Playing UI & Metadata Polling**: Replaced the finite seek scrubber and rolling HLS elapsed/total duration (`299:58 / 307:30`) with a clean `LIVE` badge on Now Playing and Immersive Strip. Fixed an early-response race where fast `/nowplaying/<channelId>` polls could miss applying to `CurrentSongState`/`PlaybackService`, preferred live track `artUrl` over static channel logos, formatted the top header as `SiriusXM - <Channel Name> (<Channel Number>)`, set polling to 15s, and added `SxmNowPlaying` diagnostic logging.
+- **Library Ordering & Bookmark Resilience**: Kept the `SiriusXM` pill and hub section positioned directly before `Audiobooks`, staying visible when saved stations exist even before `/channels` finishes refreshing.
+- **Unified Listening History & Time Tracking**: Added `listening_sessions` and `played_tracks` tables in `ListenLedgerDb` (`DB_VERSION = 4`) plus `UnifiedListeningTracker` tracking active playback time across `SIRIUSXM`, `YOUTUBE`, `RADIO`, `SPOTIFY`, and `LOCAL` (including local audiobooks). Excludes paused/buffering time, flushes every 30s, qualifies played tracks after 30s with consecutive poll deduplication, and wires `Time by source`, `Channels & stations`, and `Recent played tracks` into Listening Stats (`RecapScreen`). Added unit tests in `UnifiedListeningTrackerTest` and `SiriusXmIntegrationTest`.
+
 ## 1.5.11
 
 - **First-Class SiriusXM Integration**: Added `SiriusXmProxyClient` (default proxy `https://siriusxm-perl-proxy.onrender.com`, no hardcoded credentials, 25s cold-start timeouts with `"Waking up SiriusXM proxy…"` status, JSON + M3U lineup fallback, deduplication, and category classification). Strictly isolated from `radio-browser.info` via `RadioSource.SIRIUSXM` and Media3 `HlsMediaSource` (`MimeTypes.APPLICATION_M3U8`) playback.
