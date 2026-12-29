@@ -52,7 +52,7 @@ actual class Extractor {
     }
 
     actual fun logIn(cookie: String?) {
-        // Audioaura passes YouTube cookies directly via Ytmusic.cookie headers.
+        braveNewPipeDownloader.cookie = cookie?.takeIf { it.isNotBlank() }
     }
 
     actual fun newPipePlayer(videoId: String): List<Pair<Int, String>> {

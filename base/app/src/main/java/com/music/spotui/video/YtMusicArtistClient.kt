@@ -124,6 +124,10 @@ object YtMusicArtistClient {
 
     private val artistCache = SingleFlightCache<String, YouTubeArtistBundle>(24, 10 * 60_000L)
 
+    fun clearCache() {
+        artistCache.clear()
+    }
+
     suspend fun searchArtists(query: String, limit: Int = 10): List<YouTubeArtistRef> = withContext(Dispatchers.IO) {
         val adapterHits = runCatching { SimpMusicYouTubeAdapter.searchArtists(query, limit) }.getOrDefault(emptyList())
         if (adapterHits.isNotEmpty()) adapterHits else searchArtistsInternal(query, limit)
@@ -442,19 +446,39 @@ object YtMusicArtistClient {
         )
     }
 
+    private fun applyAuthHeaders(url: String, reqBuilder: Request.Builder, forceFlush: Boolean = false) {
+        val overrideCookie = customAuthCookies?.takeIf { it.isNotBlank() }
+        val session = if (overrideCookie != null) {
+            com.music.spotui.data.sync.YouTubeCookieBridge.snapshotFromHeader(overrideCookie)
+        } else {
+            com.music.spotui.data.sync.YouTubeCookieBridge.readSessionBlocking(
+                runCatching { com.music.spotui.di.Graph.app }.getOrNull(),
+                forceFlush = forceFlush,
+            )
+        }
+        val headers = com.music.spotui.data.sync.YouTubeCookieBridge.authHeadersForUrl(
+            url = url,
+            session = session,
+            forceOriginHeaders = true,
+        )
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        customAuthHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
+    }
+
     private fun post(endpoint: String, body: JSONObject): String {
+        val url = "$BASE_URL/$endpoint?prettyPrint=false"
         val reqBuilder = Request.Builder()
-            .url("$BASE_URL/$endpoint?prettyPrint=false")
+            .url(url)
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .header("Content-Type", "application/json")
             .header("User-Agent", USER_AGENT)
             .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
             .header("X-Youtube-Client-Name", CLIENT_NAME_ID)
             .header("X-Youtube-Client-Version", CLIENT_VERSION)
-        
-        customAuthCookies?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Cookie", it) }
-        customAuthHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
+
+        applyAuthHeaders(url, reqBuilder, forceFlush = endpoint == "player")
 
         return InterruptibleHttp.read(YouTubeSource.http.newCall(reqBuilder.build())) { res ->
             if (!res.isSuccessful) throw IOException("YTM $endpoint HTTP ${res.code}")
@@ -482,20 +506,27 @@ object YtMusicArtistClient {
         ).put("videoId", videoId)
             .put("playbackContext", JSONObject().put("contentPlaybackContext", JSONObject().put("html5Preference", "HTML5_PREFER_FORMAT_22")))
 
+        val url = "$BASE_URL/player?prettyPrint=false"
         val reqBuilder = Request.Builder()
-            .url("$BASE_URL/player?prettyPrint=false")
+            .url(url)
             .post(body.toString().toRequestBody(JSON_MEDIA))
             .header("Content-Type", "application/json")
             .header("User-Agent", profile.userAgent)
             .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
 
-        customAuthCookies?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Cookie", it) }
-        customAuthHeaders.forEach { (k, v) -> if (v.isNotBlank()) reqBuilder.header(k, v) }
+        applyAuthHeaders(url, reqBuilder, forceFlush = true)
 
         val jsonStr = InterruptibleHttp.read(YouTubeSource.http.newCall(reqBuilder.build())) { res ->
             if (!res.isSuccessful) throw IOException("YTM player HTTP ${res.code}")
             res.body.string()
+        }
+        if (com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredPayload(jsonStr)) {
+            com.music.spotui.data.sync.YouTubeCookieBridge.logLoginRequired(
+                url = url,
+                reason = "artistClient profile=${profile.clientName}",
+            )
         }
         parsePlayerStreamingData(jsonStr)
     }

@@ -147,6 +147,34 @@ class ControlRelayTest {
     @Test fun `a body that is not a cluster says nothing`() {
         assertNull(ControlRelay.clusterSummary("""{"ack_id":"x"}""", null))
         assertNull(ControlRelay.clusterSummary("not json", null))
+        assertNull(ControlRelay.clusterState("""{"ack_id":"x"}""", null))
+        assertNull(ControlRelay.clusterState("not json", null))
+    }
+
+    @Test fun `clusterState classifies none, self, other, unlisted, and unknown self`() {
+        val self = "a".repeat(40)
+        val other = "b".repeat(40)
+        val missing = "c".repeat(40)
+        assertEquals(
+            app.myspoti.spotify.bridge.PageDevice.ClusterActive.NONE to true,
+            ControlRelay.clusterState("""{"devices":{"$self":{"device_type":"COMPUTER"}}}""", self),
+        )
+        assertEquals(
+            app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF to true,
+            ControlRelay.clusterState("""{"cluster":{"active_device_id":"$self","devices":{"$self":{}}}}""", self),
+        )
+        assertEquals(
+            app.myspoti.spotify.bridge.PageDevice.ClusterActive.OTHER to true,
+            ControlRelay.clusterState("""{"active_device_id":"$other","devices":{"$self":{},"$other":{}}}""", self),
+        )
+        assertEquals(
+            app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNLISTED to true,
+            ControlRelay.clusterState("""{"active_device_id":"$missing","devices":{"$self":{}}}""", self),
+        )
+        assertEquals(
+            app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNKNOWN to false,
+            ControlRelay.clusterState("""{"active_device_id":"$other","devices":{"$other":{}}}""", null),
+        )
     }
 
     @Test fun `header names only, sorted`() {

@@ -20,6 +20,18 @@ object Graph {
         // Spotify page opened), and never while the data saver holds the network.
         val saver = com.music.spotui.data.DataSaver.active
         MyspotiRuntime.start(application, loadPage = !saver && com.music.spotui.data.preferences.AccountProviderPref.id == AccountProviders.SPOTIFY, held = saver)
+        // Keep YouTube cookie/stream caches coherent with sign-in/disconnect (and shared-store clears on !MULTI_PROFILE).
+        MyspotiRuntime.host.onSharedCookiesCleared = {
+            com.music.spotui.data.sync.YouTubeCookieBridge.invalidateCache()
+        }
+        com.music.spotui.data.sync.YouTubeCookieBridge.registerCacheClearHook {
+            com.music.spotui.radio.InnerTubeManager.clearAuth()
+            com.music.spotui.video.SimpMusicYouTubeAdapter.clearAuth()
+            com.music.spotui.radio.YouTubeLiveStations.clearManifestCache()
+            com.music.spotui.video.YouTubeStreamPlayback.clearCache()
+            com.music.spotui.video.YouTubeSource.clearCaches()
+            com.music.spotui.video.YtMusicArtistClient.clearCache()
+        }
         // Metadata (searches, albums, artists) from the providers in the user's order, Spotify among them when signed in.
         com.music.spotui.data.catalog.CatalogRuntime.install()
         // The streaming quality the user chose, set on the player at every page load.

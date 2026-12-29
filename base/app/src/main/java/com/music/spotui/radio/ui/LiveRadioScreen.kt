@@ -709,9 +709,22 @@ private fun CategoryGlassPill(
 
 @Composable
 private fun RadioLiveStatusBanner(glass: Boolean) {
+    val context = LocalContext.current
     val activeStation = RadioPlayer.startedStation()
     val status = RadioPlayer.streamStatus.value
+    val errorKind = RadioPlayer.streamErrorKind.value
     val errorMsg = RadioPlayer.streamErrorMessage.value
+    val loginRequired = activeStation != null &&
+        status == RadioPlayer.StreamStatus.ERROR &&
+        errorKind == com.music.spotui.radio.YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED
+    val reconnectLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val snap = com.music.spotui.data.sync.YouTubeCookieBridge.onSignInCompleted(context)
+        if (res.resultCode == android.app.Activity.RESULT_OK || snap.hasAuthCookie) {
+            RadioPlayer.retryCurrent()
+        }
+    }
     val ended = activeStation != null && status == RadioPlayer.StreamStatus.ENDED
     val failed = activeStation != null && (status == RadioPlayer.StreamStatus.ERROR || ended)
     val buffering = activeStation != null && !failed && (
@@ -723,6 +736,7 @@ private fun RadioLiveStatusBanner(glass: Boolean) {
     if (activeStation == null || (!buffering && !failed)) return
 
     val statusText = when {
+        loginRequired -> errorMsg.ifBlank { stringResource(R.string.aa_yt_live_error_login_required) }
         ended -> errorMsg.ifBlank { stringResource(R.string.aa_yt_live_status_ended) }
         failed -> errorMsg.ifBlank { stringResource(R.string.aa_radio_status_error) }
         status == RadioPlayer.StreamStatus.RECONNECTING -> stringResource(R.string.aa_radio_status_reconnecting)
@@ -759,7 +773,17 @@ private fun RadioLiveStatusBanner(glass: Boolean) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (failed) {
+        if (loginRequired) {
+            Text(
+                text = stringResource(R.string.aa_yt_live_reconnect_action),
+                color = RadioCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.pressable(0.92f) {
+                    reconnectLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(context))
+                },
+            )
+        } else if (failed) {
             Text(
                 text = stringResource(R.string.aa_retry),
                 color = RadioCyan,

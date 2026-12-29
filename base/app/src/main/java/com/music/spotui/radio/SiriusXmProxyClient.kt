@@ -18,6 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -126,14 +127,35 @@ object SiriusXmProxyClient {
 
     @Volatile
     private var appContext: Context? = null
+    @Volatile
+    private var proxyUrlSnapshot: String = DEFAULT_PROXY_URL
+    @Volatile
+    private var channelsSnapshot: List<SiriusXmChannel> = emptyList()
+    @Volatile
+    private var savedChannelIdsSnapshot: Set<String> = emptySet()
+
+    private fun updateProxyUrl(value: String) {
+        proxyUrlSnapshot = value
+        proxyUrl = value
+    }
+
+    private fun updateChannels(value: List<SiriusXmChannel>) {
+        channelsSnapshot = value
+        channels = value
+    }
+
+    private fun updateSavedChannelIds(value: Set<String>) {
+        savedChannelIdsSnapshot = value
+        savedChannelIds = value
+    }
 
     fun init(context: Context) {
         val ctx = context.applicationContext
         appContext = ctx
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val storedUrl = p.getString(K_PROXY_URL, "").orEmpty().trim().trimEnd('/')
-        proxyUrl = storedUrl.ifBlank { DEFAULT_PROXY_URL }
-        enabled = p.getBoolean(K_ENABLED, proxyUrl.isNotBlank())
+        updateProxyUrl(storedUrl.ifBlank { DEFAULT_PROXY_URL })
+        enabled = p.getBoolean(K_ENABLED, proxyUrlSnapshot.isNotBlank())
         region = p.getString(K_REGION, Region.US.name)
             ?.let { runCatching { Region.valueOf(it) }.getOrNull() }
             ?: Region.US
@@ -149,9 +171,9 @@ object SiriusXmProxyClient {
         if (storedVer < CURRENT_CACHE_VERSION || cached.any { it.logoUrl.isBlank() || it.logoUrl.startsWith("http://") }) {
             ListenLedgerDb.clearSiriusXmChannels()
             p.edit().putInt(K_CACHE_VERSION, CURRENT_CACHE_VERSION).apply()
-            channels = emptyList()
+            updateChannels(emptyList())
         } else if (cached.isNotEmpty()) {
-            channels = cached.map { fromCached(it) }
+            updateChannels(cached.map { fromCached(it) })
             if (wakeState == WakeState.IDLE) {
                 wakeState = WakeState.OFFLINE
                 wakeMessage = "Loaded ${cached.size} cached channels"
@@ -160,7 +182,7 @@ object SiriusXmProxyClient {
         reloadSavedIds()
     }
 
-    fun activeProxyUrl(): String = proxyUrl.trim().trimEnd('/').ifBlank { DEFAULT_PROXY_URL }
+    fun activeProxyUrl(): String = proxyUrlSnapshot.trim().trimEnd('/').ifBlank { DEFAULT_PROXY_URL }
 
     fun isConfigured(): Boolean = enabled && activeProxyUrl().startsWith("http", ignoreCase = true)
 
@@ -174,7 +196,7 @@ object SiriusXmProxyClient {
 
     fun setProxyUrl(context: Context, url: String) {
         val clean = normalizeProxyUrl(url)
-        proxyUrl = clean
+        updateProxyUrl(clean)
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putString(K_PROXY_URL, clean)
@@ -204,7 +226,7 @@ object SiriusXmProxyClient {
         regionChoice: Region = region,
     ) {
         val cleanUrl = normalizeProxyUrl(url)
-        proxyUrl = cleanUrl
+        updateProxyUrl(cleanUrl)
         enabled = isEnabled
         region = regionChoice
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -225,20 +247,20 @@ object SiriusXmProxyClient {
             .map { it.stationKey.removePrefix(STATION_PREFIX) }
             .filter { it.isNotBlank() }
             .toSet()
-        savedChannelIds = saved
+        updateSavedChannelIds(saved)
     }
 
-    fun isFavorite(channelId: String): Boolean = channelId in savedChannelIds
+    fun isFavorite(channelId: String): Boolean = channelId in savedChannelIdsSnapshot
 
     fun isFavoriteStationUuid(stationUuid: String): Boolean =
-        stationUuid.removePrefix(STATION_PREFIX) in savedChannelIds
+        stationUuid.removePrefix(STATION_PREFIX) in savedChannelIdsSnapshot
 
     /** Toggles bookmark state directly in [ListenLedgerDb]'s `saved_stations` table. */
     fun toggleFavorite(channel: SiriusXmChannel): Boolean {
         val key = channel.stationUuid
         return if (isFavorite(channel.id)) {
             ListenLedgerDb.removeSavedStation(key)
-            savedChannelIds = savedChannelIds - channel.id
+            updateSavedChannelIds(savedChannelIdsSnapshot - channel.id)
             false
         } else {
             val saved = ListenLedgerDb.SavedStation(
@@ -251,7 +273,7 @@ object SiriusXmProxyClient {
                 sourceType = SOURCE_TYPE,
             )
             ListenLedgerDb.saveStation(saved)
-            savedChannelIds = savedChannelIds + channel.id
+            updateSavedChannelIds(savedChannelIdsSnapshot + channel.id)
             true
         }
     }
@@ -316,7 +338,7 @@ object SiriusXmProxyClient {
         if (!stationUuid.startsWith(STATION_PREFIX, ignoreCase = true)) return null
         val id = stationUuid.removePrefix(STATION_PREFIX)
         if (id.isBlank()) return null
-        channels.firstOrNull { it.id == id }?.let { return toRadioStation(it) }
+        channelsSnapshot.firstOrNull { it.id == id }?.let { return toRadioStation(it) }
         allSavedStations().firstOrNull { it.id == id }?.let { return toRadioStation(it) }
         return null
     }
@@ -391,7 +413,7 @@ object SiriusXmProxyClient {
                         }
                         reloadSavedIds()
                         val now = System.currentTimeMillis()
-                        channels = deduped
+                        updateChannels(deduped)
                         lastUpdatedMs = now
                         ListenLedgerDb.replaceSiriusXmChannels(deduped.map { toCached(it, now) })
                         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -479,7 +501,9 @@ object SiriusXmProxyClient {
                     )
                     return@use null
                 }
-                parseNowPlaying(rawBody, cleanBase)
+                val parsed = parseNowPlaying(rawBody, cleanBase) ?: return@use null
+                val upgradedArt = if (parsed.artUrl.isNotBlank()) resolveHighResArtworkUrl(parsed.artUrl) else ""
+                if (upgradedArt != parsed.artUrl) parsed.copy(artUrl = upgradedArt) else parsed
             }
         } catch (e: Exception) {
             android.util.Log.e(
@@ -491,18 +515,57 @@ object SiriusXmProxyClient {
         }
     }
 
+    private const val MAX_ARTWORK_CACHE = 128
+
+    /** Fast client for probing direct HTTPS SiriusXM album art variants (`HEAD` returns 200 directly; proxy `/icon` returns 405). */
+    private val artworkProbeHttp: OkHttpClient by lazy {
+        http.newBuilder()
+            .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
+            .readTimeout(2_500L, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private val resolvedArtworkCache = ConcurrentHashMap<String, String>()
+
+    /**
+     * Resolves a SiriusXM `_t` (75×74) artwork URL to the highest-res variant that actually exists
+     * on `albumart.siriusxm.com` (`_m` = 450×450, `_s` = 170×170) via cached direct HTTPS `HEAD`
+     * probes, bypassing dead `_xl`/`_l`/bare `.jpg` suffixes (404 / proxy 502).
+     * Falls back to [artUrl] if probing fails or times out.
+     */
+    private fun resolveHighResArtworkUrl(artUrl: String): String {
+        val direct = unwrapProxiedIconUrl(artUrl)
+        if (!direct.contains("albumart.siriusxm.com", ignoreCase = true)) return artUrl
+        val candidates = highResArtworkCandidates(direct)
+        if (candidates.size <= 1) return artUrl
+        resolvedArtworkCache[direct]?.let { return it }
+        // Probe only upgraded candidates (all except the trailing original `_t` URL).
+        for (candidate in candidates.dropLast(1)) {
+            val req = Request.Builder().url(candidate).head().build()
+            val ok = runCatching {
+                artworkProbeHttp.newCall(req).execute().use { it.isSuccessful }
+            }.getOrDefault(false)
+            if (ok) {
+                if (resolvedArtworkCache.size >= MAX_ARTWORK_CACHE) resolvedArtworkCache.clear()
+                resolvedArtworkCache[direct] = candidate
+                return candidate
+            }
+        }
+        return artUrl
+    }
+
     fun highResArtworkCandidates(rawUrl: String): List<String> {
         if (rawUrl.isBlank()) return emptyList()
         val httpsUrl = if (rawUrl.startsWith("http://", ignoreCase = true)) "https://" + rawUrl.substring(7) else rawUrl
         val candidates = mutableListOf<String>()
+        // SiriusXM CDN serves `_m` (~450x450) and `_s` (~170x170) alongside `_t` (~75x74);
+        // `_xl`, `_l`, and bare filenames return 404 (and proxy HTTP 502), stalling ArtworkProvider.
         if (httpsUrl.contains("_t.jpg", ignoreCase = true)) {
-            candidates += httpsUrl.replace("_t.jpg", "_xl.jpg", ignoreCase = true)
-            candidates += httpsUrl.replace("_t.jpg", "_l.jpg", ignoreCase = true)
-            candidates += httpsUrl.replace("_t.jpg", ".jpg", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.jpg", "_m.jpg", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.jpg", "_s.jpg", ignoreCase = true)
         } else if (httpsUrl.contains("_t.png", ignoreCase = true)) {
-            candidates += httpsUrl.replace("_t.png", "_xl.png", ignoreCase = true)
-            candidates += httpsUrl.replace("_t.png", "_l.png", ignoreCase = true)
-            candidates += httpsUrl.replace("_t.png", ".png", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.png", "_m.png", ignoreCase = true)
+            candidates += httpsUrl.replace("_t.png", "_s.png", ignoreCase = true)
         }
         if (!candidates.contains(httpsUrl)) {
             candidates += httpsUrl

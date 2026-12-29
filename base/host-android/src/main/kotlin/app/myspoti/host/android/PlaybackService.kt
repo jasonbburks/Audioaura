@@ -129,6 +129,7 @@ interface PlaybackControls {
     fun next()
     fun previous()
     fun seekTo(ms: Long)
+    fun seekToDefaultPosition() {}
     fun setLiked(liked: Boolean)
     fun playFromMediaId(mediaId: String)
     fun playFromSearch(query: String)
@@ -441,15 +442,33 @@ class PlaybackService : MediaLibraryService() {
             }
         }
 
-        private fun resolveMediaItem(item: MediaItem): MediaItem {
+        private suspend fun resolveMediaItem(item: MediaItem): MediaItem {
             val id = item.mediaId
             if (id.isNotBlank() && item.localConfiguration == null) {
                 val resolved = runCatching {
-                    kotlinx.coroutines.runBlocking { library?.item(this@PlaybackService, id) }
+                    withContext(Dispatchers.IO) { library?.item(this@PlaybackService, id) }
                 }.getOrNull()
                 if (resolved != null) return resolved
             }
             return item
+        }
+
+        private fun dispatchMediaItemCommand(item: MediaItem?) {
+            if (item == null) return
+            val query = item.requestMetadata.searchQuery
+            val id = item.mediaId
+            when {
+                !query.isNullOrBlank() -> command("play from search") { playFromSearch(query) }
+                id == RESUME_ID -> command("resume") { play() }
+                id.isNotBlank() -> command("play $id") { playFromMediaId(id) }
+                else -> command("play") { play() }
+            }
+        }
+
+        private fun isLiveRadioItem(item: MediaItem?): Boolean {
+            if (item == null) return false
+            val id = item.mediaId
+            return id.startsWith("rad|") || current?.mediaType == AutoMediaType.LIVE_RADIO
         }
 
         override fun onAddMediaItems(
@@ -457,19 +476,12 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
-            val resolvedItems = mediaItems.map { resolveMediaItem(it) }.toMutableList()
-            val first = resolvedItems.firstOrNull()
-            if (first != null) {
-                val query = first.requestMetadata.searchQuery
-                val id = first.mediaId
-                when {
-                    !query.isNullOrBlank() -> command("play from search") { playFromSearch(query) }
-                    id == RESUME_ID -> command("resume") { play() }
-                    id.isNotBlank() -> command("play $id") { playFromMediaId(id) }
-                    else -> command("play") { play() }
-                }
+            val snapshot = mediaItems.toList()
+            return scope.future(Dispatchers.Main) {
+                val resolvedItems = snapshot.map { resolveMediaItem(it) }.toMutableList()
+                dispatchMediaItemCommand(resolvedItems.firstOrNull())
+                resolvedItems
             }
-            return Futures.immediateFuture(resolvedItems)
         }
 
         override fun onSetMediaItems(
@@ -479,25 +491,19 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val resolvedItems = mediaItems.map { resolveMediaItem(it) }.toMutableList()
-            val target = resolvedItems.getOrNull(startIndex.coerceAtLeast(0)) ?: resolvedItems.firstOrNull()
-            if (target != null) {
-                val query = target.requestMetadata.searchQuery
-                val id = target.mediaId
-                when {
-                    !query.isNullOrBlank() -> command("play from search") { playFromSearch(query) }
-                    id == RESUME_ID -> command("resume") { play() }
-                    id.isNotBlank() -> command("play $id") { playFromMediaId(id) }
-                    else -> command("play") { play() }
-                }
-            }
-            return Futures.immediateFuture(
+            val snapshot = mediaItems.toList()
+            val safeIndex = startIndex.coerceAtLeast(0)
+            return scope.future(Dispatchers.Main) {
+                val resolvedItems = snapshot.map { resolveMediaItem(it) }.toMutableList()
+                val target = resolvedItems.getOrNull(safeIndex) ?: resolvedItems.firstOrNull()
+                dispatchMediaItemCommand(target)
+                val effectiveStartPos = if (isLiveRadioItem(target)) C.TIME_UNSET else startPositionMs
                 MediaSession.MediaItemsWithStartPosition(
-                    mediaItems,
-                    startIndex.coerceAtLeast(0),
-                    if (startPositionMs == C.TIME_UNSET) 0L else startPositionMs,
-                ),
-            )
+                    resolvedItems,
+                    safeIndex,
+                    effectiveStartPos,
+                )
+            }
         }
 
         override fun onPlaybackResumption(
@@ -505,8 +511,13 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val items = recentItems()
+            val resumePos = if (current?.mediaType == AutoMediaType.LIVE_RADIO) {
+                C.TIME_UNSET
+            } else {
+                current?.positionMs ?: 0L
+            }
             return Futures.immediateFuture(
-                MediaSession.MediaItemsWithStartPosition(items, 0, current?.positionMs ?: 0L),
+                MediaSession.MediaItemsWithStartPosition(items, 0, resumePos),
             )
         }
 
@@ -560,7 +571,9 @@ class PlaybackService : MediaLibraryService() {
                     add(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
                     add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
                 }
-                if (!isRadio) {
+                if (isRadio) {
+                    add(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)
+                } else {
                     add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     add(Player.COMMAND_SEEK_TO_NEXT)
                     add(Player.COMMAND_SEEK_TO_PREVIOUS)
@@ -683,11 +696,22 @@ class PlaybackService : MediaLibraryService() {
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .build()
+            val isLiveRadio = info.mediaType == AutoMediaType.LIVE_RADIO
+            val liveConfig = if (isLiveRadio) {
+                MediaItem.LiveConfiguration.Builder()
+                    .setTargetOffsetMs(LIVE_TARGET_OFFSET_MS)
+                    .setMinOffsetMs(LIVE_MIN_OFFSET_MS)
+                    .setMaxOffsetMs(LIVE_MAX_OFFSET_MS)
+                    .build()
+            } else {
+                null
+            }
             val item = MediaItem.Builder()
                 .setMediaId(uidOverride?.toString() ?: info.id.ifBlank { RESUME_ID })
                 .setMediaMetadata(md)
+                .apply { if (liveConfig != null) setLiveConfiguration(liveConfig) }
                 .build()
-            val durationUs = if (info.durationMs > 0L && info.mediaType != AutoMediaType.LIVE_RADIO) {
+            val durationUs = if (info.durationMs > 0L && !isLiveRadio) {
                 info.durationMs * 1_000L
             } else {
                 C.TIME_UNSET
@@ -695,6 +719,13 @@ class PlaybackService : MediaLibraryService() {
             return MediaItemData.Builder(uidOverride ?: info.id.ifBlank { RESUME_ID })
                 .setMediaItem(item)
                 .setDurationUs(durationUs)
+                .apply {
+                    if (isLiveRadio) {
+                        setIsDynamic(true)
+                        setIsSeekable(false)
+                        setLiveConfiguration(liveConfig)
+                    }
+                }
                 .build()
         }
 
@@ -717,6 +748,9 @@ class PlaybackService : MediaLibraryService() {
             when (seekCommand) {
                 Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> headsetSkipOrMove(forward = true)
                 Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> headsetSkipOrMove(forward = false)
+                Player.COMMAND_SEEK_TO_DEFAULT_POSITION -> {
+                    command("seek live edge", wake = false) { seekToDefaultPosition() }
+                }
                 Player.COMMAND_SEEK_TO_MEDIA_ITEM -> {
                     val target = queue.getOrNull(mediaItemIndex)
                     if (target != null) command("queue row ${target.id}") { skipToQueueItem(target.id) }
@@ -1127,6 +1161,9 @@ class PlaybackService : MediaLibraryService() {
         private const val CLOSE_STOP_MS = 800L
         private const val CLOSE_PREFS = "playback_service"
         private const val LOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
+        private const val LIVE_TARGET_OFFSET_MS = 10_000L
+        private const val LIVE_MIN_OFFSET_MS = 5_000L
+        private const val LIVE_MAX_OFFSET_MS = 25_000L
         private const val KEEP_PLAYING_KEY = "keep_playing_on_close"
         private const val SKIP_KEY = "headset_skips_on_episodes"
 

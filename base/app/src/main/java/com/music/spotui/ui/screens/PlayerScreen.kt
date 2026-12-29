@@ -1154,7 +1154,18 @@ fun PlayerScreen(navController: NavController) {
                     Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp))
                 if (radioActive) {
                     val rStatus = com.music.spotui.radio.RadioPlayer.streamStatus.value
+                    val rKind = com.music.spotui.radio.RadioPlayer.streamErrorKind.value
                     val rErr = com.music.spotui.radio.RadioPlayer.streamErrorMessage.value
+                    val loginRequired = rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR &&
+                        rKind == com.music.spotui.radio.YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED
+                    val reconnectLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+                    ) { res ->
+                        val snap = com.music.spotui.data.sync.YouTubeCookieBridge.onSignInCompleted(context)
+                        if (res.resultCode == android.app.Activity.RESULT_OK || snap.hasAuthCookie) {
+                            com.music.spotui.radio.RadioPlayer.retryCurrent()
+                        }
+                    }
                     if (rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED ||
                         rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR ||
                         rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING ||
@@ -1162,10 +1173,11 @@ fun PlayerScreen(navController: NavController) {
                     ) {
                         val isFail = rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED ||
                             rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR
-                        val label = when (rStatus) {
-                            com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED -> rErr.ifBlank { stringResource(R.string.aa_yt_live_status_ended) }
-                            com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR -> rErr.ifBlank { stringResource(R.string.aa_radio_status_error) }
-                            com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING -> stringResource(R.string.aa_radio_status_reconnecting)
+                        val label = when {
+                            loginRequired -> rErr.ifBlank { stringResource(R.string.aa_yt_live_error_login_required) }
+                            rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ENDED -> rErr.ifBlank { stringResource(R.string.aa_yt_live_status_ended) }
+                            rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.ERROR -> rErr.ifBlank { stringResource(R.string.aa_radio_status_error) }
+                            rStatus == com.music.spotui.radio.RadioPlayer.StreamStatus.RECONNECTING -> stringResource(R.string.aa_radio_status_reconnecting)
                             else -> stringResource(R.string.aa_radio_status_connecting)
                         }
                         Row(
@@ -1173,8 +1185,30 @@ fun PlayerScreen(navController: NavController) {
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp),
                         ) {
-                            Text(label, color = if (isFail) Color(0xFFF15E6C) else com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            if (isFail) {
+                            Text(
+                                label,
+                                color = if (isFail) Color(0xFFF15E6C) else com.music.spotui.ui.theme.AppAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (loginRequired) {
+                                Text(
+                                    stringResource(R.string.aa_yt_live_reconnect_action),
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .clickable {
+                                            reconnectLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(context))
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                                )
+                            } else if (isFail) {
                                 Text(
                                     stringResource(R.string.aa_yt_live_retry),
                                     color = Color.White,

@@ -72,7 +72,17 @@ fun AddCustomStreamDialog(
     var genre by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var needsReconnect by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val reconnectLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val snap = com.music.spotui.data.sync.YouTubeCookieBridge.onSignInCompleted(context)
+        if (res.resultCode == android.app.Activity.RESULT_OK || snap.hasAuthCookie) {
+            needsReconnect = false
+            errorMessage = null
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = AppText,
@@ -221,8 +231,19 @@ fun AddCustomStreamDialog(
             }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) {
-                Text(stringResource(android.R.string.cancel), color = AppMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (needsReconnect && !busy) {
+                    TextButton(
+                        onClick = {
+                            reconnectLauncher.launch(com.music.spotui.data.sync.YtMusicSignInActivity.intent(context))
+                        },
+                    ) {
+                        Text(stringResource(R.string.aa_yt_live_reconnect_action), color = AppAccent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                TextButton(enabled = !busy, onClick = onDismiss) {
+                    Text(stringResource(android.R.string.cancel), color = AppMuted)
+                }
             }
         },
         confirmButton = {
@@ -258,11 +279,13 @@ fun AddCustomStreamDialog(
                         }
                         busy = true
                         errorMessage = null
+                        needsReconnect = false
                         scope.launch {
                             if (playlistId != null) {
                                 val res = YouTubeLiveStations.importPlaylist(trimmed)
                                 busy = false
                                 if (res.error != null) {
+                                    needsReconnect = res.error == YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED
                                     errorMessage = context.getString(YouTubeLiveStations.userMessageRes(res.error))
                                 } else if (res.saved.isEmpty()) {
                                     errorMessage = context.getString(
@@ -305,6 +328,7 @@ fun AddCustomStreamDialog(
                                     }
                                     is YouTubeLiveStations.LiveCheckResult.Failed -> {
                                         busy = false
+                                        needsReconnect = check.kind == YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED
                                         errorMessage = context.getString(YouTubeLiveStations.userMessageRes(check.kind))
                                     }
                                 }

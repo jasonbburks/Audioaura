@@ -306,4 +306,40 @@ class SiriusXmIntegrationTest {
         val noNumber = beatles.copy(channelNumber = 0)
         assertEquals("SiriusXM - The Beatles Channel", RadioPlayer.siriusXmContextHeader(noNumber))
     }
+
+    @Test
+    fun highResArtworkCandidatesPreferWorkingMediumAndSmallVariants() {
+        val raw = "http://albumart.siriusxm.com/albumart/0500/WBBTLS_NDCA-000337017-001_t.jpg"
+        assertEquals(
+            listOf(
+                "https://albumart.siriusxm.com/albumart/0500/WBBTLS_NDCA-000337017-001_m.jpg",
+                "https://albumart.siriusxm.com/albumart/0500/WBBTLS_NDCA-000337017-001_s.jpg",
+                "https://albumart.siriusxm.com/albumart/0500/WBBTLS_NDCA-000337017-001_t.jpg",
+            ),
+            SiriusXmProxyClient.highResArtworkCandidates(raw),
+        )
+
+        val proxied = "https://siriusxm-perl-proxy-ou2u.onrender.com/icon?url=https%3A%2F%2Falbumart.siriusxm.com%2Falbumart%2F0500%2FA_t.jpg"
+        assertEquals(
+            listOf(
+                "https://siriusxm-perl-proxy-ou2u.onrender.com/icon?url=https%3A%2F%2Falbumart.siriusxm.com%2Falbumart%2F0500%2FA_m.jpg",
+                "https://siriusxm-perl-proxy-ou2u.onrender.com/icon?url=https%3A%2F%2Falbumart.siriusxm.com%2Falbumart%2F0500%2FA_s.jpg",
+                proxied,
+            ),
+            SiriusXmProxyClient.highResArtworkCandidates(proxied),
+        )
+
+        val png = "https://albumart.siriusxm.com/albumart/0500/A_t.png"
+        assertEquals(
+            listOf(
+                "https://albumart.siriusxm.com/albumart/0500/A_m.png",
+                "https://albumart.siriusxm.com/albumart/0500/A_s.png",
+                png,
+            ),
+            SiriusXmProxyClient.highResArtworkCandidates(png),
+        )
+
+        val alreadyMedium = "https://albumart.siriusxm.com/albumart/0500/A_m.jpg"
+        assertEquals(listOf(alreadyMedium), SiriusXmProxyClient.highResArtworkCandidates(alreadyMedium))
+    }
 }

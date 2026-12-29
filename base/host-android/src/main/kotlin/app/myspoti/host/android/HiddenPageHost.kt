@@ -57,7 +57,7 @@ class HiddenPageHost(
     private val _gone = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     override val gone: SharedFlow<Unit> = _gone
 
-    private val multiProfile: Boolean = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
+    val multiProfile: Boolean = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
     private var channel: PlayerChannel? = null
     private var _view: WebView? = null
     private var container: ViewGroup? = null
@@ -178,8 +178,16 @@ class HiddenPageHost(
                     val host = android.net.Uri.parse(url).host ?: continue
                     val names = app.myspoti.web.parseCookieHeader(c.getCookie(url)).keys
                     val parent = host.split('.').takeLast(2).joinToString(".")
-                    for (name in names) for (domain in listOf(null, ".$parent", host)) {
-                        c.setCookie(url, "$name=; Max-Age=0; Path=/" + (domain?.let { "; Domain=$it" } ?: ""))
+                    for (name in names) {
+                        val secureAttr = if (name.startsWith("__Secure-") || name.startsWith("__Host-")) "; Secure" else ""
+                        val domains = if (name.startsWith("__Host-")) listOf(null) else listOf(null, ".$parent", host)
+                        for (domain in domains) {
+                            c.setCookie(
+                                url,
+                                "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/" +
+                                    (domain?.let { "; Domain=$it" } ?: "") + secureAttr,
+                            )
+                        }
                     }
                 }
                 c.flush()
@@ -234,7 +242,14 @@ class HiddenPageHost(
      * The view uses the WebView's own user agent, as the sign-in apps of this kind do.
      */
     @SuppressLint("SetJavaScriptEnabled")
-    fun signInView(activity: Context, signInUrl: String, finished: (String) -> Boolean, signedIn: (String?) -> Boolean, done: (Boolean) -> Unit): WebView =
+    fun signInView(
+        activity: Context,
+        signInUrl: String,
+        finished: (String) -> Boolean,
+        signedIn: (String?) -> Boolean,
+        onCookiesFlushed: (() -> Unit)? = null,
+        done: (Boolean) -> Unit,
+    ): WebView =
         WebView(activity).apply {
             useProfile(this)
             settings.javaScriptEnabled = true
@@ -242,14 +257,25 @@ class HiddenPageHost(
             val web = this
             cookies().apply { setAcceptCookie(true); setAcceptThirdPartyCookies(web, true) }
             var reported = false
+            fun reportIfFinished(url: String) {
+                if (reported) return
+                val c = cookies()
+                // Flush before checking once back on the provider origin so newly issued auth cookies are visible.
+                if (url.startsWith(origin)) c.flush()
+                if (!finished(url)) return
+                reported = true
+                c.flush()
+                onCookiesFlushed?.invoke()
+                // Never logged: the cookies are the account's session.
+                done(signedIn(c.getCookie(origin)))
+            }
             webViewClient = object : WebViewClient() {
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                    if (reported || !finished(url)) return
-                    reported = true
-                    val c = cookies()
-                    c.flush()
-                    // Never logged: the cookies are the account's session.
-                    done(signedIn(c.getCookie(origin)))
+                    reportIfFinished(url)
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    reportIfFinished(url)
                 }
             }
             loadUrl(signInUrl)

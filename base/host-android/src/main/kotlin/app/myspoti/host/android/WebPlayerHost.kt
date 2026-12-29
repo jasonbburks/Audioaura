@@ -214,6 +214,13 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
         androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)
     }.getOrDefault(false)
 
+    /**
+     * Notified only when `!multiProfile` and Spotify's [cleanSlate] wipes the shared
+     * [CookieManager.getInstance] store, so sibling cookie bridges (YouTube Music) can drop
+     * stale in-memory caches. Never fires when profiles are isolated.
+     */
+    @Volatile var onSharedCookiesCleared: (() -> Unit)? = null
+
     /** The accounts kept on this phone and the active one ([AccountList]). */
     val accounts = AccountStore(java.io.File(context.filesDir, "spotify/accounts.json"))
 
@@ -609,6 +616,22 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
     }
 
     /**
+     * Recycles and rebinds the WebView after consecutive bridge timeouts (`bridge.version` /
+     * `player.state`), rate-limited by [newViewAllowed]. Falls back to [reload] when the rebuild
+     * budget is spent.
+     */
+    fun recycle(reason: String) = main.post {
+        if (newViewAllowed()) {
+            AppLog.d("recycle: rebuilding WebView ($reason)")
+            onPageStarting?.invoke()
+            rebuild()
+        } else {
+            AppLog.d("recycle rate-limited ($reason): falling back to reload")
+            view.loadUrl(playerRoot())
+        }
+    }
+
+    /**
      * The page's player started since the page last started: it asked for DRM (Widevine), as it
      * does on every load, or its playback device was registered. A page that never asks never registers its device, and every command
      * then fails with "No such device" (seen on a Xiaomi just after signing in: six minutes and
@@ -750,6 +773,8 @@ class WebPlayerHost(private val context: Context) : BridgeHost {
 
     private fun cleanSlate(then: () -> Unit) {
         cookies().removeAllCookies {
+            cookies().flush()
+            if (!multiProfile) onSharedCookiesCleared?.invoke()
             main.post {
                 // Web storage too: localStorage/IndexedDB hold the player's session
                 // state, and clearCache(true) also drops the disk cache (false kept it).

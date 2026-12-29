@@ -18,10 +18,24 @@ import kotlinx.coroutines.withContext
  * handing it to [LocalPlayer] as a one-item "queue" (no duration, no next/previous, no crossfade).
  */
 object RadioPlayer {
-    private var started: RadioStation? = null
+    @Volatile private var started: RadioStation? = null
 
     /** Counts the stations started: a shuffle or async YT live resolve that finishes late is ignored. */
-    private var playRequest = 0
+    @Volatile private var playRequest = 0
+
+    /** Monotonic LocalPlayer generation and channel slug owning the current live metadata poll. */
+    @Volatile private var activePlaybackGeneration = -1L
+    @Volatile private var activeChannelId = ""
+    @Volatile private var liveNowPlayingOwnerGen = -1L
+    @Volatile private var liveNowPlayingOwnerChannelId = ""
+    @Volatile private var liveNowPlayingOwnerUuid = ""
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun runOnMain(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) block()
+        else mainHandler.post(block)
+    }
 
     /** Single-retry guard for expired YouTube Live manifest URLs (cleared on each manual play/retry). */
     @Volatile private var ytLiveReResolved = false
@@ -39,6 +53,9 @@ object RadioPlayer {
     /** Optional user-facing message explaining the current [StreamStatus.ENDED] or [StreamStatus.ERROR] state. */
     val streamErrorMessage = androidx.compose.runtime.mutableStateOf("")
 
+    /** Structured error kind for the active failure (used to surface "Reconnect YouTube Music" on [YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED]). */
+    val streamErrorKind = androidx.compose.runtime.mutableStateOf<YouTubeLiveStations.ErrorKind?>(null)
+
     /**
      * Audio-only default (`false` = Art mode) for YouTube 24/7 Live Stations.
      * Forced to `false` while `AndroidAutoPrefs.carConnected` is `true` or when leaving a station.
@@ -51,6 +68,7 @@ object RadioPlayer {
     private var metadataPollJob: Job? = null
     private const val LIVE_METADATA_POLL_MS = 15_000L
     private const val SXM_METADATA_POLL_MS = 15_000L
+    private const val MAX_SXM_METADATA_DELAY_MS = 30_000L
 
     /** Spotify-style context header: `SiriusXM - <Channel Name> (<Channel Number>)`. */
     fun siriusXmContextHeader(station: RadioStation): String =
@@ -61,29 +79,70 @@ object RadioPlayer {
     fun siriusXmChannelIdOf(station: RadioStation): String =
         station.stationUuid.removePrefix(SiriusXmProxyClient.STATION_PREFIX).trim()
 
-    /** Returns the parsed live song/artist only when [trackId] is the active YouTube Live or SiriusXM station. */
+    private fun isCurrentSxmPoll(
+        requestId: Int,
+        playbackGeneration: Long,
+        channelId: String,
+        stationUuid: String,
+    ): Boolean =
+        playRequest == requestId &&
+            activePlaybackGeneration == playbackGeneration &&
+            LocalPlayer.playbackGeneration() == playbackGeneration &&
+            activeChannelId == channelId &&
+            started?.stationUuid == stationUuid
+
+    /** Returns the parsed live song/artist only when [trackId] and generation/channel match the active station. */
     fun liveNowPlayingFor(trackId: Long): YouTubeLiveStations.LiveNowPlaying? {
         val station = current()?.takeIf { it.isYouTubeLive || it.isSiriusXm } ?: return null
-        return liveNowPlaying.value?.takeIf { stableId(station) == trackId }
+        if (stableId(station) != trackId) return null
+        if (liveNowPlayingOwnerUuid != station.stationUuid) return null
+        if (station.isSiriusXm) {
+            val ch = siriusXmChannelIdOf(station)
+            if (liveNowPlayingOwnerGen != LocalPlayer.playbackGeneration() || liveNowPlayingOwnerChannelId != ch) {
+                return null
+            }
+        }
+        return liveNowPlaying.value
+    }
+
+    private fun clearLiveNowPlaying() {
+        liveNowPlayingOwnerGen = -1L
+        liveNowPlayingOwnerChannelId = ""
+        liveNowPlayingOwnerUuid = ""
+        liveNowPlaying.value = null
+    }
+
+    private fun setLiveNowPlaying(
+        station: RadioStation,
+        playbackGeneration: Long,
+        channelId: String,
+        np: YouTubeLiveStations.LiveNowPlaying,
+    ) {
+        liveNowPlayingOwnerGen = playbackGeneration
+        liveNowPlayingOwnerChannelId = channelId
+        liveNowPlayingOwnerUuid = station.stationUuid
+        liveNowPlaying.value = np
     }
 
     private fun stopMetadataPolling() {
         metadataPollJob?.cancel()
         metadataPollJob = null
-        liveNowPlaying.value = null
+        hasTimedId3Metadata = false
+        clearLiveNowPlaying()
     }
 
     private fun startLiveMetadataPolling(station: RadioStation, requestId: Int) {
         metadataPollJob?.cancel()
-        liveNowPlaying.value = null
+        hasTimedId3Metadata = false
+        clearLiveNowPlaying()
         metadataPollJob = scope.launch {
             while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
                 val parsed = YouTubeLiveStations.fetchLiveNowPlaying(station.youtubeVideoId)
                 if (playRequest != requestId) break
                 if (parsed != null && parsed != liveNowPlaying.value) {
-                    withContext(Dispatchers.Main) {
+                    withContext(Dispatchers.Main.immediate) {
                         if (playRequest == requestId && started?.stationUuid == station.stationUuid) {
-                            liveNowPlaying.value = parsed
+                            setLiveNowPlaying(station, LocalPlayer.playbackGeneration(), "", parsed)
                             com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
                         }
                     }
@@ -99,24 +158,36 @@ object RadioPlayer {
 
     fun applyTimedMetadata(station: RadioStation, title: String, artist: String) {
         val channelId = siriusXmChannelIdOf(station)
-        val np = YouTubeLiveStations.LiveNowPlaying(
-            title = title,
-            artist = artist,
-            rawSubtitle = "$artist - $title",
-            album = station.name,
-            artUrl = station.favicon,
-        )
-        hasTimedId3Metadata = true
-        liveNowPlaying.value = np
-        com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
-        android.util.Log.d(
-            "SxmSync",
-            "SxmSync APPLIED Timed ID3 MediaMetadata: activeChannelId='$channelId', title='$title', artist='$artist', timestamp=${System.currentTimeMillis()}",
-        )
+        val genSnapshot = activePlaybackGeneration
+        runOnMain {
+            val active = started ?: return@runOnMain
+            if (!active.isSiriusXm || active.stationUuid != station.stationUuid || activeChannelId != channelId) {
+                return@runOnMain
+            }
+            if (LocalPlayer.playbackGeneration() != genSnapshot) return@runOnMain
+            val np = YouTubeLiveStations.LiveNowPlaying(
+                title = title,
+                artist = artist,
+                rawSubtitle = "$artist - $title",
+                album = station.name,
+                artUrl = station.favicon,
+            )
+            hasTimedId3Metadata = true
+            setLiveNowPlaying(active, genSnapshot, channelId, np)
+            com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta(expectedGeneration = genSnapshot)
+            android.util.Log.d(
+                "SxmSync",
+                "SxmSync APPLIED Timed ID3 MediaMetadata: activeChannelId='$channelId', gen=$genSnapshot, title='$title', artist='$artist', timestamp=${System.currentTimeMillis()}",
+            )
+        }
     }
 
     /** Polls `GET <proxy>/nowplaying/<channelId>` immediately on start and every 15s while playing. */
-    private fun startSiriusXmMetadataPolling(station: RadioStation, requestId: Int) {
+    private fun startSiriusXmMetadataPolling(
+        station: RadioStation,
+        requestId: Int,
+        playbackGeneration: Long,
+    ) {
         val channelId = siriusXmChannelIdOf(station)
         if (channelId.isBlank()) {
             android.util.Log.w(
@@ -127,42 +198,54 @@ object RadioPlayer {
         }
         android.util.Log.d(
             SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-            "Starting /nowplaying poll: req=$requestId channelId='$channelId' stationUuid='${station.stationUuid}' name='${station.name}' ch=${station.channelNumber} stream='${station.streamUrl}'",
+            "Starting /nowplaying poll: req=$requestId gen=$playbackGeneration channelId='$channelId' stationUuid='${station.stationUuid}' name='${station.name}' ch=${station.channelNumber}",
         )
         metadataPollJob?.cancel()
-        liveNowPlaying.value = null
         hasTimedId3Metadata = false
+        clearLiveNowPlaying()
         metadataPollJob = scope.launch {
             var lastApplied: YouTubeLiveStations.LiveNowPlaying? = null
-            while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+            while (isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid)) {
                 val parsed = SiriusXmProxyClient.fetchNowPlaying(channelId)
-                if (playRequest != requestId || started?.stationUuid != station.stationUuid) {
+                if (!isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid)) {
                     android.util.Log.d(
                         SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                        "Poll aborted (stale): req=$requestId currentReq=$playRequest startedUuid='${started?.stationUuid}'",
+                        "Poll aborted (stale): req=$requestId gen=$playbackGeneration currentReq=$playRequest currentGen=${LocalPlayer.playbackGeneration()}",
                     )
                     break
                 }
                 if (parsed != null && (parsed != liveNowPlaying.value || parsed != lastApplied)) {
-                    val liveOffset = LocalPlayer.currentLiveOffset()
-                    val appliedDelayMs = if (liveOffset > 0L) liveOffset else fallbackSxmDelayMs
+                    val isInitial = lastApplied == null
+                    // Always read ExoPlayer live offset on the main looper (fixes DefaultDispatcher-worker crash).
+                    val liveOffset = withContext(Dispatchers.Main.immediate) {
+                        if (!isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid)) {
+                            null
+                        } else {
+                            LocalPlayer.currentLiveOffset()
+                        }
+                    } ?: break
+                    // Apply the very first metadata on tune-in immediately so the UI does not sit on
+                    // the bare channel name for 25s; keep live-offset delay for subsequent transitions.
+                    val rawDelayMs = if (isInitial) 0L else if (liveOffset > 0L) liveOffset else fallbackSxmDelayMs
+                    val appliedDelayMs = rawDelayMs.coerceIn(0L, MAX_SXM_METADATA_DELAY_MS)
                     android.util.Log.d(
                         "SxmSync",
-                        "SxmSync QUEUED: activeChannelId='$channelId', currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, queuedTrack='${parsed.artist} - ${parsed.title}'",
+                        "SxmSync QUEUED: activeChannelId='$channelId', gen=$playbackGeneration, initial=$isInitial, currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, queuedTrack='${parsed.artist} - ${parsed.title}'",
                     )
                     if (!hasTimedId3Metadata && appliedDelayMs > 0L) {
                         delay(appliedDelayMs)
                     }
-                    if (playRequest == requestId && started?.stationUuid == station.stationUuid && !hasTimedId3Metadata) {
-                        withContext(Dispatchers.Main) {
-                            liveNowPlaying.value = parsed
-                            lastApplied = parsed
-                            com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta()
-                            android.util.Log.d(
-                                "SxmSync",
-                                "SxmSync APPLIED MediaMetadata: activeChannelId='$channelId', currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, appliedTrack='${parsed.artist} - ${parsed.title}', timestamp=${System.currentTimeMillis()}",
-                            )
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid) || hasTimedId3Metadata) {
+                            return@withContext
                         }
+                        setLiveNowPlaying(station, playbackGeneration, channelId, parsed)
+                        lastApplied = parsed
+                        com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta(expectedGeneration = playbackGeneration)
+                        android.util.Log.d(
+                            "SxmSync",
+                            "SxmSync APPLIED MediaMetadata: activeChannelId='$channelId', gen=$playbackGeneration, currentLiveOffset=$liveOffset, appliedDelayMs=$appliedDelayMs, appliedTrack='${parsed.artist} - ${parsed.title}', timestamp=${System.currentTimeMillis()}",
+                        )
                     }
                 }
                 delay(SXM_METADATA_POLL_MS)
@@ -170,7 +253,7 @@ object RadioPlayer {
             }
             android.util.Log.d(
                 SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                "Stopped /nowplaying poll for channelId='$channelId' (req=$requestId)",
+                "Stopped /nowplaying poll for channelId='$channelId' (req=$requestId gen=$playbackGeneration)",
             )
         }
     }
@@ -179,8 +262,19 @@ object RadioPlayer {
     fun hasRetriedManifest(): Boolean = ytLiveReResolved
 
     fun retryCurrent() {
-        val station = started ?: return
-        play(station)
+        runOnMain {
+            val station = started ?: return@runOnMain
+            play(station)
+        }
+    }
+
+    /** Manually snaps the active SiriusXM / live radio stream back to the live edge. */
+    fun syncToLive() {
+        runOnMain {
+            if (current() != null) {
+                com.music.spotui.di.LocalPlayer.seekToDefaultPosition()
+            }
+        }
     }
 
     /**
@@ -189,6 +283,9 @@ object RadioPlayer {
      */
     fun reResolveCurrent(): Boolean {
         val station = current()?.takeIf { it.isYouTubeLive } ?: return false
+        if (streamErrorKind.value == YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED) {
+            return false
+        }
         if (!YouTubeLiveStations.shouldAutoReResolve(ytLiveReResolved, YouTubeLiveStations.ErrorKind.EXPIRED_MANIFEST)) {
             return false
         }
@@ -196,6 +293,7 @@ object RadioPlayer {
         val req = ++playRequest
         streamStatus.value = StreamStatus.RECONNECTING
         streamErrorMessage.value = ""
+        streamErrorKind.value = null
         YouTubeLiveStations.invalidateManifest(station.youtubeVideoId)
         startYouTubeLive(station, req)
         return true
@@ -203,6 +301,7 @@ object RadioPlayer {
 
     /** Reports a terminal YouTube Live error/ended state to the UI without infinite retries. */
     fun markYouTubeLiveFailure(kind: YouTubeLiveStations.ErrorKind, message: String = "") {
+        streamErrorKind.value = kind
         streamStatus.value = if (kind == YouTubeLiveStations.ErrorKind.STREAM_ENDED) {
             StreamStatus.ENDED
         } else {
@@ -260,8 +359,17 @@ object RadioPlayer {
 
     /** Starts [station]: LocalPlayer.play pauses Spotify / whatever else was playing on its own. */
     fun play(station: RadioStation) {
+        runOnMain {
+            playOnMain(station)
+        }
+    }
+
+    private fun playOnMain(station: RadioStation) {
         videoModeEnabled.value = false
         streamErrorMessage.value = ""
+        streamErrorKind.value = null
+        activePlaybackGeneration = -1L
+        activeChannelId = ""
         if (station.isYouTubeLive || station.source == RadioSource.YOUTUBE) {
             val vid = station.youtubeVideoId.ifBlank { YouTubeLiveStations.videoIdFromStreamUri(station.streamUrl).orEmpty() }
             if (vid.isBlank()) {
@@ -305,7 +413,7 @@ object RadioPlayer {
             if (!RadioBrowserApi.playable(station.streamUrl)) {
                 android.util.Log.e(
                     SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                    "Invalid SiriusXM stream URL for '${station.name}': '${station.streamUrl}'",
+                    "Invalid SiriusXM stream URL for '${station.name}'",
                 )
                 streamStatus.value = StreamStatus.ERROR
                 streamErrorMessage.value = "Invalid SiriusXM stream URL"
@@ -326,7 +434,10 @@ object RadioPlayer {
                 context = headerName,
                 contextUri = "siriusxm:channel:$sxmChannelId",
             )
-            startSiriusXmMetadataPolling(sxmStation, req)
+            val gen = LocalPlayer.playbackGeneration()
+            activePlaybackGeneration = gen
+            activeChannelId = sxmChannelId
+            startSiriusXmMetadataPolling(sxmStation, req, gen)
             return
         }
         // A favorite saved before a stream was checked, say: never handed to a player that would fail on it.
@@ -440,33 +551,49 @@ object RadioPlayer {
                         existing = station,
                     )
                     if (primary is YouTubeLiveStations.LiveCheckResult.Failed) {
-                        val fallback = InnerTubeStationRepository.resolveLiveStream(station.youtubeVideoId)
-                        if (fallback != null) {
-                            val isHls = fallback.isHls || RadioBrowserApi.looksHls(fallback.url)
-                            val isDash = fallback.isDash ||
-                                fallback.url.contains("mpd", ignoreCase = true) ||
-                                fallback.url.contains("dash", ignoreCase = true)
-                            val resolved = YouTubeLiveStations.ResolvedLiveManifest(
-                                videoId = station.youtubeVideoId,
-                                url = fallback.url,
-                                mimeType = when {
-                                    isHls -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
-                                    isDash -> androidx.media3.common.MimeTypes.APPLICATION_MPD
-                                    else -> null
-                                },
-                                isHls = isHls,
-                                isDash = isDash,
-                                title = station.name,
-                                channelName = station.channelName,
-                                thumbnailUrl = station.favicon,
-                                headers = com.music.spotui.video.MusicVideoController.streamHeaders(fallback.url),
-                            )
-                            YouTubeLiveStations.LiveCheckResult.Live(
-                                station = station.copy(hls = isHls, codec = if (isHls) "HLS" else if (isDash) "DASH" else "LIVE"),
-                                resolved = resolved,
-                            )
-                        } else {
-                            primary
+                        when (val fallbackResult = InnerTubeStationRepository.resolveLiveStreamResult(station.youtubeVideoId)) {
+                            is InnerTubeStationRepository.LiveStreamResolveResult.Success -> {
+                                val fallback = fallbackResult.stream
+                                val isHls = fallback.isHls || RadioBrowserApi.looksHls(fallback.url)
+                                val isDash = fallback.isDash ||
+                                    fallback.url.contains("mpd", ignoreCase = true) ||
+                                    fallback.url.contains("dash", ignoreCase = true)
+                                val resolved = YouTubeLiveStations.ResolvedLiveManifest(
+                                    videoId = station.youtubeVideoId,
+                                    url = fallback.url,
+                                    mimeType = when {
+                                        isHls -> androidx.media3.common.MimeTypes.APPLICATION_M3U8
+                                        isDash -> androidx.media3.common.MimeTypes.APPLICATION_MPD
+                                        else -> null
+                                    },
+                                    isHls = isHls,
+                                    isDash = isDash,
+                                    title = station.name,
+                                    channelName = station.channelName,
+                                    thumbnailUrl = station.favicon,
+                                    headers = com.music.spotui.video.MusicVideoController.streamHeaders(fallback.url),
+                                )
+                                YouTubeLiveStations.LiveCheckResult.Live(
+                                    station = station.copy(hls = isHls, codec = if (isHls) "HLS" else if (isDash) "DASH" else "LIVE"),
+                                    resolved = resolved,
+                                )
+                            }
+                            is InnerTubeStationRepository.LiveStreamResolveResult.LoginRequired -> {
+                                YouTubeLiveStations.LiveCheckResult.Failed(
+                                    YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED,
+                                    "",
+                                )
+                            }
+                            is InnerTubeStationRepository.LiveStreamResolveResult.Unavailable -> {
+                                if (primary.kind == YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED) {
+                                    YouTubeLiveStations.LiveCheckResult.Failed(
+                                        YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED,
+                                        "",
+                                    )
+                                } else {
+                                    primary
+                                }
+                            }
                         }
                     } else {
                         primary
@@ -525,16 +652,21 @@ object RadioPlayer {
 
     /** Leaves radio: only actually stops LocalPlayer if it is still on the station (not, say, a song since played). */
     fun stop() {
-        playRequest++
-        stopMetadataPolling()
-        com.music.spotui.data.local.UnifiedListeningTracker.flushAndClose()
-        if (LocalPlayer.current()?.isRadio == true) LocalPlayer.stop()
-        started = null
-        ytLiveReResolved = false
-        videoModeEnabled.value = false
-        streamStatus.value = StreamStatus.IDLE
-        streamErrorMessage.value = ""
-        RadioStreamInfo.end()
+        runOnMain {
+            playRequest++
+            activePlaybackGeneration = -1L
+            activeChannelId = ""
+            stopMetadataPolling()
+            com.music.spotui.data.local.UnifiedListeningTracker.flushAndClose()
+            if (LocalPlayer.current()?.isRadio == true) LocalPlayer.stop()
+            started = null
+            ytLiveReResolved = false
+            videoModeEnabled.value = false
+            streamStatus.value = StreamStatus.IDLE
+            streamErrorMessage.value = ""
+            streamErrorKind.value = null
+            RadioStreamInfo.end()
+        }
     }
 
     /**

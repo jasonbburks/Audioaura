@@ -512,6 +512,7 @@ object SongPlayer {
         override fun next() = SongPlayer.next(by = "media session")
         override fun previous() = SongPlayer.previous(by = "media session")
         override fun seekTo(ms: Long) = SongPlayer.seekTo(ms)
+        override fun seekToDefaultPosition() = LocalPlayer.seekToDefaultPosition()
         override fun setLiked(liked: Boolean) = SongPlayer.setLiked(liked)
         override fun playFromMediaId(mediaId: String) = AutoBrowser.play(mediaId)
         override fun playFromSearch(query: String) { scope.launch { AutoBrowser.playFromSearch(query) } }
@@ -1627,7 +1628,8 @@ object SongPlayer {
             val moved = kotlinx.coroutines.withTimeoutOrNull(PLAY_CHECK_MS) {
                 api.player.state.first { s ->
                     val u = s?.item?.uri
-                    u == itemUri || (u != null && u != before && !s.isPaused) || !isLatest()
+                    val sameItem = u == itemUri || (isAudiobookChapter && u != null && u.substringAfterLast(':') == itemUri.substringAfterLast(':'))
+                    sameItem || (u != null && u != before && !s.isPaused) || !isLatest()
                 }
             }
             if (moved != null || !isLatest()) return
@@ -1747,11 +1749,12 @@ object SongPlayer {
             playYouTubeUrl(song, contextUri, songs)
             return
         }
-        // Live radio stations ("radio:<uuid>" / "audioaura:radio:<uuid>") route directly to RadioPlayer.
-        if (song.startsWith("radio:") || song.startsWith("audioaura:radio:") || song.startsWith("local-radio:")) {
-            val uuid = song.substringAfterLast(':')
+        // Live radio stations ("radio:<uuid>" / "audioaura:radio:<uuid>" / "sxm-<id>") route directly to RadioPlayer.
+        if (song.startsWith("radio:") || song.startsWith("audioaura:radio:") || song.startsWith("local-radio:") || song.startsWith("sxm-", ignoreCase = true)) {
+            val uuid = if (song.startsWith("sxm-", ignoreCase = true)) song else song.substringAfterLast(':')
             val station = com.music.spotui.radio.RadioFavoritesStore.list().firstOrNull { it.stationUuid == uuid }
                 ?: com.music.spotui.radio.RadioCustomStreams.list().firstOrNull { it.stationUuid == uuid }
+                ?: com.music.spotui.radio.SiriusXmProxyClient.findStationByUuid(uuid)
             if (station != null) {
                 com.music.spotui.radio.RadioPlayer.play(station)
                 return
@@ -4662,10 +4665,16 @@ object SongPlayer {
     }
 
     /** The local player's track / state, shown like any other (player, mini player, notification). */
-    fun onLocalState(t: com.music.spotui.data.local.LocalTrack, isPlaying: Boolean, pos: Long, dur: Long) {
+    fun onLocalState(
+        t: com.music.spotui.data.local.LocalTrack,
+        isPlaying: Boolean,
+        pos: Long,
+        dur: Long,
+        generation: Long = LocalPlayer.playbackGeneration(),
+    ) {
         main.post {
             // A state of what played before the song now being asked for, or of a song already left.
-            if (routing || LocalPlayer.current() !== t) return@post
+            if (routing || LocalPlayer.playbackGeneration() != generation || LocalPlayer.current() !== t) return@post
             val trackId = streamedTrackId(t)
             val ytVideoId = com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(t.uri).orEmpty()
             currentYouTubeVideoId.value = ytVideoId
@@ -4832,11 +4841,27 @@ object SongPlayer {
         t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty()
 
     /** Re-publishes the active local track's metadata (e.g., when a live SiriusXM/YouTube station's song changes). */
-    fun refreshCurrentLocalMeta(): Boolean {
-        val t = LocalPlayer.current() ?: return false
-        if (!LocalPlayer.active.value) return false
-        onLocalState(t, playing, getCurrentPosition(), durationMs)
-        return true
+    fun refreshCurrentLocalMeta(expectedGeneration: Long? = null): Boolean {
+        val run = {
+            val gen = LocalPlayer.playbackGeneration()
+            if (expectedGeneration != null && gen != expectedGeneration) {
+                false
+            } else {
+                val t = LocalPlayer.current()
+                if (t == null || !LocalPlayer.active.value) {
+                    false
+                } else {
+                    onLocalState(t, playing, getCurrentPosition(), durationMs, generation = gen)
+                    true
+                }
+            }
+        }
+        return if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            run()
+        } else {
+            main.post { run() }
+            true
+        }
     }
 
     private fun localSong(t: com.music.spotui.data.local.LocalTrack, dur: Long = t.durationMs): SongsModel {

@@ -11,9 +11,19 @@ import kotlinx.coroutines.flow.asStateFlow
  * join (the page's connect-state PUT answered); the player and the bridge report a page going away.
  */
 object PageDevice {
+    /** Where Spotify Connect's cluster currently says active playback resides. */
+    enum class ClusterActive { UNKNOWN, NONE, SELF, OTHER, UNLISTED }
+
     private val _joined = MutableStateFlow(false)
     /** The current page's device has joined. */
     val joined: StateFlow<Boolean> = _joined.asStateFlow()
+
+    private val _activeState = MutableStateFlow(ClusterActive.UNKNOWN)
+    /** Latest Connect cluster active-device state observed for this page. */
+    val activeState: StateFlow<ClusterActive> = _activeState.asStateFlow()
+
+    /** True when the latest observed cluster state confirms this page is the active Connect device. */
+    val selfActive: Boolean get() = _activeState.value == ClusterActive.SELF
 
     /** A join was reported once in this process: the host reports them, so [joined] can be waited for. */
     @Volatile var reported = false
@@ -21,6 +31,13 @@ object PageDevice {
 
     /** The page's device joined Spotify Connect (its connect-state PUT was answered 2xx). */
     fun joined() { reported = true; _joined.value = true }
+
+    /** Updates observed Connect cluster state from a cluster GET or connect-state device PUT response. */
+    fun updateCluster(active: ClusterActive, selfListed: Boolean) {
+        reported = true
+        if (selfListed) _joined.value = true
+        _activeState.value = active
+    }
 
     /**
      * When a playback command was last answered DEVICE_NOT_FOUND (0: never). The page's own call
@@ -30,8 +47,24 @@ object PageDevice {
         private set
 
     /** A playback command the page sent was answered 404 DEVICE_NOT_FOUND. */
-    fun commandLost() { commandLostAt = System.currentTimeMillis() }
+    fun commandLost() {
+        commandLostAt = System.currentTimeMillis()
+        _joined.value = false
+        _activeState.value = ClusterActive.UNKNOWN
+    }
 
     /** The page is going away (a reload asked for or started): its device is not one to command. */
-    fun pageGone() { _joined.value = false; PageAuth.pageGone() }
+    fun pageGone() {
+        _joined.value = false
+        _activeState.value = ClusterActive.UNKNOWN
+        PageAuth.pageGone()
+    }
+
+    /** Resets process-wide state between unit tests. */
+    fun resetForTest() {
+        reported = false
+        commandLostAt = 0L
+        _joined.value = false
+        _activeState.value = ClusterActive.UNKNOWN
+    }
 }

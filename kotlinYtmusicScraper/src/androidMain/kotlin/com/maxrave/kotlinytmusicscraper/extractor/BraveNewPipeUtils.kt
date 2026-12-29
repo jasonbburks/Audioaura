@@ -21,7 +21,10 @@ package com.maxrave.kotlinytmusicscraper.extractor
 
 import com.maxrave.common.ITAG
 import com.maxrave.kotlinytmusicscraper.models.YouTubeClient
+import com.maxrave.kotlinytmusicscraper.utils.parseCookieString
+import com.maxrave.kotlinytmusicscraper.utils.sha1
 import com.maxrave.ktorext.network.applyAppNetwork
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -69,6 +72,9 @@ internal fun List<Pair<Int, String>>.headCheckRandomStream(): Boolean {
 class BraveNewPipeDownloaderImpl(
     proxy: Proxy?,
 ) : Downloader() {
+    @Volatile
+    var cookie: String? = null
+
     private val client =
         OkHttpClient
             .Builder()
@@ -98,6 +104,32 @@ class BraveNewPipeDownloaderImpl(
                 }
             } else if (headerValueList.size == 1) {
                 requestBuilder.header(headerName, headerValueList[0])
+            }
+        }
+
+        val activeCookie = cookie?.takeIf { it.isNotBlank() }
+        val parsedUrl = url.toHttpUrlOrNull()
+        val host = parsedUrl?.host?.lowercase()
+        val origin = when (host) {
+            "music.youtube.com" -> "https://music.youtube.com"
+            "www.youtube.com", "youtube.com", "m.youtube.com", "youtubei.googleapis.com" -> "https://www.youtube.com"
+            else -> null
+        }
+        if (activeCookie != null && origin != null) {
+            requestBuilder.header("Cookie", activeCookie)
+            if (parsedUrl?.encodedPath?.contains("/youtubei/v1/") == true) {
+                requestBuilder.header("Origin", origin)
+                requestBuilder.header("X-Origin", origin)
+                requestBuilder.header("Referer", "$origin/")
+                val cookieMap = parseCookieString(activeCookie)
+                val sapisid = cookieMap["SAPISID"]?.takeIf { it.isNotBlank() }
+                    ?: cookieMap["__Secure-3PAPISID"]?.takeIf { it.isNotBlank() }
+                if (sapisid != null) {
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val hash = sha1("$nowSec $sapisid $origin")
+                    requestBuilder.header("Authorization", "SAPISIDHASH ${nowSec}_$hash")
+                    requestBuilder.header("X-Goog-AuthUser", "0")
+                }
             }
         }
 

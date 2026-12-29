@@ -314,9 +314,12 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
         val errInfo = runCatching {
             val j = JSONObject(answer.text)
             val err = j.optJSONObject("error") ?: j
+            val reasons = err.optJSONArray("reasons")?.let { arr ->
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }.joinToString("|")
+            }
             listOfNotNull(
-                err.optString("error_type").takeIf { it.isNotBlank() }?.let { "error_type=$it" },
-                err.optString("reason").takeIf { it.isNotBlank() }?.let { "reason=$it" },
+                (err.optString("error_type").ifBlank { err.optString("error_code") }).takeIf { it.isNotBlank() }?.let { "error_type=$it" },
+                (err.optString("reason").ifBlank { reasons.orEmpty() }).takeIf { it.isNotBlank() }?.let { "reason=$it" },
                 err.optString("message").takeIf { it.isNotBlank() }?.let { "message=${it.take(160)}" },
                 j.optString("error_description").takeIf { it.isNotBlank() }?.let { "desc=${it.take(160)}" },
             ).joinToString(" ")
@@ -361,7 +364,10 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
         // What Spotify holds for this account's devices (this player's license, whether
         // it may play, another device active): the cluster comes back on joining and
         // on every cluster read, the one the page makes after a refused command.
-        if (it.code in 200..299 && (url.contains("/connect-state/v1/cluster") || (method == "PUT" && url.contains("/connect-state/v1/devices/"))))
+        if (it.code in 200..299 && (url.contains("/connect-state/v1/cluster") || (method == "PUT" && url.contains("/connect-state/v1/devices/")))) {
+            clusterState(text, self)?.let { (active, selfListed) ->
+                app.myspoti.spotify.bridge.PageDevice.updateCluster(active, selfListed)
+            }
             clusterSummary(text, self, staleOwn)?.let { s ->
                 // The same cluster again (every state PUT and cluster read returns it) is not logged twice.
                 if (s != lastCluster) { lastCluster = s; AppLog.d("cluster: $s") }
@@ -374,6 +380,10 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                     AppLog.d("cluster devices: " + c.getJSONObject("devices").keys().asSequence().joinToString(" ") { k -> "#${shortHash(k)}" })
                 }
             }
+        }
+        if (it.code == 403 && COMMAND.containsMatchIn(url)) {
+            AppLog.d("relay 403 command context: activeState=${app.myspoti.spotify.bridge.PageDevice.activeState.value} joined=${app.myspoti.spotify.bridge.PageDevice.joined.value} cmd=${body?.let(::commandSummary) ?: "none"} lastCluster=${lastCluster ?: "unknown"}")
+        }
         if (debuggable && registration) AppLog.d("registration answered: ${text.take(500)}")
         if (debuggable && AD_MARK.containsMatchIn(text)) keepAdSample(method, url, body, text)
         val replyText = if (it.code in 200..299 && url.contains("/track-playback/")) {
@@ -752,6 +762,30 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
         }.getOrDefault("unreadable")
 
         /**
+         * Structured active-device state parsed from a Connect cluster JSON response,
+         * used to keep [app.myspoti.spotify.bridge.PageDevice] synchronized with Spotify.
+         * Returns `(activeState, selfListed)` or `null` when the payload is not a cluster.
+         */
+        internal fun clusterState(
+            text: String,
+            self: String?,
+        ): Pair<app.myspoti.spotify.bridge.PageDevice.ClusterActive, Boolean>? = runCatching {
+            val j = JSONObject(text)
+            val c = j.optJSONObject("cluster") ?: j
+            val devices = c.optJSONObject("devices") ?: return null
+            val active = c.optString("active_device_id")
+            val selfListed = self != null && devices.has(self)
+            val state = when {
+                active.isEmpty() -> app.myspoti.spotify.bridge.PageDevice.ClusterActive.NONE
+                self == null -> app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNKNOWN
+                active == self -> app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF
+                devices.has(active) -> app.myspoti.spotify.bridge.PageDevice.ClusterActive.OTHER
+                else -> app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNLISTED
+            }
+            state to selfListed
+        }.getOrNull()
+
+        /**
          * The cluster without ids or names: each device's type, license, whether it may play and
          * take commands, which one is this player (`self`) and which one is active; then the
          * player state's restrictions that hold a reason. Null when the body is not a cluster.
@@ -903,7 +937,11 @@ internal class ControlRelay(private val view: WebView, private val fingerprint: 
                   const e = (j && typeof j.error === 'object' && j.error) ? j.error : j;
                   const out = {};
                   if (e && e.error_type) out.errorType = String(e.error_type).slice(0, 80);
+                  else if (e && e.error_code) out.errorType = String(e.error_code).slice(0, 80);
+                  else if (j && j.error_code) out.errorType = String(j.error_code).slice(0, 80);
                   if (e && e.reason) out.errorReason = String(e.reason).slice(0, 120);
+                  else if (e && Array.isArray(e.reasons) && e.reasons.length) out.errorReason = e.reasons.map(String).join(',').slice(0, 120);
+                  else if (j && Array.isArray(j.reasons) && j.reasons.length) out.errorReason = j.reasons.map(String).join(',').slice(0, 120);
                   if (e && e.restrictions && e.restrictions.reason) out.restrictionsReason = String(e.restrictions.reason).slice(0, 120);
                   else if (j && j.restrictions && j.restrictions.reason) out.restrictionsReason = String(j.restrictions.reason).slice(0, 120);
                   if (e && e.message) out.errorMessage = String(e.message).slice(0, 200);

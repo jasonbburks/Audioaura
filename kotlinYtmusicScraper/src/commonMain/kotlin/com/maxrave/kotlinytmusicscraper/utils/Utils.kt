@@ -31,14 +31,19 @@ expect fun sha1(str: String): String
 
 internal expect fun currentEpochSecond(): Long
 
-fun parseCookieString(cookie: String): Map<String, String> =
-    cookie
-        .split("; ")
-        .filter { it.isNotEmpty() }
-        .associate {
-            val (key, value) = it.split("=")
-            key to value
+fun parseCookieString(cookie: String): Map<String, String> {
+    if (cookie.isBlank()) return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    for (part in cookie.split(';')) {
+        val eq = part.indexOf('=')
+        if (eq <= 0) continue
+        val key = part.substring(0, eq).trim()
+        if (key.isNotEmpty() && key !in out) {
+            out[key] = part.substring(eq + 1).trim()
         }
+    }
+    return out
+}
 
 fun String.parseTime(): Int? {
     try {

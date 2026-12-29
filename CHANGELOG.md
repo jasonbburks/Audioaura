@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.28
+
+- **Spotify Refusal Classification & Playback Follow-Up**: Introduced `RefusalDetail` classifications with error state tracking for Spotify playback follow-ups, page device status synchronization, and automatic playback recovery.
+- **Local Offload & Audio Engine Enhancements**: Optimized `LocalPlayer` and `LocalOffload` thread scheduling, audio routing, and buffer management for low-latency gapless playback.
+- **YouTube & InnerTube Stream Reliability**: Upgraded `InnerTubeStationRepository`, `YouTubeStreamPlayback`, `SimpMusicYouTubeAdapter`, single-flight video cache, and BraveNewPipe extractor utilities.
+- **SiriusXM Live Stream Sync (`SxmLiveSync`)**: Added `SxmLiveSync` channel state management, stream proxy client improvements, and custom live stream integration.
+- **Android Host Relay & WebPlayer Host**: Streamlined `ControlRelay`, `HiddenPageHost`, and `PlaybackService` background lifecycle management.
+
 ## 1.5.27
 
 - **SiriusXM Per-Channel Lag Queue (`SxmNowPlaying`)**: Polling coroutines are dispatched off-thread on `Dispatchers.IO` with `req` generation IDs and deduplicated updates.

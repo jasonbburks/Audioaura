@@ -1608,11 +1608,11 @@ class YouTube {
             // A fresh visitor id every time, fetched without the session (sw.js_data sends no
             // cookie), so this cookie-less request stays anonymous end to end — see
             // Ytmusic.liveStreamPlayer.
-            val anonymousVisitorData =
-                visitorData() ?: run {
-                    Logger.w(TAG, "No anonymous visitorData for the live stream request of $videoId")
-                    return@runCatching null
-                }
+            val anonymousVisitorData = visitorData()
+            if (anonymousVisitorData == null && ytMusic.cookie.isNullOrBlank()) {
+                Logger.w(TAG, "No anonymous visitorData for the live stream request of $videoId")
+                return@runCatching null
+            }
             val response = ytMusic.liveStreamPlayer(videoId, anonymousVisitorData).body<JsonObject>()
             val status =
                 response["playabilityStatus"]
@@ -1782,7 +1782,13 @@ class YouTube {
     ): PlayerResponse {
         val response = ytMusic.nativePlayer(shape, videoId, cpn).body<PlayerResponse>()
         check(response.playabilityStatus.status == "OK") {
-            response.playabilityStatus.reason ?: "VISIONOS player response is not valid"
+            val status = response.playabilityStatus.status
+            val reason = response.playabilityStatus.reason
+            if (status.equals("LOGIN_REQUIRED", ignoreCase = true)) {
+                "LOGIN_REQUIRED: ${reason ?: "Sign in required"}"
+            } else {
+                reason ?: "VISIONOS player response is not valid ($status)"
+            }
         }
         return response.copy(
             streamingData =

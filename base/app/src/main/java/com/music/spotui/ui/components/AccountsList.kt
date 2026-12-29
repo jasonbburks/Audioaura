@@ -209,8 +209,8 @@ fun YouTubeAccountSection(horizontalPadding: Dp = 20.dp) {
         ActivityResultContracts.StartActivityForResult(),
     ) { res ->
         scope.launch {
-            val signed = runCatching { YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false)
-            ytmSignedIn = signed || (res.resultCode == Activity.RESULT_OK &&
+            val snap = com.music.spotui.data.sync.YouTubeCookieBridge.onSignInCompleted(ctx)
+            ytmSignedIn = snap.hasAuthCookie || (res.resultCode == Activity.RESULT_OK &&
                 runCatching { YtMusicSyncClient.isSignedIn(ctx) }.getOrDefault(false))
         }
     }

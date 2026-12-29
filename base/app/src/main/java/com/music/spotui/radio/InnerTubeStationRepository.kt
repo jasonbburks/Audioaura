@@ -99,6 +99,11 @@ object InnerTubeStationRepository {
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val webClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(
+                com.music.spotui.data.sync.YouTubeCookieBridge.interceptor {
+                    runCatching { com.music.spotui.di.Graph.app }.getOrNull()
+                },
+            )
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .build()
@@ -540,6 +545,7 @@ object InnerTubeStationRepository {
                 val webDef = async { searchWebStations(trimmed) }
                 val ytmGeneralDef = async {
                     try {
+                        InnerTubeManager.syncAuth(forceFlush = false)
                         val page = InnerTubeManager.client.searchPage(trimmed, filter = null)
                         val mapped = page.items.mapNotNull { item ->
                             when (item) {
@@ -585,6 +591,7 @@ object InnerTubeStationRepository {
                 }
                 val ytmPlaylistsDef = async {
                     try {
+                        InnerTubeManager.syncAuth(forceFlush = false)
                         val page = InnerTubeManager.client.searchPage(trimmed, filter = SearchFilter.COMMUNITY_PLAYLISTS)
                         val mapped = page.items.mapNotNull { item ->
                             if (item !is PlaylistItem) return@mapNotNull null
@@ -626,6 +633,12 @@ object InnerTubeStationRepository {
         val isLive: Boolean,
     )
 
+    sealed class LiveStreamResolveResult {
+        data class Success(val stream: ResolvedStream) : LiveStreamResolveResult()
+        data class LoginRequired(val detail: String = "") : LiveStreamResolveResult()
+        data class Unavailable(val detail: String = "") : LiveStreamResolveResult()
+    }
+
     private val PLAYER_CLIENTS = listOf(
         YouTubeClient.IOS,
         YouTubeClient.ANDROID,
@@ -634,27 +647,59 @@ object InnerTubeStationRepository {
         YouTubeClient.WEB,
     )
 
-    suspend fun resolveLiveStream(videoId: String): ResolvedStream? {
-        if (!VIDEO_ID_REGEX.matches(videoId)) return null
+    suspend fun resolveLiveStreamResult(videoId: String): LiveStreamResolveResult {
+        if (!VIDEO_ID_REGEX.matches(videoId)) {
+            return LiveStreamResolveResult.Unavailable("Invalid video ID")
+        }
         return withContext(Dispatchers.IO) {
-            val adapterResolved = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+            var sawLoginRequired = false
+            var lastReason = ""
+            val adapterResult = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
                 runCatching {
-                    com.music.spotui.video.SimpMusicYouTubeAdapter.resolveStream(videoId)
+                    com.music.spotui.video.SimpMusicYouTubeAdapter.resolveStreamResult(videoId)
                 }.getOrNull()
             }
-            if (adapterResolved != null) {
-                return@withContext ResolvedStream(
-                    url = adapterResolved.url,
-                    isHls = adapterResolved.isHls,
-                    isDash = adapterResolved.isDash,
-                    isLive = adapterResolved.isLive,
-                )
+            when (adapterResult) {
+                is com.music.spotui.video.SimpMusicYouTubeAdapter.ResolveStreamResult.Success -> {
+                    val s = adapterResult.stream
+                    return@withContext LiveStreamResolveResult.Success(
+                        ResolvedStream(
+                            url = s.url,
+                            isHls = s.isHls,
+                            isDash = s.isDash,
+                            isLive = s.isLive,
+                        ),
+                    )
+                }
+                is com.music.spotui.video.SimpMusicYouTubeAdapter.ResolveStreamResult.LoginRequired -> {
+                    sawLoginRequired = true
+                    lastReason = adapterResult.reason
+                }
+                is com.music.spotui.video.SimpMusicYouTubeAdapter.ResolveStreamResult.Unavailable -> {
+                    lastReason = adapterResult.reason
+                }
+                null -> Unit
             }
+
+            InnerTubeManager.syncAuth(forceFlush = true)
+            val session = com.music.spotui.data.sync.YouTubeCookieBridge.cachedSnapshot()
             for (client in PLAYER_CLIENTS) {
+                var clientLoginRequired = false
+                var clientReason = ""
                 val resolved = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
                     runCatching {
                         val httpResponse = InnerTubeManager.client.player(client, videoId = videoId)
                         val bodyText = httpResponse.bodyAsText()
+                        if (com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredPayload(bodyText)) {
+                            clientLoginRequired = true
+                            clientReason = "LOGIN_REQUIRED (${client.clientName})"
+                            com.music.spotui.data.sync.YouTubeCookieBridge.logLoginRequired(
+                                url = "https://music.youtube.com/youtubei/v1/player",
+                                session = session,
+                                reason = clientReason,
+                            )
+                            return@runCatching null
+                        }
                         val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
                         val isLive = playerResponse.videoDetails?.isLiveContent == true
                         val streamingData = playerResponse.streamingData ?: return@runCatching null
@@ -673,13 +718,34 @@ object InnerTubeStationRepository {
                             dashUrl != null -> ResolvedStream(dashUrl, isHls = false, isDash = true, isLive = isLive)
                             else -> null
                         }
+                    }.onFailure { err ->
+                        if (com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredMessage(err.message)) {
+                            clientLoginRequired = true
+                            clientReason = err.message.orEmpty()
+                            com.music.spotui.data.sync.YouTubeCookieBridge.logLoginRequired(
+                                url = "https://music.youtube.com/youtubei/v1/player",
+                                session = session,
+                                reason = "client=${client.clientName} ${err.message.orEmpty()}",
+                            )
+                        }
                     }.getOrNull()
                 }
-                if (resolved != null) return@withContext resolved
+                if (resolved != null) return@withContext LiveStreamResolveResult.Success(resolved)
+                if (clientLoginRequired) {
+                    sawLoginRequired = true
+                    if (clientReason.isNotBlank()) lastReason = clientReason
+                }
             }
-            null
+            if (sawLoginRequired) {
+                LiveStreamResolveResult.LoginRequired(lastReason)
+            } else {
+                LiveStreamResolveResult.Unavailable(lastReason)
+            }
         }
     }
+
+    suspend fun resolveLiveStream(videoId: String): ResolvedStream? =
+        (resolveLiveStreamResult(videoId) as? LiveStreamResolveResult.Success)?.stream
 
     suspend fun resolveAudioStreamUrl(videoId: String): String? =
         resolveLiveStream(videoId)?.url

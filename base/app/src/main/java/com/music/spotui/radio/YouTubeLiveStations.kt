@@ -65,6 +65,11 @@ object YouTubeLiveStations {
     private val nextJson = Json { ignoreUnknownKeys = true }
     private val nextHttpClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(
+                com.music.spotui.data.sync.YouTubeCookieBridge.interceptor {
+                    runCatching { com.music.spotui.di.Graph.app }.getOrNull()
+                },
+            )
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -90,6 +95,7 @@ object YouTubeLiveStations {
         STREAM_ENDED,
         GEO_BLOCKED,
         AGE_OR_MEMBER_RESTRICTED,
+        LOGIN_REQUIRED,
         OFFLINE,
         VOD_NOT_LIVE,
         OTHER,
@@ -326,6 +332,7 @@ object YouTubeLiveStations {
                 is ContentNotAvailableException -> {
                     val msg = cur.message.orEmpty().lowercase(Locale.ROOT)
                     return when {
+                        com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredMessage(msg) -> ErrorKind.LOGIN_REQUIRED
                         "geo" in msg || "country" in msg -> ErrorKind.GEO_BLOCKED
                         "age" in msg || "member" in msg || "sign in" in msg || "private" in msg -> ErrorKind.AGE_OR_MEMBER_RESTRICTED
                         "ended" in msg || "offline" in msg && "stream" in msg -> ErrorKind.STREAM_ENDED
@@ -334,6 +341,9 @@ object YouTubeLiveStations {
                 }
                 is IOException -> {
                     val msg = cur.message.orEmpty().lowercase(Locale.ROOT)
+                    if (com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredMessage(msg)) {
+                        return ErrorKind.LOGIN_REQUIRED
+                    }
                     if ("unable to resolve host" in msg || "no address associated" in msg || "network is unreachable" in msg) {
                         return ErrorKind.OFFLINE
                     }
@@ -344,6 +354,7 @@ object YouTubeLiveStations {
         }
         val msg = throwable?.message.orEmpty().lowercase(Locale.ROOT)
         return when {
+            com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredMessage(msg) -> ErrorKind.LOGIN_REQUIRED
             "403" in msg || "404" in msg || "410" in msg || "expired" in msg -> ErrorKind.EXPIRED_MANIFEST
             "live stream" in msg && "ended" in msg -> ErrorKind.STREAM_ENDED
             "geo" in msg || "not available in your country" in msg -> ErrorKind.GEO_BLOCKED
@@ -361,6 +372,7 @@ object YouTubeLiveStations {
         ErrorKind.STREAM_ENDED -> app.myspoti.engine.R.string.aa_yt_live_status_ended
         ErrorKind.GEO_BLOCKED -> app.myspoti.engine.R.string.aa_yt_live_error_geo
         ErrorKind.AGE_OR_MEMBER_RESTRICTED -> app.myspoti.engine.R.string.aa_yt_live_error_restricted
+        ErrorKind.LOGIN_REQUIRED -> app.myspoti.engine.R.string.aa_yt_live_error_login_required
         ErrorKind.OFFLINE -> app.myspoti.engine.R.string.aa_yt_live_error_offline
         ErrorKind.VOD_NOT_LIVE -> app.myspoti.engine.R.string.aa_yt_live_not_live_vod
         ErrorKind.OTHER -> app.myspoti.engine.R.string.aa_radio_status_error
@@ -370,6 +382,10 @@ object YouTubeLiveStations {
 
     fun invalidateManifest(videoId: String) {
         manifestCache.remove(videoId)
+    }
+
+    fun clearManifestCache() {
+        manifestCache.clear()
     }
 
     fun cachedManifest(videoId: String): ResolvedLiveManifest? = manifestCache[videoId]
@@ -382,10 +398,24 @@ object YouTubeLiveStations {
         if (!VIDEO_ID_REGEX.matches(videoId)) {
             return@withContext LiveCheckResult.Failed(ErrorKind.OTHER, "Invalid video ID")
         }
+        val session = runCatching {
+            com.music.spotui.data.sync.YouTubeCookieBridge.readSession(
+                runCatching { com.music.spotui.di.Graph.app }.getOrNull(),
+                forceFlush = fresh,
+            )
+        }.getOrNull()
         val info: StreamInfo = try {
             YouTubeSource.info(canonicalWatchUrl(videoId), fresh = fresh)
         } catch (t: Throwable) {
-            return@withContext LiveCheckResult.Failed(classifyError(t), t.message.orEmpty())
+            val kind = classifyError(t)
+            if (kind == ErrorKind.LOGIN_REQUIRED) {
+                com.music.spotui.data.sync.YouTubeCookieBridge.logLoginRequired(
+                    url = canonicalWatchUrl(videoId),
+                    session = session,
+                    reason = "newpipe ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
+                )
+            }
+            return@withContext LiveCheckResult.Failed(kind, t.message.orEmpty())
         }
         classifyStreamInfo(videoId, info, existing)
     }
@@ -582,7 +612,8 @@ object YouTubeLiveStations {
 
     /**
      * Fetches the current song/artist subtitle for a 24/7 YouTube Live station via InnerTube
-     * `/youtubei/v1/next` (no auth required). Returns `null` when unavailable or on error.
+     * `/youtubei/v1/next` (attaching session cookies via [YouTubeCookieBridge] when connected).
+     * Returns `null` when unavailable or on error.
      */
     suspend fun fetchLiveNowPlaying(videoId: String): LiveNowPlaying? = withContext(Dispatchers.IO) {
         if (!VIDEO_ID_REGEX.matches(videoId)) return@withContext null

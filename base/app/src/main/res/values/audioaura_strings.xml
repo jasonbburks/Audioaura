@@ -248,6 +248,8 @@
     <string name="aa_yt_live_error_expired">Stream link expired. Tap Retry to refresh.</string>
     <string name="aa_yt_live_error_geo">This live broadcast is geo-blocked in your region.</string>
     <string name="aa_yt_live_error_restricted">This broadcast is age- or member-restricted.</string>
+    <string name="aa_yt_live_error_login_required">YouTube sign-in required. Reconnect YouTube Music to play live streams.</string>
+    <string name="aa_yt_live_reconnect_action">Reconnect YouTube Music</string>
     <string name="aa_yt_live_error_offline">Offline — connect to the internet to play live stations.</string>
     <string name="aa_yt_live_discovery_chip">Live Stations</string>
     <string name="aa_yt_live_search_hint">Search 24/7 live stations (e.g. Billy Joel The Station)</string>

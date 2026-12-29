@@ -1,10 +1,8 @@
 package com.music.spotui.data.sync
 
 import android.content.Context
-import android.webkit.CookieManager
 import app.myspoti.host.android.HiddenPageHost
 import app.myspoti.host.android.MyspotiRuntime
-import app.myspoti.web.parseCookieHeader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -14,7 +12,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -24,19 +21,16 @@ import java.util.Locale
  * durations via `next`, and calls `like/like`.
  */
 object YtMusicSyncClient {
-    const val ORIGIN = "https://music.youtube.com"
+    const val ORIGIN = YouTubeCookieBridge.YTM_ORIGIN
     const val SIGN_IN_URL = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true" +
         "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
-    private const val PROFILE = "ytmusic_sync"
+    private const val PROFILE = YouTubeCookieBridge.PROFILE
     private const val CLIENT_VERSION = "1.20251103.01.00"
     private const val CLIENT_NAME_NUMBER = "67"
     /** Innertube filter parameter narrowing YTM search to official Songs (audio tracks, not music videos). */
     private const val SEARCH_PARAM_SONGS = "EgWKAQIIAWoMEAMQBBAJEAoQBRAV"
     private const val USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
-    private val SESSION_URLS = listOf(
-        ORIGIN, "https://www.youtube.com", "https://youtube.com",
-        "https://accounts.google.com", "https://www.google.com", "https://google.com",
-    )
+    private val SESSION_URLS = YouTubeCookieBridge.SESSION_URLS
     private val JSON_MEDIA = "application/json".toMediaType()
     private val VIDEO_ID = Regex("[A-Za-z0-9_-]{11}")
     private val LENGTH_PATTERN = Regex("""\b\d{1,2}(:\d{2}){1,2}\b""")
@@ -66,45 +60,20 @@ object YtMusicSyncClient {
 
     fun signInDone(url: String?): Boolean = url != null && (url == ORIGIN || url.startsWith("$ORIGIN/"))
 
-    fun signedIn(cookieHeader: String?): Boolean = sapisid(cookieHeader) != null
+    fun signedIn(cookieHeader: String?): Boolean =
+        YouTubeCookieBridge.snapshotFromHeader(cookieHeader).hasAuthCookie
 
-    fun sapisid(cookieHeader: String?): String? {
-        val cookies = parseCookieHeader(cookieHeader)
-        return (cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"])?.takeIf { it.isNotBlank() }
-    }
+    fun sapisid(cookieHeader: String?): String? =
+        YouTubeCookieBridge.snapshotFromHeader(cookieHeader).sapisid
 
-    suspend fun cookies(context: Context): String? = withContext(Dispatchers.Main.immediate) {
-        val cm = host(context).cookies()
-        val origin = runCatching { cm.getCookie(ORIGIN) }.getOrNull()
-        if (signedIn(origin)) return@withContext origin
-        val yt = runCatching { cm.getCookie("https://www.youtube.com") }.getOrNull()
-        when {
-            signedIn(yt) && !origin.isNullOrBlank() -> "$origin; $yt"
-            signedIn(yt) -> yt
-            else -> origin ?: yt
-        }
-    }
+    suspend fun cookies(context: Context): String? =
+        YouTubeCookieBridge.cookieHeader(context, forceFlush = false)
 
-    suspend fun isSignedIn(context: Context): Boolean = signedIn(cookies(context))
+    suspend fun isSignedIn(context: Context): Boolean =
+        YouTubeCookieBridge.isSignedIn(context)
 
-    suspend fun signOut(context: Context) = withContext(Dispatchers.Main.immediate) {
-        val h = host(context)
-        val cm: CookieManager = h.cookies()
-        runCatching {
-            val all = SESSION_URLS.flatMap { listOf(it, "$it/") }
-            all.forEach { url ->
-                cm.getCookie(url)?.split(';')?.forEach { part ->
-                    val name = part.substringBefore('=').trim()
-                    if (name.isNotEmpty()) cm.setCookie(url, "$name=; Max-Age=0; path=/")
-                }
-            }
-            cm.flush()
-        }
-    }
-
-    private fun authorization(sapisid: String, nowSeconds: Long = System.currentTimeMillis() / 1000): String {
-        val digest = MessageDigest.getInstance("SHA-1").digest("$nowSeconds $sapisid $ORIGIN".toByteArray())
-        return "SAPISIDHASH ${nowSeconds}_" + digest.joinToString("") { "%02x".format(it) }
+    suspend fun signOut(context: Context) {
+        YouTubeCookieBridge.clearSession(context)
     }
 
     private suspend fun post(
@@ -113,8 +82,8 @@ object YtMusicSyncClient {
         bodyFill: JSONObject.() -> Unit,
         query: Map<String, String> = emptyMap(),
     ): JSONObject {
-        val cookie = cookies(context)
-        val sid = sapisid(cookie) ?: throw IllegalStateException("YouTube Music not signed in")
+        val session = YouTubeCookieBridge.readSession(context, forceFlush = true)
+        if (!session.hasAuthCookie) throw IllegalStateException("YouTube Music not signed in")
         val locale = Locale.getDefault()
         val hl = locale.language.ifBlank { "en" }
         val gl = locale.country.takeIf { it.length == 2 } ?: "US"
@@ -133,24 +102,31 @@ object YtMusicSyncClient {
             .addQueryParameter("prettyPrint", "false")
             .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
+        val authHeaders = YouTubeCookieBridge.authHeadersForUrl(
+            url = url.toString(),
+            session = session,
+            forceOriginHeaders = true,
+        )
         val req = Request.Builder()
             .url(url)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .header("User-Agent", USER_AGENT)
-            .header("Origin", ORIGIN)
-            .header("X-Origin", ORIGIN)
-            .header("Referer", "$ORIGIN/")
-            .header("X-Goog-AuthUser", "0")
             .header("X-YouTube-Client-Name", CLIENT_NAME_NUMBER)
             .header("X-YouTube-Client-Version", CLIENT_VERSION)
-            .header("Cookie", cookie!!)
-            .header("Authorization", authorization(sid))
+            .apply { authHeaders.forEach { (k, v) -> header(k, v) } }
             .build()
         return withContext(Dispatchers.IO) {
             MyspotiRuntime.apiHttp.newCall(req).execute().use { resp ->
-                if (resp.code == 401 || resp.code == 403) throw IllegalStateException("YouTube Music auth expired (${resp.code})")
+                if (resp.code == 401 || resp.code == 403) {
+                    YouTubeCookieBridge.logLoginRequired(url.toString(), session, "http=${resp.code}")
+                    throw IllegalStateException("YouTube Music auth expired (${resp.code})")
+                }
                 if (!resp.isSuccessful) throw IOException("ytmusic $endpoint HTTP ${resp.code}")
                 val raw = resp.body.string()
+                if (YouTubeCookieBridge.isLoginRequiredPayload(raw)) {
+                    YouTubeCookieBridge.logLoginRequired(url.toString(), session, "payload=LOGIN_REQUIRED")
+                    throw IllegalStateException("YouTube Music auth expired (LOGIN_REQUIRED)")
+                }
                 val json = JSONObject(raw)
                 if (json.has("error")) throw IOException("ytmusic $endpoint error")
                 json

@@ -36,9 +36,22 @@ object YouTubeSource {
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(com.music.spotui.data.DataSaver.interceptor)
+        .addInterceptor(
+            com.music.spotui.data.sync.YouTubeCookieBridge.interceptor {
+                runCatching { com.music.spotui.di.Graph.app }.getOrNull()
+            },
+        )
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    /** Clears cached YouTube extractor entries when auth session changes or disconnects. */
+    fun clearCaches() {
+        infoCache.clear()
+        typeCache.clear()
+        staticCache.clear()
+        searchCache.clear()
+    }
 
     @Volatile private var ready = false
     @Volatile private var extractorLocale = ""

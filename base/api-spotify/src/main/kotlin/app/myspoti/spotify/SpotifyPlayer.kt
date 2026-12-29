@@ -172,6 +172,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     /** Reloads the Web Player page (set by the host); used when a stalled player does not recover. */
     @Volatile var reloadHost: (suspend () -> Unit)? = null
+    /** Recycles/rebinds the WebView itself (set by the host) after consecutive bridge timeouts. */
+    @Volatile var recycleHost: (suspend (reason: String) -> Unit)? = null
+    @Volatile private var lastRecycleAt = 0L
     /**
      * True while Spotify is limiting this client (a storm of `429` on the audio licences): every
      * repair — a reload, a replay, a seek — asks for licences again and makes the limit last.
@@ -400,8 +403,9 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
      * Reloads the page, waits for it, then plays from [s]: the song after it ([next], a song
      * stuck at its end or an ad) or [s] itself where it was (a frozen page).
      */
-    private suspend fun reloadAndPlayOn(s: PlayerState?, next: Boolean = true) {
-        val reload = reloadHost ?: return
+    private suspend fun reloadAndPlayOn(s: PlayerState?, next: Boolean = true, recycleReason: String? = null) {
+        val recycle = recycleReason?.let { r -> recycleHost?.let { host -> suspend { host(r) } } }
+        val reload = recycle ?: reloadHost ?: return
         if (repairsHeld()) { bridge.logger?.invoke("reload held: a sign-in page is open or Spotify is limiting or refusing playback"); return }
         val startedAt = clock()
         // A station without an order of ours: what came next on this page, taken before it goes
@@ -581,6 +585,34 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             ownReload = false
             playingAtLoss = null
         }
+    }
+
+    /**
+     * Recycles/rebinds the WebView bridge after consecutive `bridge.version` / `player.state`
+     * timeouts. Rate-limited by [FROZEN_RELOAD_GAP_MS] and skipped while repairs are held.
+     */
+    suspend fun recycleBridge(reason: String): Boolean {
+        val now = clock()
+        if (ownReload || reloadUnderWay) return false
+        if (repairsHeld()) {
+            bridge.logger?.invoke("bridge recycle held ($reason): sign-in, offline, or rate-limited")
+            return false
+        }
+        if (lastRecycleAt > 0L && now - lastRecycleAt < FROZEN_RELOAD_GAP_MS) {
+            bridge.logger?.invoke("bridge recycle skipped ($reason): last recycle ${(now - lastRecycleAt) / 1000}s ago")
+            return false
+        }
+        val recycle = recycleHost ?: reloadHost?.let { r -> { _: String -> r() } } ?: return false
+        lastRecycleAt = now
+        val playing = lastTrackState?.takeIf { !pausedByUser && !it.isPaused && !remoteActive }
+            ?.let { it.copy(positionMs = it.positionAt(now), timestampMs = now) }
+        bridge.logger?.invoke("recycling WebView bridge: $reason")
+        reloadAndPlayOn(playing, next = false, recycleReason = reason)
+        if (recycleHost == null) {
+            // Tests or hosts without a dedicated recycle callback still go through reloadHost.
+            return bridge.ready.value
+        }
+        return bridge.ready.value
     }
 
     /**
@@ -842,9 +874,14 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 if (now - frozenReloadAt > FROZEN_RELOAD_GAP_MS) {
                     frozenReloadAt = now
                     frozenMisses = 0
-                    bridge.logger?.invoke("page not answering ($FROZEN_MISSES misses in a row): reloading the player")
+                    bridge.logger?.invoke("page not answering ($FROZEN_MISSES misses in a row): recycling the player")
+                    lastRecycleAt = now
                     val playing = lastTrackState?.takeIf { !pausedByUser && !it.isPaused && !remoteActive }
-                    reloadAndPlayOn(playing?.copy(positionMs = playing.positionAt(now), timestampMs = now), next = false)
+                    reloadAndPlayOn(
+                        playing?.copy(positionMs = playing.positionAt(now), timestampMs = now),
+                        next = false,
+                        recycleReason = "$FROZEN_MISSES consecutive unresponsive ticks",
+                    )
                     key = null; attempts = 0; silentSince = 0L
                 }
                 continue
@@ -1047,8 +1084,14 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         val late = detail.late
         val kind = detail.kind
         val last = lastPlay
-        val resolvedContext = detail.contextUri?.takeIf { it.isNotBlank() } ?: last?.first
-        val resolvedItem = detail.itemUri?.takeIf { it.isNotBlank() } ?: last?.second
+        val rawCtx = detail.contextUri?.takeIf { it.isNotBlank() } ?: last?.first
+        val rawItem = detail.itemUri?.takeIf { it.isNotBlank() } ?: last?.second
+        val matchesTrackedBook = last != null && isAudiobookPlay(last.first, last.second) && (
+            rawCtx?.substringAfterLast(':') == last.first.substringAfterLast(':') ||
+                (last.second != null && rawItem?.substringAfterLast(':') == last.second?.substringAfterLast(':'))
+            )
+        val resolvedContext = if (matchesTrackedBook && last!!.first.startsWith("spotify:audiobook:")) last.first else rawCtx
+        val resolvedItem = if (matchesTrackedBook && last!!.second?.startsWith("spotify:chapter:") == true) last.second else rawItem
         val chapterUri = resolvedItem?.takeIf { it.startsWith("spotify:chapter:") }
             ?: resolvedContext?.takeIf { it.startsWith("spotify:chapter:") }
             ?: resolvedItem?.takeIf { resolvedContext?.startsWith("spotify:audiobook:") == true && it.startsWith("spotify:episode:") }
@@ -1061,6 +1104,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             restrictionsReason = chapterMeta?.second?.takeIf { it.isNotBlank() }
                 ?: detail.restrictionsReason?.takeIf { it.isNotBlank() }
                 ?: RefusalDetail.extractRestrictionReason(detail.errorMessage),
+            clusterActive = detail.clusterActive ?: app.myspoti.spotify.bridge.PageDevice.activeState.value.name,
         )
         bridge.logger?.invoke("playback refusal: ${enriched.summary()}")
         // A command acknowledged and never delivered: the page's media element stood still for 10 s
@@ -1161,46 +1205,88 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
 
     /**
      * Bounded recovery for a single audiobook chapter refusal/failure (at most 2 retries):
-     * 1) Retry inside the parent `spotify:audiobook:<id>` context positioned at the chapter URI/offset.
-     * 2) Refresh/re-initialize the player request on stale/transient/DRM/network glitches and retry once.
+     * 1) Normalize chapter URI for `spotify:audiobook:<id>` contexts and retry inside the parent audiobook context.
+     * 2) On 403 `PLAYER_COMMAND_REJECTED` (`command_not_allowed`), claim active Connect state first; if still
+     *    unconfirmed or on the final retry (or on late/0/5xx/DRM), perform a bounded session reload + re-join +
+     *    Connect claim before retrying. Never runs blind `reload=false` retries against an inactive/rejected session.
      * Returns true when a retry was scheduled; false when retries are exhausted or chapter is unplayable.
      */
     private fun handleChapterRefusal(detail: RefusalDetail, last: Triple<Uri, Uri?, Long>, chapterUri: Uri?): Boolean {
-        if (detail.status == 404) {
-            bridge.logger?.invoke("chapter unplayable/404 (${detail.category} | ${detail.summary()}): no retry")
+        val isDeviceNotFound = detail.errorType.equals("DEVICE_NOT_FOUND", ignoreCase = true)
+        if (!isDeviceNotFound && (detail.isPlayable == false ||
+                detail.status == 404 ||
+                detail.category == RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED ||
+                detail.category == RefusalCategory.ACCOUNT_OR_REGION ||
+                detail.category == RefusalCategory.UNAVAILABLE_CHAPTER)
+        ) {
+            bridge.logger?.invoke("chapter unplayable/restricted (${detail.category} | ${detail.summary()}): no retry")
             return false
         }
         val parentBook = last.first.takeIf { it.startsWith("spotify:audiobook:") }
             ?: chapterUri?.let { runCatching { chapterParentLookup?.invoke(it) }.getOrNull()?.takeIf { uri -> uri.startsWith("spotify:audiobook:") } }
-        val targetChapter = chapterUri ?: last.second
+        val retryCtx = parentBook ?: last.first
+        val rawTarget = chapterUri ?: last.second
+        val targetChapter = normalizeAudiobookItemUri(retryCtx, rawTarget)
         val posMs = lastPositionMs
         val index = lastIndex?.takeIf { targetChapter != null }
         val seq = playSeq.get()
+        val isCommandNotAllowed = isCommandNotAllowed403(detail)
         val attempt = ++chapterRetryStep
         if (attempt > MAX_CHAPTER_RETRIES) return false
 
-        lastPlay = last.copy(first = parentBook ?: last.first, second = targetChapter ?: last.second, third = clock())
+        val retryTrack = if (parentBook != null) targetChapter else normalizeAudiobookItemUri(retryCtx, last.second)
+        lastPlay = last.copy(first = retryCtx, second = retryTrack, third = clock())
         scope.launch {
             delay(CHAPTER_RETRY_DELAY_MS * attempt)
             if (playSeq.get() != seq) return@launch
-            if (attempt == 1 && parentBook != null && targetChapter != null && last.first != parentBook) {
-                bridge.logger?.invoke("chapter retry #$attempt: playing $targetChapter inside parent $parentBook (offset=${posMs ?: 0})")
+            val activeBefore = app.myspoti.spotify.bridge.PageDevice.activeState.value
+            if (attempt == 1 && parentBook != null && rawTarget != null && last.first != parentBook) {
+                bridge.logger?.invoke("chapter retry #$attempt: playing $retryTrack inside parent $parentBook (offset=${posMs ?: 0}, active=$activeBefore)")
+                awaitDeviceJoined()
+                ensureSelfActiveForAudiobook(force = isCommandNotAllowed)
+                if (playSeq.get() != seq) return@launch
             } else {
-                val shouldReload = detail.late || detail.status == 0 || detail.status >= 500 || detail.category == RefusalCategory.DRM
-                bridge.logger?.invoke("chapter retry #$attempt: refreshing player (reload=$shouldReload) for ${targetChapter ?: parentBook ?: last.first}")
-                if (shouldReload) {
-                    if (!reloadPage()) return@launch
+                var transferred = false
+                val needsReload = when {
+                    detail.late || detail.status == 0 || detail.status >= 500 || detail.category == RefusalCategory.DRM -> true
+                    isCommandNotAllowed && attempt >= MAX_CHAPTER_RETRIES -> true
+                    isCommandNotAllowed -> {
+                        awaitDeviceJoined()
+                        transferred = ensureSelfActiveForAudiobook(force = true)
+                        // If self was already active or transfer did not confirm SELF, a session refresh is required.
+                        activeBefore == app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF || !transferred
+                    }
+                    else -> false
+                }
+                bridge.logger?.invoke(
+                    "chapter retry #$attempt: refreshing player (reload=$needsReload, transferred=$transferred, " +
+                        "activeBefore=$activeBefore, activeNow=${app.myspoti.spotify.bridge.PageDevice.activeState.value}, " +
+                        "commandNotAllowed=$isCommandNotAllowed) for ${retryTrack ?: retryCtx}",
+                )
+                if (needsReload) {
+                    if (!reloadPage()) {
+                        _refusedDetail.tryEmit(
+                            detail.copy(
+                                clusterActive = app.myspoti.spotify.bridge.PageDevice.activeState.value.name,
+                                errorMessage = detail.errorMessage ?: "Session reload failed during chapter recovery",
+                            ),
+                        )
+                        return@launch
+                    }
                 }
                 awaitDeviceJoined()
+                if (needsReload || !transferred) {
+                    ensureSelfActiveForAudiobook(force = isCommandNotAllowed)
+                }
                 if (playSeq.get() != seq) return@launch
             }
-            lastPlay = last.copy(first = parentBook ?: last.first, second = targetChapter ?: last.second, third = clock())
-            val retryCtx = parentBook ?: last.first
-            val retryTrack = if (parentBook != null) targetChapter else last.second
+            val connectCtx = toConnectAudiobookUri(retryCtx)
+            val connectTrack = retryTrack?.let(::toConnectAudiobookUri)
+            lastPlay = last.copy(first = retryCtx, second = retryTrack, third = clock())
             runCatching {
                 bridge.call("player.play", buildJsonObject {
-                    put("contextUri", retryCtx)
-                    retryTrack?.let { put("trackUri", it) }
+                    put("contextUri", connectCtx)
+                    connectTrack?.let { put("trackUri", it) }
                     if (parentBook != null && index != null) put("index", index)
                     posMs?.let { put("positionMs", it) }
                 }, timeoutMs = PLAY_TIMEOUT_MS, label = "chapter retry #$attempt")
@@ -1212,6 +1298,7 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                             status = detail.status.takeIf { it > 0 } ?: RefusalDetail.extractHttpStatus(err.message),
                             errorMessage = err.message?.take(200) ?: detail.errorMessage,
                             restrictionsReason = detail.restrictionsReason ?: RefusalDetail.extractRestrictionReason(err.message),
+                            clusterActive = app.myspoti.spotify.bridge.PageDevice.activeState.value.name,
                         ),
                     )
                 }
@@ -1971,11 +2058,15 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
             return playNow(trackUri, positionMs = positionMs, refusable = refusable, origin = origin)
         }
         // A new song picked (or the intent itself played): any earlier skip is over.
-        if (trackUri == null || trackUri != liveIntent()?.item?.uri) intent = null
+        val effectiveTrackUri = normalizeAudiobookItemUri(contextUri, trackUri)
+        if (effectiveTrackUri != trackUri) {
+            bridge.logger?.invoke("audiobook URI normalized: context=$contextUri item $trackUri -> $effectiveTrackUri")
+        }
+        if (effectiveTrackUri == null || effectiveTrackUri != liveIntent()?.item?.uri) intent = null
         playSeq.incrementAndGet()
         transportSerial.incrementAndGet()
         lastOrder = order?.takeIf { keepsOrder }?.let { contextUri to it }
-        lastPlay = Triple(contextUri, trackUri, clock())
+        lastPlay = Triple(contextUri, effectiveTrackUri, clock())
         lastIndex = index
         lastPositionMs = positionMs
         lastPlayRefusable = refusable
@@ -1985,35 +2076,44 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         // The play starts the page on its own options: what it reports next is no answer to a set of ours.
         repeatRestoreUntil = clock() + REPEAT_RESTORE_MS
         repeatHeldUntil = 0L
+        if (isAudiobookPlay(contextUri, effectiveTrackUri)) {
+            awaitDeviceJoined()
+            ensureSelfActiveForAudiobook()
+        }
+        val connectCtx = toConnectAudiobookUri(contextUri)
+        val connectTrack = effectiveTrackUri?.let(::toConnectAudiobookUri)
+        if (connectCtx != contextUri || connectTrack != effectiveTrackUri) {
+            bridge.logger?.invoke("audiobook connect URI mapped: $contextUri / $effectiveTrackUri -> $connectCtx / $connectTrack")
+        }
         withFade {
             try {
                 command("player.play", timeoutMs = PLAY_TIMEOUT_MS, label = origin, args = buildJsonObject {
-                    put("contextUri", contextUri)
+                    put("contextUri", connectCtx)
                     order?.let { uris -> putJsonArray("order") { uris.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } } }
-                    trackUri?.let { put("trackUri", it) }
+                    connectTrack?.let { put("trackUri", it) }
                     index?.let { put("index", it) }
                     positionMs?.let { put("positionMs", it) }
                 })
             } catch (e: app.myspoti.spotify.bridge.BridgeException) {
                 probeDrm()
-                val chapterUri = trackUri?.takeIf { it.startsWith("spotify:chapter:") }
+                val chapterUri = effectiveTrackUri?.takeIf { it.startsWith("spotify:chapter:") }
                     ?: contextUri.takeIf { it.startsWith("spotify:chapter:") }
-                    ?: trackUri?.takeIf { contextUri.startsWith("spotify:audiobook:") && it.startsWith("spotify:episode:") }
                 if (chapterUri != null) {
                     val meta = runCatching { chapterMetaLookup?.invoke(chapterUri) }.getOrNull()
                     val detail = RefusalDetail(
                         status = RefusalDetail.extractHttpStatus(e.message),
                         kind = "play",
                         contextUri = contextUri,
-                        itemUri = trackUri ?: contextUri,
+                        itemUri = effectiveTrackUri ?: contextUri,
                         errorMessage = e.message?.take(200),
                         drmError = lastDrmError,
                         isPlayable = meta?.first,
                         restrictionsReason = meta?.second?.takeIf { it.isNotBlank() }
                             ?: RefusalDetail.extractRestrictionReason(e.message),
+                        clusterActive = app.myspoti.spotify.bridge.PageDevice.activeState.value.name,
                     )
                     bridge.logger?.invoke("chapter play exception: ${detail.summary()}\n${e.stackTraceToString().take(1200)}")
-                    if (refusable && handleChapterRefusal(detail, Triple(contextUri, trackUri, clock()), chapterUri)) {
+                    if (refusable && handleChapterRefusal(detail, Triple(contextUri, effectiveTrackUri, clock()), chapterUri)) {
                         return@withFade
                     }
                     _refusedDetail.tryEmit(detail)
@@ -2022,6 +2122,81 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
                 throw e
             }
         }
+    }
+
+    /**
+     * Ensures this Web Player device holds active Spotify Connect state before issuing an audiobook
+     * play command when the cluster reports `active=none`, `other`, or `unlisted`.
+     * Returns true when `self` is confirmed active, false otherwise.
+     */
+    private suspend fun ensureSelfActiveForAudiobook(force: Boolean = false): Boolean {
+        if (inJam() || remoteControl) return false
+        val device = app.myspoti.spotify.bridge.PageDevice
+        if (!force && device.selfActive) return true
+        val activeNow = device.activeState.value
+        val needsTransfer = when {
+            force -> activeNow != app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF || !device.reported
+            activeNow == app.myspoti.spotify.bridge.PageDevice.ClusterActive.NONE ||
+                activeNow == app.myspoti.spotify.bridge.PageDevice.ClusterActive.OTHER ||
+                activeNow == app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNLISTED -> true
+            activeNow == app.myspoti.spotify.bridge.PageDevice.ClusterActive.UNKNOWN && device.reported -> {
+                val localActive = checkLocalDeviceActiveViaApi()
+                localActive == false
+            }
+            else -> false
+        }
+        if (!needsTransfer) return device.selfActive
+        bridge.logger?.invoke("audiobook claim: transferring Connect playback to self (activeState=$activeNow, force=$force)")
+        val transferOk = runCatching {
+            withTimeoutOrNull(CLAIM_TRANSFER_WAIT_MS) {
+                bridge.service("ConnectTransferAPI", "pullToLocalDevice", JsonObject(emptyMap()))
+            } != null
+        }.onFailure {
+            bridge.logger?.invoke("audiobook claim: pullToLocalDevice failed: ${it.message}")
+        }.getOrDefault(false)
+        if (!transferOk) {
+            bridge.logger?.invoke("audiobook claim: transfer did not complete within ${CLAIM_TRANSFER_WAIT_MS}ms (activeState=${device.activeState.value})")
+            return false
+        }
+        val confirmed = awaitSelfActive()
+        bridge.logger?.invoke(
+            if (confirmed) "audiobook claim: self confirmed active in Connect cluster"
+            else "audiobook claim: self not confirmed active after ${CLAIM_ACTIVE_WAIT_MS}ms (activeState=${device.activeState.value})",
+        )
+        return confirmed
+    }
+
+    /** Waits for cluster state confirmation (via [PageDevice.activeState] or `ConnectDevicesAPI`) that `self` is active. */
+    private suspend fun awaitSelfActive(): Boolean {
+        val device = app.myspoti.spotify.bridge.PageDevice
+        if (device.selfActive) return true
+        val deadline = clock() + CLAIM_ACTIVE_WAIT_MS
+        while (clock() < deadline) {
+            val gotCluster = withTimeoutOrNull(CLAIM_POLL_MS) {
+                device.activeState.first { it == app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF }
+            } != null
+            if (gotCluster) return true
+            if (checkLocalDeviceActiveViaApi() == true) {
+                device.updateCluster(app.myspoti.spotify.bridge.PageDevice.ClusterActive.SELF, selfListed = true)
+                return true
+            }
+            delay(CLAIM_POLL_RETRY_DELAY_MS)
+        }
+        return device.selfActive
+    }
+
+    /** Queries `ConnectDevicesAPI.getDevices()` once; returns true if local device is active, false if known inactive, null if unavailable. */
+    private suspend fun checkLocalDeviceActiveViaApi(): Boolean? {
+        val arr = runCatching {
+            withTimeoutOrNull(CLAIM_DEVICES_WAIT_MS) {
+                bridge.service("ConnectDevicesAPI", "getDevices")
+            } as? kotlinx.serialization.json.JsonArray
+        }.getOrNull() ?: return null
+        if (arr.isEmpty()) return null
+        val local = arr.firstOrNull { el ->
+            ((el as? JsonObject)?.get("isLocal") as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull == true
+        } as? JsonObject ?: return null
+        return (local["isActive"] as? kotlinx.serialization.json.JsonPrimitive)?.booleanOrNull
     }
 
     /**
@@ -2746,6 +2921,56 @@ class SpotifyPlayer(private val bridge: Bridge, private val scope: CoroutineScop
         /** Bounded retries for a single audiobook chapter refusal/failure. */
         const val MAX_CHAPTER_RETRIES = 2
         const val CHAPTER_RETRY_DELAY_MS = 600L
+        /** Bounded waits for claiming active Connect state before audiobook playback. */
+        const val CLAIM_TRANSFER_WAIT_MS = 4_000L
+        const val CLAIM_ACTIVE_WAIT_MS = 3_000L
+        const val CLAIM_DEVICES_WAIT_MS = 2_000L
+        const val CLAIM_POLL_MS = 300L
+        const val CLAIM_POLL_RETRY_DELAY_MS = 100L
+
+        /**
+         * Normalizes mismatched audiobook chapter URIs (`spotify:episode:<id>` or `episode:<id>`)
+         * paired with a `spotify:audiobook:<id>` context to `spotify:chapter:<id>` for Connect playback.
+         * Leaves music tracks and podcast show/episode URIs untouched.
+         */
+        fun normalizeAudiobookItemUri(contextUri: Uri, trackUri: Uri?): Uri? {
+            if (trackUri == null) return null
+            if (!contextUri.startsWith("spotify:audiobook:")) return trackUri
+            return when {
+                trackUri.startsWith("spotify:episode:") ->
+                    "spotify:chapter:${trackUri.removePrefix("spotify:episode:")}"
+                trackUri.startsWith("episode:") ->
+                    "spotify:chapter:${trackUri.removePrefix("episode:")}"
+                else -> trackUri
+            }
+        }
+
+        /**
+         * Maps logical audiobook/chapter URIs to the `spotify:show:` / `spotify:episode:` URIs
+         * that Spotify's GraphQL schema and Harmony Web Player Connect endpoint actually accept
+         * (sending `spotify:audiobook:` to Connect returns HTTP 403 `command_not_allowed`).
+         * Leaves music tracks and podcast show/episode URIs untouched.
+         */
+        fun toConnectAudiobookUri(uri: Uri): Uri = when {
+            uri.startsWith("spotify:audiobook:") -> "spotify:show:${uri.removePrefix("spotify:audiobook:")}"
+            uri.startsWith("spotify:chapter:") -> "spotify:episode:${uri.removePrefix("spotify:chapter:")}"
+            uri.startsWith("chapter:") -> "spotify:episode:${uri.removePrefix("chapter:")}"
+            else -> uri
+        }
+
+        /** True when the play targets a Spotify audiobook or chapter. */
+        fun isAudiobookPlay(contextUri: Uri, trackUri: Uri?): Boolean =
+            contextUri.startsWith("spotify:audiobook:") ||
+                contextUri.startsWith("spotify:chapter:") ||
+                trackUri?.startsWith("spotify:chapter:") == true
+
+        /** True for HTTP 403 `PLAYER_COMMAND_REJECTED` / `command_not_allowed` refusals. */
+        fun isCommandNotAllowed403(detail: RefusalDetail): Boolean =
+            detail.status == 403 && (
+                detail.errorReason.orEmpty().contains("command_not_allowed", ignoreCase = true) ||
+                    detail.errorType.orEmpty().contains("PLAYER_COMMAND_REJECTED", ignoreCase = true) ||
+                    detail.errorMessage.orEmpty().contains("command_not_allowed", ignoreCase = true)
+                )
         /** An ad starting this soon after a song is picked came in its place. */
         const val PICK_AD_MS = 8_000L
         /** After this the user has moved on: a pick is no longer replayed after its ad. */

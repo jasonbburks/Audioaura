@@ -155,6 +155,7 @@ class YouTubeLiveStationsTest {
         assertFalse(YouTubeLiveStations.shouldAutoReResolve(alreadyRetried = false, YouTubeLiveStations.ErrorKind.STREAM_ENDED))
         assertFalse(YouTubeLiveStations.shouldAutoReResolve(alreadyRetried = false, YouTubeLiveStations.ErrorKind.GEO_BLOCKED))
         assertFalse(YouTubeLiveStations.shouldAutoReResolve(alreadyRetried = false, YouTubeLiveStations.ErrorKind.AGE_OR_MEMBER_RESTRICTED))
+        assertFalse(YouTubeLiveStations.shouldAutoReResolve(alreadyRetried = false, YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED))
         assertFalse(YouTubeLiveStations.shouldAutoReResolve(alreadyRetried = false, YouTubeLiveStations.ErrorKind.OFFLINE))
 
         assertEquals(YouTubeLiveStations.ErrorKind.EXPIRED_MANIFEST, YouTubeLiveStations.classifyError(null, httpStatus = 403))
@@ -163,6 +164,14 @@ class YouTubeLiveStationsTest {
         assertEquals(YouTubeLiveStations.ErrorKind.AGE_OR_MEMBER_RESTRICTED, YouTubeLiveStations.classifyError(AgeRestrictedContentException("age")))
         assertEquals(YouTubeLiveStations.ErrorKind.AGE_OR_MEMBER_RESTRICTED, YouTubeLiveStations.classifyError(PaidContentException("members")))
         assertEquals(YouTubeLiveStations.ErrorKind.AGE_OR_MEMBER_RESTRICTED, YouTubeLiveStations.classifyError(PrivateContentException("private")))
+        assertEquals(
+            YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED,
+            YouTubeLiveStations.classifyError(ContentNotAvailableException("Sign in to confirm that you're not a bot")),
+        )
+        assertEquals(
+            YouTubeLiveStations.ErrorKind.LOGIN_REQUIRED,
+            YouTubeLiveStations.classifyError(IllegalStateException("LOGIN_REQUIRED: Sign in to confirm you're not a bot")),
+        )
         assertEquals(YouTubeLiveStations.ErrorKind.OFFLINE, YouTubeLiveStations.classifyError(UnknownHostException("offline")))
         assertEquals(
             YouTubeLiveStations.ErrorKind.STREAM_ENDED,

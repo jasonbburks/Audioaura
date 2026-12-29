@@ -19,6 +19,10 @@ internal class SingleFlightCache<K : Any, V : Any>(
     internal val cachedSize: Int get() = synchronized(lock) { values.size }
     internal val inFlightCount: Int get() = synchronized(lock) { flights.size }
 
+    fun clear() = synchronized(lock) {
+        values.clear()
+    }
+
     fun get(key: K, fresh: Boolean = false, load: () -> V): V {
         checkInterrupted()
         val future: CompletableFuture<V>

@@ -229,7 +229,12 @@ class Ytmusic {
             }
             install(Logging) {
                 logger = io.ktor.client.plugins.logging.Logger.DEFAULT
-                level = LogLevel.ALL
+                level = LogLevel.HEADERS
+                sanitizeHeader { header ->
+                    header.equals(HttpHeaders.Authorization, ignoreCase = true) ||
+                        header.equals(HttpHeaders.Cookie, ignoreCase = true) ||
+                        header.equals("Set-Cookie", ignoreCase = true)
+                }
             }
             install(ContentNegotiation) {
                 protobuf()
@@ -266,6 +271,29 @@ class Ytmusic {
     internal fun HttpRequestBuilder.mask(value: String = "*") = header("X-Goog-FieldMask", value)
 
     @OptIn(ExperimentalTime::class)
+    private fun HttpRequestBuilder.appendYouTubeAuth(
+        origin: String,
+        rawCookie: String?,
+        includeOriginHeaders: Boolean = true,
+    ) {
+        if (includeOriginHeaders) {
+            header("Origin", origin)
+            header("X-Origin", origin)
+            header("Referer", "$origin/")
+        }
+        val effectiveCookie = rawCookie?.takeIf { it.isNotBlank() } ?: return
+        val parsed = if (effectiveCookie === this@Ytmusic.cookie) cookieMap else parseCookieString(effectiveCookie)
+        header("Cookie", effectiveCookie)
+        val sapisidCookie = parsed["SAPISID"]?.takeIf { it.isNotBlank() }
+            ?: parsed["__Secure-3PAPISID"]?.takeIf { it.isNotBlank() }
+            ?: return
+        val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds
+        val sapisidHash = sha1("$currentTime $sapisidCookie $origin")
+        header("X-Goog-AuthUser", authUser.toString())
+        header("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
+    }
+
+    @OptIn(ExperimentalTime::class)
     private fun HttpRequestBuilder.ytClient(
         client: YouTubeClient,
         setLogin: Boolean = false,
@@ -281,22 +309,19 @@ class Ytmusic {
             pageId?.let {
                 append("X-Goog-Pageid", it)
             }
+            append("Origin", "https://music.youtube.com")
             append("x-origin", "https://music.youtube.com")
             if (client.referer != null && isUsingReferer) {
                 append("Referer", client.referer)
             }
-            if (setLogin) {
-                val cookie = customCookie ?: this@Ytmusic.cookie
-                cookie?.let { cookie ->
-                    append("Cookie", cookie)
-                    if ("SAPISID" !in cookieMap || "__Secure-3PAPISID" !in cookieMap) return@let
-                    val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
-                    val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
-                    val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
-                    Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
-                    append("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
-                }
-            }
+        }
+        if (setLogin) {
+            val activeCookie = customCookie ?: this@Ytmusic.cookie
+            appendYouTubeAuth(
+                origin = "https://music.youtube.com",
+                rawCookie = activeCookie,
+                includeOriginHeaders = false,
+            )
         }
         userAgent(client.userAgent)
         parameter("prettyPrint", false)
@@ -304,12 +329,12 @@ class Ytmusic {
 
     @OptIn(ExperimentalTime::class)
     internal fun getAuthorizationHeader(): String? =
-        cookie?.let { cookie ->
-            if ("SAPISID" !in cookieMap || "__Secure-3PAPISID" !in cookieMap) null
-            val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
-            val sapisidCookie = cookieMap["SAPISID"] ?: cookieMap["__Secure-3PAPISID"]
+        cookie?.let {
+            val sapisidCookie = cookieMap["SAPISID"]?.takeIf { v -> v.isNotBlank() }
+                ?: cookieMap["__Secure-3PAPISID"]?.takeIf { v -> v.isNotBlank() }
+                ?: return@let null
+            val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds
             val sapisidHash = sha1("$currentTime $sapisidCookie https://music.youtube.com")
-            Logger.d(TAG, "SAPI SID Hash: SAPISIDHASH ${currentTime}_$sapisidHash")
             "SAPISIDHASH ${currentTime}_$sapisidHash"
         }
 
@@ -443,13 +468,22 @@ class Ytmusic {
      */
     suspend fun liveStreamPlayer(
         videoId: String,
-        anonymousVisitorData: String,
+        anonymousVisitorData: String?,
     ) = httpClient.post("https://www.youtube.com/youtubei/v1/player") {
             contentType(ContentType.Application.Json)
             header(HttpHeaders.UserAgent, ANDROID.userAgent)
             header("X-YouTube-Client-Name", "${ANDROID.xClientName}")
             header("X-YouTube-Client-Version", ANDROID.clientVersion)
-            header("X-Goog-Visitor-Id", anonymousVisitorData)
+            if (!anonymousVisitorData.isNullOrBlank()) {
+                header("X-Goog-Visitor-Id", anonymousVisitorData)
+            }
+            if (!this@Ytmusic.cookie.isNullOrBlank()) {
+                appendYouTubeAuth(
+                    origin = "https://www.youtube.com",
+                    rawCookie = this@Ytmusic.cookie,
+                    includeOriginHeaders = true,
+                )
+            }
             setBody(
                 PlayerBody(
                     context = ANDROID.toContext(locale, anonymousVisitorData),
@@ -508,6 +542,13 @@ class Ytmusic {
         header(HttpHeaders.UserAgent, shape.userAgent)
         header("X-Goog-Api-Format-Version", "2")
         header(HttpHeaders.AcceptLanguage, acceptLanguage)
+        if (!this@Ytmusic.cookie.isNullOrBlank()) {
+            appendYouTubeAuth(
+                origin = "https://www.youtube.com",
+                rawCookie = this@Ytmusic.cookie,
+                includeOriginHeaders = true,
+            )
+        }
         parameter("prettyPrint", false)
         query.forEach { (name, value) -> parameter(name, value) }
         setBody(
@@ -1175,8 +1216,8 @@ class Ytmusic {
             set("X-Goog-Authuser", authUser.toString())
             if (pageId == null) remove("X-Goog-Pageid") else set("X-Goog-Pageid", pageId)
             set("Cookie", cookie)
-            (cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"])?.let { sapisid ->
-                val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds / 1000
+            (cookies["SAPISID"]?.takeIf { it.isNotBlank() } ?: cookies["__Secure-3PAPISID"]?.takeIf { it.isNotBlank() })?.let { sapisid ->
+                val currentTime = now().toInstant(TimeZone.currentSystemDefault()).epochSeconds
                 set("Authorization", "SAPISIDHASH ${currentTime}_${sha1("$currentTime $sapisid https://music.youtube.com")}")
             }
         }

@@ -594,6 +594,10 @@ object YouTubeStreamPlayback {
         resolvedCache.remove(videoId)
     }
 
+    fun clearCache() {
+        resolvedCache.clear()
+    }
+
     fun resolveAudio(videoId: String, fresh: Boolean = false): ResolvedAudio? {
         if (!fresh) {
             resolvedCache[videoId]?.takeIf { System.currentTimeMillis() - it.fetchedAtMs < AUDIO_CACHE_TTL_MS }?.let {
@@ -601,8 +605,21 @@ object YouTubeStreamPlayback {
             }
         }
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        val session = runCatching {
+            com.music.spotui.data.sync.YouTubeCookieBridge.readSessionBlocking(
+                runCatching { Graph.app }.getOrNull(),
+                forceFlush = fresh,
+            )
+        }.getOrNull()
         val info = runCatching { YouTubeSource.info(watchUrl, fresh = fresh) }.getOrElse {
             Log.w(TAG, "YouTubeSource.info($videoId) failed: ${it.message}")
+            if (com.music.spotui.data.sync.YouTubeCookieBridge.isLoginRequiredMessage(it.message)) {
+                com.music.spotui.data.sync.YouTubeCookieBridge.logLoginRequired(
+                    url = watchUrl,
+                    session = session,
+                    reason = "streamPlayback ${it.message.orEmpty()}",
+                )
+            }
             // Check if YouTubeLiveStations has a cached manifest for live broadcasts
             val liveCached = runCatching { com.music.spotui.radio.YouTubeLiveStations.cachedManifest(videoId) }.getOrNull()
             if (liveCached != null && liveCached.url.isNotBlank()) {

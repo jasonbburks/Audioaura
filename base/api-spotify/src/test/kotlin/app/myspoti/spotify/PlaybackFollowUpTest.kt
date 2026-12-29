@@ -46,6 +46,7 @@ class PlaybackFollowUpTest {
 
     @BeforeEach fun up() {
         AdSchedule.clear()
+        app.myspoti.spotify.bridge.PageDevice.resetForTest()
         scope = time.scope
         host = FakeHost()
         bridge = Bridge(host, scope, time::now)
@@ -54,6 +55,7 @@ class PlaybackFollowUpTest {
 
     @AfterEach fun down() {
         AdSchedule.clear()
+        app.myspoti.spotify.bridge.PageDevice.resetForTest()
         scope.cancel()
     }
 
@@ -233,8 +235,8 @@ class PlaybackFollowUpTest {
         host.post("""{"type":"refused","status":402,"kind":"play","contextUri":"spotify:chapter:CH1","itemUri":"spotify:chapter:CH1","errorType":"COMMAND_FAILED"}""")
         waitFor("parent audiobook retry") { called("player.play") == 2 }
         val retry1 = host.calls.filter { it.first == "player.play" }[1].second
-        assertTrue("spotify:audiobook:BOOK1" in retry1, "retry 1 should use parent audiobook context: $retry1")
-        assertTrue("spotify:chapter:CH1" in retry1, "retry 1 should target chapter uri: $retry1")
+        assertTrue("spotify:show:BOOK1" in retry1, "retry 1 should send Connect show URI for parent audiobook: $retry1")
+        assertTrue("spotify:episode:CH1" in retry1, "retry 1 should send Connect episode URI for chapter: $retry1")
         assertTrue("12345" in retry1, "retry 1 should preserve position offset: $retry1")
 
         // Second refusal triggers refresh/retry #2 (bounded at MAX_CHAPTER_RETRIES = 2).

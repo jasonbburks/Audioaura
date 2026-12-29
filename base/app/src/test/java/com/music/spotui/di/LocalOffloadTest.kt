@@ -18,6 +18,7 @@ class LocalOffloadTest {
         assertFalse(allowed(crossfade = 6))
         assertFalse(allowed(speed = 1.25f))
         assertFalse(allowed(skip = true))
+        assertFalse(LocalOffload.allowed(eqFlat = true, spatialWidth = null, autoMix = false, crossfadeSeconds = 0, speed = 1f, skipSilence = false, isLiveRadio = true))
         assertTrue(allowed(spatial = 1f))
     }
 }

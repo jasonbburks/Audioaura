@@ -42,6 +42,12 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
      * used, see MyspotiRuntime). The call itself fails or waits as before.
      */
     @Volatile var onCallUnready: (() -> Unit)? = null
+    /**
+     * Called when consecutive health/state calls (`bridge.version`, `player.state`) time out,
+     * signaling that the WebView bridge may be wedged and should be recycled/rebound.
+     */
+    @Volatile var onBridgeWedged: ((reason: String) -> Unit)? = null
+    private val consecutiveHealthTimeouts = AtomicInteger(0)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<JsonElement>>()
 
     private val _ready = MutableStateFlow(false)
@@ -132,7 +138,7 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
             } else if (type != "queue") log("page $type: " + raw.take(300))
         }
         when (type) {
-            "ready" -> { gone = false; _ready.value = true }
+            "ready" -> { gone = false; consecutiveHealthTimeouts.set(0); _ready.value = true }
             "result" -> {
                 val id = field("id")?.intOrNull ?: return
                 val waiter = pending.remove(id) ?: return
@@ -167,6 +173,7 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
     fun pageGone() {
         pagesGone++
         gone = true
+        consecutiveHealthTimeouts.set(0)
         PageDevice.pageGone()
         _ready.value = false
         pending.values.forEach { it.completeExceptionally(BridgeException("page reloaded")) }
@@ -225,7 +232,19 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
                         }
                         try { waiter.await() } finally { sent.cancel() }
                     }
-                } ?: throw BridgeException("timeout after $timeoutMs ms: $method")
+                } ?: run {
+                    if (method in HEALTH_TIMEOUT_METHODS) {
+                        val streak = consecutiveHealthTimeouts.incrementAndGet()
+                        if (streak >= HEALTH_TIMEOUT_RECYCLE_COUNT) {
+                            consecutiveHealthTimeouts.set(0)
+                            val reason = "$streak consecutive timeouts on $method (${timeoutMs}ms)"
+                            logger?.invoke("bridge wedged: $reason")
+                            onBridgeWedged?.invoke(reason)
+                        }
+                    }
+                    throw BridgeException("timeout after $timeoutMs ms: $method")
+                }
+                consecutiveHealthTimeouts.set(0)
                 result.also {
                     if (quiet || !verbose) return@also
                     val shown = if (method == "token.get") "(token hidden)" else LogMask.shown(it.toString())
@@ -245,6 +264,12 @@ class Bridge(private val host: BridgeHost, scope: CoroutineScope, val clock: () 
 
         /** A buffering flip of the same song is logged at most this often (see stateWorthLogging). */
         const val STATE_EVERY_MS = 5_000L
+
+        /** Calls whose consecutive timeouts signal a wedged WebView bridge. */
+        val HEALTH_TIMEOUT_METHODS = setOf("bridge.version", "player.state")
+
+        /** Consecutive timeouts on [HEALTH_TIMEOUT_METHODS] before triggering [onBridgeWedged]. */
+        const val HEALTH_TIMEOUT_RECYCLE_COUNT = 2
     }
 }
 

@@ -159,7 +159,10 @@ data class PlayerState(
 ) {
     fun positionAt(nowMs: Long): Long =
         if (isPaused || item == null) positionMs
-        else (positionMs + (nowMs - timestampMs) * speed).toLong().coerceIn(0, item.durationMs)
+        else {
+            val pos = (positionMs + (nowMs - timestampMs) * speed).toLong()
+            if (item.durationMs > 0) pos.coerceIn(0, item.durationMs) else pos.coerceAtLeast(0)
+        }
 }
 
 data class Queue(val current: NowPlaying?, val queued: List<NowPlaying>, val nextUp: List<NowPlaying>)

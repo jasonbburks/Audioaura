@@ -29,14 +29,15 @@ class YtMusicSignInActivity : ComponentActivity() {
             signInUrl = YtMusicSyncClient.SIGN_IN_URL,
             finished = { url ->
                 YtMusicSyncClient.signInDone(url) &&
-                    YtMusicSyncClient.signedIn(pageHost.cookies().getCookie(YtMusicSyncClient.ORIGIN))
+                    YouTubeCookieBridge.isSignedInFrom(pageHost.cookies())
             },
             signedIn = YtMusicSyncClient::signedIn,
+            onCookiesFlushed = { YouTubeCookieBridge.flushNow(this) },
         ) { ok ->
             if (completed) return@signInView
             completed = true
-            runCatching { pageHost.cookies().flush() }
-            setResult(if (ok) RESULT_OK else RESULT_CANCELED)
+            val snapshot = YouTubeCookieBridge.onSignInCompleted(this)
+            setResult(if (ok || snapshot.hasAuthCookie) RESULT_OK else RESULT_CANCELED)
             finish()
         }
         web = view

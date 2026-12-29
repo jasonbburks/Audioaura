@@ -16,7 +16,7 @@ import com.maxrave.kotlinytmusicscraper.models.SongItem
 import com.maxrave.kotlinytmusicscraper.models.VideoItem
 import com.maxrave.kotlinytmusicscraper.models.WatchEndpoint
 import com.maxrave.kotlinytmusicscraper.models.YouTubeLocale
-import com.music.spotui.data.sync.YtMusicSyncClient
+import com.music.spotui.data.sync.YouTubeCookieBridge
 import com.music.spotui.di.Graph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,6 +42,12 @@ object SimpMusicYouTubeAdapter {
         val audioStreams: List<YtMusicArtistClient.PlayerAudioStream> = emptyList(),
     )
 
+    sealed class ResolveStreamResult {
+        data class Success(val stream: ResolvedStream) : ResolveStreamResult()
+        data class LoginRequired(val reason: String = "") : ResolveStreamResult()
+        data class Unavailable(val reason: String = "") : ResolveStreamResult()
+    }
+
     data class StationSearchItem(
         val id: String,
         val title: String,
@@ -61,12 +67,13 @@ object SimpMusicYouTubeAdapter {
     private val client: YouTube by lazy { YouTube() }
 
     /**
-     * Applies Audioaura's configured YouTube locale, cookies, and `visitorData` to the shared
+     * Applies Audioaura's configured YouTube locale, bridged cookies, and `visitorData` to the shared
      * [YouTube] client. Safe to call in unit tests where [Graph.app] may not be initialized.
      */
     suspend fun syncAuth(
         cookieOverride: String? = null,
         visitorDataOverride: String? = null,
+        forceFlush: Boolean = false,
     ) {
         val loc = Locale.getDefault()
         runCatching {
@@ -80,7 +87,7 @@ object SimpMusicYouTubeAdapter {
             ?: YtMusicArtistClient.customAuthCookies?.takeIf { it.isNotBlank() }
             ?: runCatching {
                 val app = Graph.app
-                YtMusicSyncClient.cookies(app)?.takeIf { it.isNotBlank() }
+                YouTubeCookieBridge.readSession(app, forceFlush = forceFlush).cookieHeader?.takeIf { it.isNotBlank() }
             }.getOrNull()
 
         val resolvedVisitor = visitorDataOverride?.takeIf { it.isNotBlank() }
@@ -93,6 +100,16 @@ object SimpMusicYouTubeAdapter {
         if (resolvedVisitor != configuredVisitorData) {
             configuredVisitorData = resolvedVisitor
             runCatching { client.visitorData = resolvedVisitor }
+        }
+    }
+
+    /** Clears all in-memory YouTube credentials on disconnect. */
+    fun clearAuth() {
+        configuredCookie = null
+        configuredVisitorData = null
+        runCatching {
+            client.cookie = null
+            client.visitorData = null
         }
     }
 
@@ -297,23 +314,48 @@ object SimpMusicYouTubeAdapter {
 
     /**
      * Resolves an audio stream or live HLS manifest for Media3 / ExoPlayer via [YouTube.player]
-     * (which delegates cipher/fallback extraction through Audioaura's bundled NewPipeExtractor).
+     * (which delegates cipher/fallback extraction through Audioaura's bundled NewPipeExtractor),
+     * surfacing `LOGIN_REQUIRED` explicitly instead of swallowing it silently.
      */
-    suspend fun resolveStream(
+    suspend fun resolveStreamResult(
         videoId: String,
         playlistId: String? = null,
-    ): ResolvedStream? = withContext(Dispatchers.IO) {
-        if (videoId.isBlank()) return@withContext null
-        syncAuth()
-        val triple = runCatching {
+    ): ResolveStreamResult = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext ResolveStreamResult.Unavailable("Blank video ID")
+        syncAuth(forceFlush = true)
+        val session = YouTubeCookieBridge.cachedSnapshot()
+        val playerCall = runCatching {
             client.player(videoId = videoId, playlistId = playlistId).getOrThrow()
-        }.onFailure {
-            Log.w(TAG, "player('$videoId') failed: ${it.message}")
-        }.getOrNull() ?: return@withContext null
+        }
+        val triple = playerCall.getOrElse { err ->
+            val msg = err.message.orEmpty()
+            Log.w(TAG, "player('$videoId') failed: $msg")
+            return@withContext if (YouTubeCookieBridge.isLoginRequiredMessage(msg)) {
+                YouTubeCookieBridge.logLoginRequired(
+                    url = "https://www.youtube.com/youtubei/v1/player",
+                    session = session,
+                    reason = "simpMusic $msg",
+                )
+                ResolveStreamResult.LoginRequired(msg)
+            } else {
+                ResolveStreamResult.Unavailable(msg)
+            }
+        }
 
         val response = triple.second
+        val status = response.playabilityStatus.status
+        val reason = response.playabilityStatus.reason.orEmpty()
+        if (status.equals("LOGIN_REQUIRED", ignoreCase = true) || YouTubeCookieBridge.isLoginRequiredMessage(reason)) {
+            YouTubeCookieBridge.logLoginRequired(
+                url = "https://www.youtube.com/youtubei/v1/player",
+                session = session,
+                reason = "playability=$status $reason",
+            )
+            return@withContext ResolveStreamResult.LoginRequired(reason.ifBlank { status })
+        }
+
         val isLive = response.videoDetails?.isLive == true
-        val streaming = response.streamingData ?: return@withContext null
+        val streaming = response.streamingData ?: return@withContext ResolveStreamResult.Unavailable("Missing streamingData")
         val hlsUrl = streaming.hlsManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
 
         val audioFormats = (streaming.adaptiveFormats + streaming.formats.orEmpty())
@@ -333,7 +375,8 @@ object SimpMusicYouTubeAdapter {
         }
 
         val bestAudio = mappedAudio.firstOrNull()
-        val chosenUrl = if (isLive && hlsUrl != null) hlsUrl else bestAudio?.url ?: hlsUrl ?: return@withContext null
+        val chosenUrl = if (isLive && hlsUrl != null) hlsUrl else bestAudio?.url ?: hlsUrl
+            ?: return@withContext ResolveStreamResult.Unavailable("No playable audio/HLS URL")
         val isHls = chosenUrl == hlsUrl && hlsUrl != null
         val isDash = !isHls && chosenUrl.contains("mpd", ignoreCase = true)
         val mime = when {
@@ -342,16 +385,24 @@ object SimpMusicYouTubeAdapter {
             else -> bestAudio?.mimeType?.substringBefore(';')?.trim()
         }
 
-        ResolvedStream(
-            url = chosenUrl,
-            isHls = isHls,
-            isDash = isDash,
-            isLive = isLive,
-            mimeType = mime,
-            headers = MusicVideoController.streamHeaders(chosenUrl),
-            audioStreams = mappedAudio,
+        ResolveStreamResult.Success(
+            ResolvedStream(
+                url = chosenUrl,
+                isHls = isHls,
+                isDash = isDash,
+                isLive = isLive,
+                mimeType = mime,
+                headers = MusicVideoController.streamHeaders(chosenUrl),
+                audioStreams = mappedAudio,
+            ),
         )
     }
+
+    suspend fun resolveStream(
+        videoId: String,
+        playlistId: String? = null,
+    ): ResolvedStream? =
+        (resolveStreamResult(videoId, playlistId) as? ResolveStreamResult.Success)?.stream
 
     private fun pickBestArtistId(query: String, hits: List<YouTubeArtistRef>): String? {
         if (hits.isEmpty()) return null

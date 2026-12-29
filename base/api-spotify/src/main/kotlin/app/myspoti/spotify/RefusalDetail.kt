@@ -32,6 +32,7 @@ data class RefusalDetail(
     val late: Boolean = false,
     val isPlayable: Boolean? = null,
     val restrictionsReason: String? = null,
+    val clusterActive: String? = null,
 ) {
     val isChapter: Boolean
         get() = itemUri?.startsWith("spotify:chapter:") == true ||
@@ -53,6 +54,7 @@ data class RefusalDetail(
         drmError?.takeIf { it.isNotBlank() }?.let { "drmError=${it.take(160)}" },
         isPlayable?.let { "isPlayable=$it" },
         restrictionsReason?.takeIf { it.isNotBlank() }?.let { "restrictions=$it" },
+        clusterActive?.takeIf { it.isNotBlank() }?.let { "clusterActive=$it" },
         if (late) "late=true" else null,
     ).joinToString(" ")
 
@@ -80,6 +82,10 @@ data class RefusalDetail(
             .lowercase()
         if (!drmError.isNullOrBlank() || "widevine" in text || "drm" in text || "eme" in text) {
             return RefusalCategory.DRM
+        }
+        // A lost Connect device (404 DEVICE_NOT_FOUND) is a transient session/device error, not a missing chapter.
+        if (errorType.equals("DEVICE_NOT_FOUND", ignoreCase = true) || "device not found" in text) {
+            return RefusalCategory.PLAYBACK_TEMPORARY
         }
         if (isChapter && isPaymentOrHoursRestriction(text)) {
             return RefusalCategory.AUDIOBOOK_PAYMENT_REQUIRED
