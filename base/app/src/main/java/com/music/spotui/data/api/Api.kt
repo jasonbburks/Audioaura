@@ -1524,12 +1524,8 @@ class Api constructor(
         else -> null
     }
 
-    private suspend fun libraryLevel(folderUri: String?, filter: LibraryFilter = LibraryFilter.ALL): List<app.myspoti.api.LibraryItem> {
-        val first = api.library.items(filter = filter, folderUri = folderUri, offset = 0, limit = 50)
-        // 40 pages at most, as before (2,000 items); the rest four at a time instead of one by one.
-        return PagedFetch.inOrder(first.items, minOf(first.total, 40 * 50), 50,
-            fetch = { o -> api.library.items(filter = filter, folderUri = folderUri, offset = o, limit = 50).items })
-    }
+    private suspend fun libraryLevel(folderUri: String?, filter: LibraryFilter = LibraryFilter.ALL): List<app.myspoti.api.LibraryItem> =
+        collectLibraryPages { o -> api.library.items(filter = filter, folderUri = folderUri, offset = o, limit = 50) }
 
     /** Flat library (Android Auto, pickers): Liked Songs, playlists, then albums. */
     suspend fun getLibrary(): Flow<Response<List<LibraryEntry>>> = flow {

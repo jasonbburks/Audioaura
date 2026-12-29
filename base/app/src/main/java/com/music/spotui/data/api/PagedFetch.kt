@@ -35,3 +35,24 @@ internal object PagedFetch {
         out
     }
 }
+
+/**
+ * Walks paginated library responses strictly by [app.myspoti.api.Page.nextOffset] so unmapped
+ * rows (which shrink `page.items.size` below the requested limit) never truncate later pages.
+ */
+internal suspend fun collectLibraryPages(
+    maxPages: Int = 40,
+    fetchPage: suspend (offset: Int) -> app.myspoti.api.Page<app.myspoti.api.LibraryItem>,
+): List<app.myspoti.api.LibraryItem> {
+    val out = ArrayList<app.myspoti.api.LibraryItem>()
+    var offset: Int? = 0
+    var pages = 0
+    while (offset != null && pages < maxPages) {
+        val page = fetchPage(offset)
+        out += page.items
+        pages++
+        val next = page.nextOffset
+        offset = if (next != null && next > offset) next else null
+    }
+    return out
+}

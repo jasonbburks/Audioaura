@@ -474,6 +474,16 @@ internal fun MultiPageLibraryBody(
         isPlaylist = true,
         pinned = newEpisodesPinned,
     )
+    val likedSongsEntry = rawServerEntries.firstOrNull { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID }
+        ?.copy(name = likedName, subtitle = "", pinned = false)
+        ?: LibraryEntry(
+            spotifyId = Api.HomeCache.LIKED_SONGS_ID,
+            name = likedName,
+            subtitle = "",
+            coverUri = Api.HomeCache.LIKED_COVER,
+            isPlaylist = true,
+            pinned = false,
+        )
 
     // Audiobook progress map
     val progressByKey = LinkedHashMap<String, AudiobookProgressInfo>()
@@ -547,6 +557,8 @@ internal fun MultiPageLibraryBody(
         LibraryHubState.defaultSortFor(LibrarySourceTab.SPOTIFY),
         LibraryHubState.availableSortsFor(LibrarySourceTab.SPOTIFY),
     )
+    val orderVersion = LibraryOrder.version
+    val offlineUris = OfflineCollections.collections.keys
     val spotifyItems = remember(
         spotifyRawEntries,
         followedArtists,
@@ -557,26 +569,25 @@ internal fun MultiPageLibraryBody(
         offlineOnly,
         hasDownloads,
         newEpisodesPinned,
+        orderVersion,
+        offlineUris,
+        likedSongsEntry,
+        newEpisodesEntry,
     ) {
         val songIds = setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.DOWNLOADS_ID)
         val raw: List<HubDisplayItem> = when (hub.spotifySubTab) {
-            SpotifySubTab.PLAYLISTS -> {
-                val playlists = spotifyRawEntries.filter {
-                    it.spotifyId !in songIds && (it.isPlaylist || it.isFolder)
-                }.let { list ->
-                    if (!offlineOnly) list else list.filter { OfflineCollections.collections.containsKey(it.uri) }
-                }
-                val cleanPlaylists = playlists.filterNot { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }
-                val combined = if (podcastsShown && !offlineOnly && newEpisodesPinned) {
-                    listOf(newEpisodesEntry) + cleanPlaylists
-                } else playlists
-                LibraryOrder.arrange(
-                    entries = combined,
-                    sort = spotifySort,
-                    saved = LibraryOrder.custom(LibraryOrder.ROOT),
-                    pinned = if (podcastsShown && !offlineOnly && newEpisodesPinned) 1 else 0,
-                ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
-            }
+            SpotifySubTab.PLAYLISTS -> buildSpotifyPlaylistsEntries(
+                spotifyRawEntries = spotifyRawEntries,
+                likedSongsEntry = likedSongsEntry,
+                newEpisodesEntry = newEpisodesEntry,
+                podcastsShown = podcastsShown,
+                offlineOnly = offlineOnly,
+                newEpisodesPinned = newEpisodesPinned,
+                sort = spotifySort,
+                savedCustomOrder = LibraryOrder.custom(LibraryOrder.ROOT),
+                offlineUris = offlineUris,
+                includeLiked = !offlineOnly || hasDownloads || "spotify:collection:tracks" in offlineUris,
+            ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
 
             SpotifySubTab.ARTISTS -> if (offlineOnly) emptyList() else {
                 LibraryOrder.arrangeArtists(followedArtists, spotifySort).map {
@@ -596,10 +607,10 @@ internal fun MultiPageLibraryBody(
             ).map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
 
             SpotifySubTab.SONGS -> {
-                val base = spotifyRawEntries.filter { it.spotifyId == Api.HomeCache.LIKED_SONGS_ID }
+                val base = listOf(likedSongsEntry.copy(pinned = false))
                 val withDl = if (hasDownloads) base + downloadsEntry else base
                 withDl.filter {
-                    !offlineOnly || it.spotifyId == Api.HomeCache.DOWNLOADS_ID || OfflineCollections.collections.containsKey(it.uri)
+                    !offlineOnly || it.spotifyId == Api.HomeCache.DOWNLOADS_ID || hasDownloads || OfflineCollections.collections.containsKey(it.uri)
                 }.map { HubDisplayItem.Entry(it, SourceBadgeType.SPOTIFY) }
             }
 
@@ -1708,4 +1719,44 @@ private fun SheetOptionRow(
         Spacer(Modifier.width(14.dp))
         Text(text = label, color = tint, fontSize = 15.5.sp)
     }
+}
+
+/**
+ * Builds the Spotify Playlists sub-tab list:
+ * - Liked Songs is always kept at the top without requiring a pin.
+ * - New Episodes remains in the list when unpinned (just without being pinned to the top).
+ * - Unpinned Spotify playlists remain in the list sorted below pinned items.
+ */
+internal fun buildSpotifyPlaylistsEntries(
+    spotifyRawEntries: List<LibraryEntry>,
+    likedSongsEntry: LibraryEntry,
+    newEpisodesEntry: LibraryEntry,
+    podcastsShown: Boolean,
+    offlineOnly: Boolean,
+    newEpisodesPinned: Boolean,
+    sort: LibraryOrder.Sort,
+    savedCustomOrder: List<String>,
+    offlineUris: Set<String> = emptySet(),
+    includeLiked: Boolean = !offlineOnly || "spotify:collection:tracks" in offlineUris,
+): List<LibraryEntry> {
+    val songIds = setOf(Api.HomeCache.LIKED_SONGS_ID, Api.HomeCache.DOWNLOADS_ID)
+    val playlists = spotifyRawEntries.filter {
+        it.spotifyId !in songIds && (it.isPlaylist || it.isFolder)
+    }.let { list ->
+        if (!offlineOnly) list else list.filter { it.uri in offlineUris }
+    }
+    val cleanPlaylists = playlists.filterNot { it.spotifyId == Api.HomeCache.NEW_EPISODES_ID }
+    val showNewEpisodes = podcastsShown && !offlineOnly
+    val combined = if (showNewEpisodes) {
+        listOf(newEpisodesEntry.copy(pinned = newEpisodesPinned)) + cleanPlaylists
+    } else {
+        cleanPlaylists
+    }
+    val arranged = LibraryOrder.arrange(
+        entries = combined,
+        sort = sort,
+        saved = savedCustomOrder,
+        pinned = if (showNewEpisodes && newEpisodesPinned) 1 else 0,
+    )
+    return if (includeLiked) listOf(likedSongsEntry.copy(pinned = false)) + arranged else arranged
 }

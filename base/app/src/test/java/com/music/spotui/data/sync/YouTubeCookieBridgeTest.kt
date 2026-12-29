@@ -94,6 +94,7 @@ class YouTubeCookieBridgeTest {
         assertTrue(YouTubeCookieBridge.authHeadersForUrl("https://accounts.spotify.com/api/token", session).isEmpty())
         assertTrue(YouTubeCookieBridge.authHeadersForUrl("https://rr1---sn-abc.googlevideo.com/videoplayback", session).isEmpty())
         assertTrue(YouTubeCookieBridge.authHeadersForUrl("https://de1.api.radio-browser.info/json/stations", session).isEmpty())
+        assertTrue(YouTubeCookieBridge.authHeadersForUrl("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false", session).isEmpty())
     }
 
     @Test

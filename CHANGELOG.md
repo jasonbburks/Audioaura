@@ -2,6 +2,13 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.29
+
+- **Liked Songs Always Visible in My Library**: Kept **Liked Songs** pinned at the top of both the default **Playlists** and **Songs** sub-tabs under Spotify without requiring a pin icon or relying on the server list returning it.
+- **Unpinning New Episodes & Spotify Playlists Fixed**: Unpinning **New episodes** no longer hides it from the Spotify **Playlists** list—it simply unpins and sorts below pinned items. Fixed `Api.libraryLevel()` pagination via `collectLibraryPages()` so it advances strictly by `Page.nextOffset` instead of stopping early on pages with unmapped `libraryV3` rows (`PRERELEASES`, `CLIPS`, `EVENTS`, etc.), preventing unpinned playlists past page 1 from disappearing.
+- **New Episodes Continuous Queue Playback**: Tapping the **Continue listening** card in **New episodes** now queues the remaining unplayed episodes via `EpisodeListQueue` even when that episode isn't in the fetched feed, and hardened `EpisodeListQueue.onSpotifyState()` tail detection so auto-advance still triggers when `wasPlaying` drops before the episode pauses at `0ms`.
+- **YouTube / InnerTube Auth Header & Main-Thread Fixes**: Kept anonymous-only endpoints (`/youtubei/v1/visitor_id`) and native mobile clients (`ANDROID`, `IOS`, `ANDROID_VR`, `VISIONOS`) free of web `Cookie`/`Origin`/`SAPISIDHASH` headers across `YouTubeCookieBridge`, `BraveNewPipeDownloaderImpl`, and `Ytmusic` to avoid HTTP 400 `INVALID_ARGUMENT` failures, avoided unnecessary main-thread `CookieManager.flush()` stalls during routine `isSignedIn` checks, and added failure diagnostics in `InnerTubeStationRepository` and `YouTubeLiveStations`.
+
 ## 1.5.28
 
 - **Spotify Refusal Classification & Playback Follow-Up**: Introduced `RefusalDetail` classifications with error state tracking for Spotify playback follow-ups, page device status synchronization, and automatic playback recovery.

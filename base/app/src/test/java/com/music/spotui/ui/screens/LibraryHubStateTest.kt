@@ -259,4 +259,70 @@ class LibraryHubStateTest {
         )
         assertEquals(listOf("fm-1"), radioFiltered.map { it.stationUuid })
     }
+
+    @Test
+    fun spotifyPlaylistsAlwaysShowLikedSongsAndKeepUnpinnedEntries() {
+        val liked = LibraryEntry(
+            spotifyId = com.music.spotui.data.api.Api.LIKED_SONGS_ID,
+            name = "Liked Songs",
+            subtitle = "",
+            coverUri = "",
+            isPlaylist = true,
+            pinned = false,
+        )
+        val newEps = LibraryEntry(
+            spotifyId = com.music.spotui.data.api.Api.NEW_EPISODES_ID,
+            name = "New episodes",
+            subtitle = "3 new",
+            coverUri = "",
+            isPlaylist = true,
+            pinned = true,
+        )
+        val pinnedPl = LibraryEntry(
+            spotifyId = "pl1",
+            name = "Road Trip",
+            subtitle = "Playlist",
+            coverUri = "",
+            isPlaylist = true,
+            uri = "spotify:playlist:pl1",
+            pinned = true,
+        )
+        val unpinnedPl = LibraryEntry(
+            spotifyId = "pl2",
+            name = "Chill Mix",
+            subtitle = "Playlist",
+            coverUri = "",
+            isPlaylist = true,
+            uri = "spotify:playlist:pl2",
+            pinned = false,
+        )
+
+        // Liked Songs is always index 0 (and not marked pinned) even when absent from spotifyRawEntries.
+        val withPins = buildSpotifyPlaylistsEntries(
+            spotifyRawEntries = listOf(unpinnedPl, pinnedPl),
+            likedSongsEntry = liked,
+            newEpisodesEntry = newEps,
+            podcastsShown = true,
+            offlineOnly = false,
+            newEpisodesPinned = true,
+            sort = LibraryOrder.Sort.CUSTOM,
+            savedCustomOrder = emptyList(),
+        )
+        assertEquals(listOf("liked-songs", "new-episodes", "pl1", "pl2"), withPins.map { it.spotifyId })
+        assertFalse(withPins.first().pinned)
+
+        // Unpinning New Episodes and Road Trip must NOT drop them — only unpin and place below pinned items.
+        val unpinned = buildSpotifyPlaylistsEntries(
+            spotifyRawEntries = listOf(unpinnedPl, pinnedPl.copy(pinned = false)),
+            likedSongsEntry = liked,
+            newEpisodesEntry = newEps.copy(pinned = false),
+            podcastsShown = true,
+            offlineOnly = false,
+            newEpisodesPinned = false,
+            sort = LibraryOrder.Sort.CUSTOM,
+            savedCustomOrder = emptyList(),
+        )
+        assertEquals(listOf("liked-songs", "new-episodes", "pl2", "pl1"), unpinned.map { it.spotifyId })
+        assertTrue(unpinned.none { it.pinned })
+    }
 }

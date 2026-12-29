@@ -702,7 +702,11 @@ object InnerTubeStationRepository {
                         }
                         val playerResponse = json.decodeFromString(PlayerResponse.serializer(), bodyText)
                         val isLive = playerResponse.videoDetails?.isLiveContent == true
-                        val streamingData = playerResponse.streamingData ?: return@runCatching null
+                        val streamingData = playerResponse.streamingData
+                        if (streamingData == null) {
+                            AppLog.w("InnerTubeStationRepository: player(${client.clientName}, $videoId) returned no streamingData (isLive=$isLive)")
+                            return@runCatching null
+                        }
 
                         val hlsUrl = streamingData.hlsManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
                         val dashUrl = streamingData.dashManifestUrl?.takeIf { it.startsWith("http", ignoreCase = true) }
@@ -727,6 +731,8 @@ object InnerTubeStationRepository {
                                 session = session,
                                 reason = "client=${client.clientName} ${err.message.orEmpty()}",
                             )
+                        } else {
+                            AppLog.w("InnerTubeStationRepository: player(${client.clientName}, $videoId) failed: ${err.javaClass.simpleName}: ${err.message.orEmpty().take(160)}")
                         }
                     }.getOrNull()
                 }

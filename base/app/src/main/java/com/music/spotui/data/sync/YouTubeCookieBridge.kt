@@ -204,9 +204,25 @@ object YouTubeCookieBridge {
     }
 
     /**
+     * Endpoints that must stay anonymous/header-clean because YouTube returns HTTP 400 when
+     * `Origin` / `X-Origin` / web `Cookie` headers are attached (e.g. NewPipe's `visitor_id` call).
+     */
+    fun isAnonymousOnlyEndpoint(url: String): Boolean {
+        val path = extractPath(url) ?: return false
+        return path.contains("/youtubei/v1/visitor_id")
+    }
+
+    /**
+     * Native mobile YouTube client names (`X-YouTube-Client-Name`) that reject web browser
+     * `Cookie` / `Origin` / `SAPISIDHASH` headers with HTTP 400 `INVALID_ARGUMENT` when paired
+     * with a real Google session.
+     */
+    private val NATIVE_MOBILE_CLIENT_IDS = setOf("3", "5", "28", "101") // ANDROID, IOS, ANDROID_VR, VISIONOS
+
+    /**
      * Computes `Cookie`, `Authorization: SAPISIDHASH ...`, `Origin`, `X-Origin`, `Referer`, and
-     * `X-Goog-AuthUser` headers for [url]. Returns an empty map for non-YouTube hosts or when no
-     * YouTube cookie header is available.
+     * `X-Goog-AuthUser` headers for [url]. Returns an empty map for non-YouTube hosts,
+     * anonymous-only endpoints (`visitor_id`), or when no YouTube cookie header is available.
      */
     fun authHeadersForUrl(
         url: String,
@@ -214,6 +230,7 @@ object YouTubeCookieBridge {
         nowSeconds: Long = System.currentTimeMillis() / 1000L,
         forceOriginHeaders: Boolean = false,
     ): Map<String, String> {
+        if (isAnonymousOnlyEndpoint(url)) return emptyMap()
         val origin = originForUrl(url) ?: return emptyMap()
         val cookie = session.cookieHeader?.takeIf { it.isNotBlank() } ?: return emptyMap()
         val headers = LinkedHashMap<String, String>(6)
@@ -322,8 +339,9 @@ object YouTubeCookieBridge {
     }
 
     /**
-     * Reads the merged YouTube Music + YouTube session cookies, calling `flush()` on the active
-     * [CookieManager] beforehand when [forceFlush] is true or when the cache is cold/stale.
+     * Reads the merged YouTube Music + YouTube session cookies. Calls `flush()` on the active
+     * [CookieManager] only when [forceFlush] is true (coalesced by [FLUSH_COALESCE_MS]) so routine
+     * UI checks like [isSignedIn] never stall the main thread with a disk flush.
      */
     suspend fun readSession(context: Context? = null, forceFlush: Boolean = false): SessionSnapshot {
         val now = System.currentTimeMillis()
@@ -333,7 +351,7 @@ object YouTubeCookieBridge {
         }
         val ctx = context ?: safeAppContext()
         return withContext(Dispatchers.Main.immediate) {
-            val shouldFlush = forceFlush || (now - lastFlushAtMs >= FLUSH_COALESCE_MS)
+            val shouldFlush = forceFlush && (now - lastFlushAtMs >= FLUSH_COALESCE_MS)
             val snap = runCatching {
                 val cm = activeCookieManager(ctx)
                 if (shouldFlush) {
@@ -358,7 +376,7 @@ object YouTubeCookieBridge {
             return cached
         }
         val ctx = context ?: safeAppContext()
-        val shouldFlush = forceFlush || (now - lastFlushAtMs >= FLUSH_COALESCE_MS)
+        val shouldFlush = forceFlush && (now - lastFlushAtMs >= FLUSH_COALESCE_MS)
         val snap = runOnMainBestEffort {
             val cm = activeCookieManager(ctx)
             if (shouldFlush) {
@@ -419,6 +437,19 @@ object YouTubeCookieBridge {
         val original = chain.request()
         val urlStr = original.url.toString()
         val origin = originForUrl(urlStr) ?: return@Interceptor chain.proceed(original)
+
+        // Never attach web Origin/Cookie/SAPISIDHASH to anonymous-only endpoints like visitor_id
+        // (YouTube answers HTTP 400) or native mobile clients (ANDROID/IOS/VISIONOS reject real
+        // web cookies with HTTP 400 INVALID_ARGUMENT).
+        val clientIdHeader = original.header("X-YouTube-Client-Name")?.trim()
+        val ua = original.header("User-Agent").orEmpty()
+        val isNativeMobileClient = clientIdHeader in NATIVE_MOBILE_CLIENT_IDS ||
+            ua.startsWith("com.google.android.youtube/") ||
+            ua.startsWith("com.google.ios.youtube/") ||
+            ua.contains("visionOS", ignoreCase = true)
+        if (isAnonymousOnlyEndpoint(urlStr) || isNativeMobileClient) {
+            return@Interceptor chain.proceed(original)
+        }
 
         val isPlayerOrNext = original.url.encodedPath.contains("/youtubei/v1/player") ||
             original.url.encodedPath.contains("/youtubei/v1/next")

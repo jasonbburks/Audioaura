@@ -414,6 +414,10 @@ object YouTubeLiveStations {
                     session = session,
                     reason = "newpipe ${t.javaClass.simpleName}: ${t.message.orEmpty()}",
                 )
+            } else {
+                app.myspoti.host.android.AppLog.w(
+                    "YouTubeLiveStations.resolveLive($videoId) failed: kind=$kind err=${t.javaClass.simpleName}: ${t.message.orEmpty().take(160)}",
+                )
             }
             return@withContext LiveCheckResult.Failed(kind, t.message.orEmpty())
         }

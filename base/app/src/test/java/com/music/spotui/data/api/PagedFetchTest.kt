@@ -37,4 +37,48 @@ class PagedFetchTest {
         val all = PagedFetch.inOrder(page(0, 50, 120), total = 1000, pageSize = 50, fetch = { o -> page(o, 50, 120) })
         assertEquals((0 until 120).toList(), all)
     }
+
+    @Test fun collectLibraryPagesDoesNotTruncateOnShortMappedPageWithNextOffset() = runBlocking {
+        val requestedOffsets = mutableListOf<Int>()
+        val items = collectLibraryPages { offset ->
+            requestedOffsets += offset
+            when (offset) {
+                0 -> app.myspoti.api.Page(
+                    items = listOf(
+                        app.myspoti.api.LibraryItem(
+                            uri = "spotify:playlist:p1",
+                            kind = app.myspoti.api.MediaKind.PLAYLIST,
+                            name = "Pinned",
+                            subtitle = null,
+                            images = emptyList(),
+                            pinned = true,
+                            addedAt = null,
+                        ),
+                    ),
+                    offset = 0,
+                    total = 75,
+                    nextOffset = 50, // e.g., 49 unmapped rows occupied positions 1..49
+                )
+                50 -> app.myspoti.api.Page(
+                    items = listOf(
+                        app.myspoti.api.LibraryItem(
+                            uri = "spotify:playlist:p2",
+                            kind = app.myspoti.api.MediaKind.PLAYLIST,
+                            name = "Unpinned Page 2",
+                            subtitle = null,
+                            images = emptyList(),
+                            pinned = false,
+                            addedAt = null,
+                        ),
+                    ),
+                    offset = 50,
+                    total = 75,
+                    nextOffset = null,
+                )
+                else -> app.myspoti.api.Page(emptyList(), offset, 75, null)
+            }
+        }
+        assertEquals(listOf(0, 50), requestedOffsets)
+        assertEquals(listOf("spotify:playlist:p1", "spotify:playlist:p2"), items.map { it.uri })
+    }
 }

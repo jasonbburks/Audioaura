@@ -142,6 +142,7 @@ object EpisodeListQueue {
     @Volatile internal var dispatching: Boolean = false
     @Volatile private var expectedUri: String = ""
     @Volatile private var sawPlayingCurrent: Boolean = false
+    @Volatile private var nearEndOfCurrent: Boolean = false
     @Volatile private var lastAdvancedKey: String = ""
     private val defaultPlayStarter: (String, List<SongsModel>) -> Unit = { arg, items ->
         SongPlayer.playSong(
@@ -188,6 +189,7 @@ object EpisodeListQueue {
         plan = null
         expectedUri = ""
         sawPlayingCurrent = false
+        nearEndOfCurrent = false
         lastAdvancedKey = ""
     }
 
@@ -303,10 +305,14 @@ object EpisodeListQueue {
             if (!isPaused) {
                 sawPlayingCurrent = true
             }
+            val nearEnd = (durationMs > 0L && predictedMs >= durationMs - 2_500L) ||
+                (positionMs == 0L && predictedMs > 5_000L)
+            if (nearEnd) {
+                nearEndOfCurrent = true
+            }
             val endedAtTail = sawPlayingCurrent &&
-                wasPlaying &&
                 isPaused &&
-                ((durationMs > 0L && predictedMs >= durationMs - 2_500L) || (positionMs == 0L && predictedMs > 5_000L))
+                ((wasPlaying && nearEnd) || (nearEndOfCurrent && (positionMs == 0L || (durationMs > 0L && positionMs >= durationMs - 2_500L))))
             if (endedAtTail) {
                 advanceAfterEnd(p, "end:${p.index}:$uri")
             }
@@ -332,6 +338,7 @@ object EpisodeListQueue {
         val entry = p.current() ?: return
         expectedUri = spotifyUriOf(entry)
         sawPlayingCurrent = false
+        nearEndOfCurrent = false
         com.music.spotui.data.preferences.PodcastPrefs.recordEpisodeProgress(entry)
         dispatching = true
         try {

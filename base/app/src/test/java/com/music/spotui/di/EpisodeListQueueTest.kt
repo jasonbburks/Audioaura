@@ -329,4 +329,33 @@ class EpisodeListQueueTest {
         assertEquals("chapter:ch3", started.last())
         assertEquals("spotify:chapter:ch3", EpisodeListQueue.currentPlan()?.current()?.url)
     }
+
+    @Test fun onSpotifyStateAdvancesAfterTailPauseEvenWhenWasPlayingDropped() {
+        val started = mutableListOf<String>()
+        EpisodeListQueue.playStarter = { arg, _ -> started += arg }
+
+        EpisodeListQueue.start(listOf(episode(0), episode(1)), startIndex = 0, contextName = "New episodes")
+        assertEquals(listOf("episode:ep0"), started)
+
+        // Playing near end
+        EpisodeListQueue.onSpotifyState(
+            uri = "spotify:episode:ep0",
+            isPaused = false,
+            wasPlaying = false,
+            positionMs = 598_500L,
+            predictedMs = 598_500L,
+            durationMs = 600_000L,
+        )
+        // Intermediate frame leaves wasPlaying = false before resetting position to 0 while paused
+        EpisodeListQueue.onSpotifyState(
+            uri = "spotify:episode:ep0",
+            isPaused = true,
+            wasPlaying = false,
+            positionMs = 0L,
+            predictedMs = 0L,
+            durationMs = 600_000L,
+        )
+        assertEquals(listOf("episode:ep0", "episode:ep1"), started)
+        assertEquals("episode:ep1", EpisodeListQueue.currentPlan()?.current()?.url)
+    }
 }

@@ -406,9 +406,16 @@ fun NewEpisodesScreen(
                                             excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
                                         )
                                     } else {
-                                        val pos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(cont).takeIf { it > 0L }
-                                        SongPlayer.playSong(cont.url, context, positionMs = pos)
-                                        Graph.currentSongState.updateSongState(cont.coverUri, cont.title, cont.singer, true, cont.id, 0, cont.album)
+                                        val queued = listOf(cont) + unplayedList.filterNot {
+                                            com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(it.url) ==
+                                                com.music.spotui.data.preferences.PodcastPrefs.normalizedEpisodeUrl(cont.url)
+                                        }
+                                        com.music.spotui.di.EpisodeListQueue.start(
+                                            queued,
+                                            0,
+                                            contextName = newEpisodesTitle,
+                                            excludePlayed = { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) },
+                                        )
                                     }
                                 },
                                 onMarkFinished = { toggleFinished(cont, true) },

@@ -109,15 +109,19 @@ class BraveNewPipeDownloaderImpl(
 
         val activeCookie = cookie?.takeIf { it.isNotBlank() }
         val parsedUrl = url.toHttpUrlOrNull()
+        val path = parsedUrl?.encodedPath.orEmpty()
+        val isVisitorId = path.contains("/youtubei/v1/visitor_id")
+        val clientIdHeader = requestBuilder.build().header("X-YouTube-Client-Name")?.trim()
+        val isNativeMobile = clientIdHeader in setOf("3", "5", "28", "101")
         val host = parsedUrl?.host?.lowercase()
         val origin = when (host) {
             "music.youtube.com" -> "https://music.youtube.com"
             "www.youtube.com", "youtube.com", "m.youtube.com", "youtubei.googleapis.com" -> "https://www.youtube.com"
             else -> null
         }
-        if (activeCookie != null && origin != null) {
+        if (activeCookie != null && origin != null && !isVisitorId && !isNativeMobile) {
             requestBuilder.header("Cookie", activeCookie)
-            if (parsedUrl?.encodedPath?.contains("/youtubei/v1/") == true) {
+            if (path.contains("/youtubei/v1/")) {
                 requestBuilder.header("Origin", origin)
                 requestBuilder.header("X-Origin", origin)
                 requestBuilder.header("Referer", "$origin/")

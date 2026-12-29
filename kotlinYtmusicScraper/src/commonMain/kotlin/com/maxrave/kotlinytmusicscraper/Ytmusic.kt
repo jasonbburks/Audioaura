@@ -477,13 +477,9 @@ class Ytmusic {
             if (!anonymousVisitorData.isNullOrBlank()) {
                 header("X-Goog-Visitor-Id", anonymousVisitorData)
             }
-            if (!this@Ytmusic.cookie.isNullOrBlank()) {
-                appendYouTubeAuth(
-                    origin = "https://www.youtube.com",
-                    rawCookie = this@Ytmusic.cookie,
-                    includeOriginHeaders = true,
-                )
-            }
+            // ANDROID client rejects web Cookie/Origin/SAPISIDHASH headers with HTTP 400 INVALID_ARGUMENT
+            // when paired with a real Google web session. Keep liveStreamPlayer anonymous (web clients
+            // like WEB_REMIX carry full YouTubeCookieBridge auth).
             setBody(
                 PlayerBody(
                     context = ANDROID.toContext(locale, anonymousVisitorData),
@@ -542,13 +538,7 @@ class Ytmusic {
         header(HttpHeaders.UserAgent, shape.userAgent)
         header("X-Goog-Api-Format-Version", "2")
         header(HttpHeaders.AcceptLanguage, acceptLanguage)
-        if (!this@Ytmusic.cookie.isNullOrBlank()) {
-            appendYouTubeAuth(
-                origin = "https://www.youtube.com",
-                rawCookie = this@Ytmusic.cookie,
-                includeOriginHeaders = true,
-            )
-        }
+        // VISIONOS client + visitor_id endpoint reject web Origin/Cookie headers with HTTP 400.
         parameter("prettyPrint", false)
         query.forEach { (name, value) -> parameter(name, value) }
         setBody(
