@@ -396,12 +396,12 @@
       "tag": "v1.5.18"
     },
     "960646075": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.18-arm32.apk",
       "tag": "v1.5.18"
     },
     "960782420": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.19-arm32.apk",
       "tag": "v1.5.19"
     },
@@ -421,7 +421,7 @@
       "tag": "v1.5.19"
     },
     "960904766": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.20-arm32.apk",
       "tag": "v1.5.20"
     },
@@ -441,7 +441,7 @@
       "tag": "v1.5.20"
     },
     "961099036": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.21-arm32.apk",
       "tag": "v1.5.21"
     },
@@ -466,7 +466,7 @@
       "tag": "v1.5.22"
     },
     "961247237": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.22-arm32.apk",
       "tag": "v1.5.22"
     },
@@ -486,7 +486,7 @@
       "tag": "v1.5.23"
     },
     "961283150": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.23-arm32.apk",
       "tag": "v1.5.23"
     },
@@ -516,7 +516,7 @@
       "tag": "v1.5.24"
     },
     "961391988": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.24-arm32.apk",
       "tag": "v1.5.24"
     },
@@ -531,7 +531,7 @@
       "tag": "nightly"
     },
     "963138805": {
-      "count": 2,
+      "count": 4,
       "name": "Potify-Debug-arm32.apk",
       "tag": "nightly"
     },
@@ -556,12 +556,12 @@
       "tag": "v1.5.28"
     },
     "963168321": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.28-arm32.apk",
       "tag": "v1.5.28"
     },
     "965723434": {
-      "count": 2,
+      "count": 3,
       "name": "Potify-1.5.29-arm32.apk",
       "tag": "v1.5.29"
     },
