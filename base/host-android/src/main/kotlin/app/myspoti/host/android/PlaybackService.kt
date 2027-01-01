@@ -83,6 +83,8 @@ data class NowPlayingInfo(
     },
     val repeatMode: Int = 0,
     val isFavoriteStation: Boolean = false,
+    val jamActive: Boolean = false,
+    val jamCode: String = "",
 ) {
     /**
      * Audio goes on, or is about to: a song plays or loads, or an ad break runs. An ad is shown
@@ -95,7 +97,8 @@ data class NowPlayingInfo(
     fun sameAs(other: NowPlayingInfo) = sameMetadata(other) && playing == other.playing && buffering == other.buffering &&
         liked == other.liked && shuffle == other.shuffle && episode == other.episode && streamed == other.streamed &&
         speech == other.speech && mediaType == other.mediaType && repeatMode == other.repeatMode &&
-        isFavoriteStation == other.isFavoriteStation && kotlin.math.abs(speed - other.speed) < 0.01f
+        isFavoriteStation == other.isFavoriteStation && jamActive == other.jamActive &&
+        jamCode == other.jamCode && kotlin.math.abs(speed - other.speed) < 0.01f
 
     /** The session's metadata is the same (what it carries with its artwork, sent again only when it changes). */
     fun sameMetadata(other: NowPlayingInfo) = id == other.id && title == other.title && artist == other.artist &&
@@ -144,6 +147,7 @@ interface PlaybackControls {
     }
     fun bookmark() {}
     fun nextOrRetryRadio() { next() }
+    fun toggleJam() {}
     fun onAutoConnectionChanged(connected: Boolean) {}
     val isEpisode: Boolean get() = false
     fun skipBy(deltaMs: Long) {}
@@ -310,6 +314,7 @@ class PlaybackService : MediaLibraryService() {
                 add(CMD_SPEED)
                 add(CMD_BOOKMARK)
                 add(CMD_RADIO_RETRY)
+                add(CMD_JAM)
             }.build()
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
             return if (allowed) {
@@ -556,6 +561,7 @@ class PlaybackService : MediaLibraryService() {
                 }
                 ACTION_BOOKMARK -> command("bookmark", wake = false) { bookmark() }
                 ACTION_RADIO_RETRY -> command("radio retry", wake = false) { nextOrRetryRadio() }
+                ACTION_JAM -> command("jam toggle", wake = false) { toggleJam() }
                 else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
@@ -1267,6 +1273,7 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_SPEED = "audioaura.action.SPEED"
         const val ACTION_BOOKMARK = "audioaura.action.BOOKMARK"
         const val ACTION_RADIO_RETRY = "audioaura.action.RADIO_RETRY"
+        const val ACTION_JAM = "audioaura.action.JAM"
 
         private val CMD_LIKE = SessionCommand(ACTION_LIKE, Bundle.EMPTY)
         private val CMD_SHUFFLE = SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY)
@@ -1277,12 +1284,13 @@ class PlaybackService : MediaLibraryService() {
         private val CMD_SPEED = SessionCommand(ACTION_SPEED, Bundle.EMPTY)
         private val CMD_BOOKMARK = SessionCommand(ACTION_BOOKMARK, Bundle.EMPTY)
         private val CMD_RADIO_RETRY = SessionCommand(ACTION_RADIO_RETRY, Bundle.EMPTY)
+        private val CMD_JAM = SessionCommand(ACTION_JAM, Bundle.EMPTY)
 
         /** Pure button-slot spec for testing Android Auto dynamic transport slots per media type. */
         fun customActionOrder(mediaType: AutoMediaType): List<String> = when (mediaType) {
-            AutoMediaType.MUSIC -> listOf(ACTION_SHUFFLE, ACTION_LIKE, ACTION_REPEAT)
-            AutoMediaType.PODCAST, AutoMediaType.AUDIOBOOK -> listOf(ACTION_BACK_15, ACTION_FORWARD_15, ACTION_SPEED, ACTION_BOOKMARK)
-            AutoMediaType.LIVE_RADIO -> listOf(ACTION_LIKE, ACTION_RADIO_RETRY)
+            AutoMediaType.MUSIC -> listOf(ACTION_SHUFFLE, ACTION_LIKE, ACTION_REPEAT, ACTION_JAM)
+            AutoMediaType.PODCAST, AutoMediaType.AUDIOBOOK -> listOf(ACTION_BACK_15, ACTION_FORWARD_15, ACTION_SPEED, ACTION_BOOKMARK, ACTION_JAM)
+            AutoMediaType.LIVE_RADIO -> listOf(ACTION_LIKE, ACTION_RADIO_RETRY, ACTION_JAM)
         }
 
         fun isAutoController(pkg: String): Boolean =
@@ -1296,6 +1304,19 @@ class PlaybackService : MediaLibraryService() {
             val shuffle = info?.shuffle == true
             val repeat = info?.repeatMode ?: 0
             val speed = info?.speed ?: 1f
+
+            val jamButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setCustomIconResId(if (info?.jamActive == true) R.drawable.msp_ic_jam_active else R.drawable.msp_ic_jam)
+                .setDisplayName(
+                    if (info?.jamActive == true && info.jamCode.isNotBlank()) {
+                        context.getString(R.string.msp_jam_end, info.jamCode)
+                    } else {
+                        context.getString(R.string.msp_jam_start)
+                    },
+                )
+                .setSessionCommand(CMD_JAM)
+                .setSlots(CommandButton.SLOT_OVERFLOW)
+                .build()
 
             return when (type) {
                 AutoMediaType.MUSIC -> ImmutableList.of(
@@ -1329,6 +1350,7 @@ class PlaybackService : MediaLibraryService() {
                         .setSessionCommand(CMD_REPEAT)
                         .setSlots(CommandButton.SLOT_FORWARD)
                         .build(),
+                    jamButton,
                 )
                 AutoMediaType.PODCAST, AutoMediaType.AUDIOBOOK -> {
                     val speedIcon = when (PlaybackSpeedCycle.iconFor(speed)) {
@@ -1362,6 +1384,7 @@ class PlaybackService : MediaLibraryService() {
                             .setSessionCommand(CMD_BOOKMARK)
                             .setSlots(CommandButton.SLOT_OVERFLOW)
                             .build(),
+                        jamButton,
                     )
                 }
                 AutoMediaType.LIVE_RADIO -> {
@@ -1379,6 +1402,7 @@ class PlaybackService : MediaLibraryService() {
                             .setSessionCommand(CMD_RADIO_RETRY)
                             .setSlots(CommandButton.SLOT_FORWARD)
                             .build(),
+                        jamButton,
                     )
                 }
             }

@@ -558,6 +558,18 @@ object SongPlayer {
                 SongPlayer.next(by = "media session")
             }
         }
+        override fun toggleJam() {
+            val mgr = com.music.spotui.service.JamSessionManager
+            if (mgr.room.value != null) {
+                mgr.leaveRoom()
+            } else {
+                ensureJamBridge()
+                val hostName = com.music.spotui.data.api.ProfileCache.name?.takeIf { it.isNotBlank() } ?: "Host"
+                val relayBase = com.music.spotui.service.JamRelayClient.effectiveRelayUrl(Graph.app)
+                mgr.createRoom(hostName, startLanServer = true, relayBaseUrl = relayBase)
+            }
+            pushNotification(null, boundState?.likeState?.value ?: false)
+        }
         override fun onAutoConnectionChanged(connected: Boolean) {
             com.music.spotui.data.preferences.AndroidAutoPrefs.setCarConnected(connected)
             if (connected) com.music.spotui.video.MusicVideoController.setOn(false)
@@ -883,12 +895,43 @@ object SongPlayer {
                     com.music.spotui.radio.RadioFavoritesStore.isFavorite(radioStation.stationUuid)
                 }
             ),
+            jamActive = com.music.spotui.service.JamSessionManager.room.value != null,
+            jamCode = com.music.spotui.service.JamSessionManager.room.value?.code.orEmpty(),
         ))
         com.music.spotui.widget.NowPlayingWidget.show(Graph.app,
             title = title,
             artist = artist,
             coverUrl = cover,
             playing = isPlaying() && !ad)
+        // Push live Now Playing metadata to AudioAura Jam only when a Jam room is active (zero overhead otherwise).
+        if (com.music.spotui.service.JamSessionManager.room.value != null) {
+            val ytVid = localCur?.let { com.music.spotui.video.YouTubeStreamPlayback.videoIdOf(it.uri) }
+                ?: currentYouTubeVideoId.value.takeIf { it.isNotBlank() && LocalPlayer.active.value }
+            val jamSource = when {
+                isRadioNow -> if (radioStation?.isSiriusXm == true) "SiriusXM" else "Radio"
+                ytVid != null || (localCur != null && com.music.spotui.video.YouTubeStreamPlayback.isVideoItem(localCur.uri)) -> "YouTube"
+                else -> "Spotify"
+            }
+            val jamUri = when {
+                ad -> ""
+                ytVid != null -> "yt:$ytVid"
+                localCur != null -> localCur.uri.toString()
+                else -> _nowPlaying.value.uri
+            }
+            com.music.spotui.service.JamSessionManager.updateNowPlaying(
+                title = title,
+                artist = artist,
+                coverUrl = cover.orEmpty(),
+                uri = jamUri,
+                source = jamSource,
+                isPaused = !isPlaying() || ad,
+            )
+        }
+    }
+
+    /** Refreshes notification, Android Auto Jam button, and live Jam Now Playing state. */
+    fun refreshJamState() {
+        pushNotification(null, boundState?.likeState?.value ?: false)
     }
 
     /** The hidden songs ("Not interested") skipped in a row; one met twice means the list holds nothing else. */
@@ -1115,7 +1158,7 @@ object SongPlayer {
         ).toDouble()
         if (epNow && lastAppliedEpisodeSpeedUri != uri) {
             lastAppliedEpisodeSpeedUri = uri
-            if (kotlin.math.abs(expectedSpd - 1.0) >= 0.02 && kotlin.math.abs(reportedSpeed - expectedSpd) >= 0.02) {
+            if (kotlin.math.abs(reportedSpeed - expectedSpd) >= 0.02) {
                 _speed.value = expectedSpd
                 speedWanted = expectedSpd
                 speedWantedUntil = SystemClock.elapsedRealtime() + 4_000L
@@ -1138,7 +1181,7 @@ object SongPlayer {
                 speedHoldActive = speedHeld,
             )
             _speed.value = resolved
-            if (!bufferingState.value && kotlin.math.abs(resolved - reportedSpeed) >= 0.02 && kotlin.math.abs(resolved - 1.0) >= 0.02) {
+            if (!bufferingState.value && kotlin.math.abs(resolved - reportedSpeed) >= 0.02) {
                 command { api.player.setSpeed(resolved) }
             }
         }
@@ -1234,10 +1277,17 @@ object SongPlayer {
             (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank()
         )
             com.music.spotui.video.MusicVideoController.prepare(song.spotifyTrackId, song.title, song.singer, durationMs)
-        // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network.
-        if (!isBuffering && playing && pendingSkips == 0 && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
+        // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network or for podcasts/audiobooks.
+        val isSpokenCurrent = isEpisode || isAudiobook || isSpeech ||
+            uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
+        if (!isSpokenCurrent && !isBuffering && playing && pendingSkips == 0 && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
+            val nextTrack = _nowPlaying.value.next?.takeUnless {
+                it.isEpisode || it.isChapter ||
+                    com.music.spotui.data.local.SpokenWordClassifier.isPodcast(it) ||
+                    com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(it)
+            }
             // The next song's once the playing one's are found: an extension answers one call at a time.
-            com.music.spotui.data.api.LyricsApi.prefetch(lyricsTrack(song), then = _nowPlaying.value.next?.let { lyricsTrack(it) })
+            com.music.spotui.data.api.LyricsApi.prefetch(lyricsTrack(song), then = nextTrack?.let { lyricsTrack(it) })
         }
         if (!isBuffering && playing && pendingSkips == 0 && mv.inForeground && lookups) {
             // The next song's clip is looked up now, so its button is there when it starts. The
@@ -2691,7 +2741,10 @@ object SongPlayer {
         }
         pushNotification(song.copy(coverUri = cover), liked)
         if (changed) refreshCurrentLiked()
-        if (com.music.spotui.video.MusicVideoController.inForeground && app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups)
+        val isSpokenRouted = song.isEpisode || song.isChapter || isEpisode || isAudiobook || isSpeech ||
+            com.music.spotui.data.local.SpokenWordClassifier.isPodcast(song) ||
+            com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(song)
+        if (!isSpokenRouted && com.music.spotui.video.MusicVideoController.inForeground && app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups)
             com.music.spotui.data.api.LyricsApi.prefetch(lyricsTrack(song))
     }
 
@@ -3322,9 +3375,28 @@ object SongPlayer {
 
     private fun loadSavedPodcastSpeed(): Double =
         runCatching {
-            Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
-                .getFloat(PODCAST_SPEED_PREF, 1f).toDouble().coerceIn(0.5, 3.5)
+            com.music.spotui.ui.components.SpokenSpeedPrefs.init(Graph.app)
+            com.music.spotui.ui.components.SpokenSpeedPrefs.podcastSpeed.toDouble().coerceIn(0.5, 3.5)
         }.getOrDefault(1.0)
+
+    /**
+     * Applies a known speed for a specific [targetKind] without risking overwriting another
+     * content type's persisted speed during async track/episode transitions.
+     */
+    fun applySpeedForKind(targetKind: PlaybackContentKind, speed: Double) {
+        if (!PlaybackStabilityPolicy.shouldPersistSpeed(targetKind)) return
+        val clamped = (kotlin.math.round(speed.coerceIn(0.5, 3.5) * 20.0) / 20.0)
+        _speed.value = clamped
+        speedWanted = clamped
+        speedWantedUntil = SystemClock.elapsedRealtime() + 4_000L
+        if (targetKind == PlaybackContentKind.PODCAST || targetKind == PlaybackContentKind.AUDIOBOOK) {
+            LocalPlayer.setEpisodeSpeed(clamped.toFloat())
+        }
+        if ((!LocalPlayer.active.value && !restoredLocal) || routing) {
+            command { api.player.setSpeed(clamped) }
+        }
+        pushNotification(null, boundState?.likeState?.value ?: false)
+    }
 
     fun setSpeed(speed: Double) {
         val activeKind = when {
@@ -5061,6 +5133,93 @@ object SongPlayer {
     // Media cache for the looping Canvas video on the now-playing screen, sized as Settings > Storage says (at its first use).
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Volatile private var mediaCache: androidx.media3.datasource.cache.SimpleCache? = null
+
+    @Volatile private var jamBridgeInstalled = false
+
+    /**
+     * Connects [com.music.spotui.service.JamSessionManager] to actual playback queueing and unified
+     * Spotify + YouTube Music search. Strictly isolated via `runCatching` so Jam errors never affect
+     * core audio playback.
+     */
+    fun ensureJamBridge() {
+        if (jamBridgeInstalled) return
+        synchronized(this) {
+            if (jamBridgeInstalled) return
+            jamBridgeInstalled = true
+        }
+        val mgr = com.music.spotui.service.JamSessionManager
+        mgr.onRoomStarted = { ensureJamBridge() }
+        mgr.onTrackAccepted = { entry ->
+            runCatching {
+                when (entry.source) {
+                    com.music.spotui.service.JamTrackSource.SPOTIFY -> {
+                        val trackId = mgr.extractSpotifyTrackId(entry.uri) ?: return@runCatching
+                        AppLog.d("jam: enqueue Spotify track $trackId (${entry.title}) by ${entry.addedByName}")
+                        addToQueue(trackId)
+                    }
+                    com.music.spotui.service.JamTrackSource.YOUTUBE -> {
+                        val videoId = mgr.extractYouTubeVideoId(entry.uri) ?: return@runCatching
+                        val ytItem = com.music.spotui.video.YouTubeTrackItem(
+                            videoId = videoId,
+                            title = entry.title.ifBlank { videoId },
+                            artist = entry.artist,
+                            durationMs = entry.durationMs.coerceAtLeast(0L),
+                            thumbnailUrl = entry.coverUrl.ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" },
+                            isVideo = false,
+                        )
+                        val song = com.music.spotui.video.YouTubeStreamPlayback.toSongsModel(ytItem, asVideo = false)
+                        AppLog.d("jam: enqueue YouTube track $videoId (${entry.title}) by ${entry.addedByName}")
+                        main.post {
+                            runCatching { com.music.spotui.video.YouTubeStreamPlayback.enqueue(song, next = false) }
+                        }
+                    }
+                }
+            }
+        }
+        mgr.onSearchRequested = { query ->
+            kotlinx.coroutines.coroutineScope {
+                val spotifyDef = async(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        api.search.tracks(query, limit = 6).items.mapNotNull { t ->
+                            val trackId = mgr.extractSpotifyTrackId(t.uri) ?: return@mapNotNull null
+                            com.music.spotui.service.JamSearchResult(
+                                source = com.music.spotui.service.JamTrackSource.SPOTIFY,
+                                uri = "spotify:track:$trackId",
+                                title = t.name,
+                                artist = t.artists.joinToString(", ") { it.name },
+                                coverUrl = t.album?.images?.firstOrNull()?.url.orEmpty(),
+                                durationMs = t.durationMs,
+                            )
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                val ytDef = async(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        com.music.spotui.video.YtMusicArtistClient.searchSongs(query, limit = 6).map { item ->
+                            com.music.spotui.service.JamSearchResult(
+                                source = com.music.spotui.service.JamTrackSource.YOUTUBE,
+                                uri = "yt:${item.videoId}",
+                                title = item.title,
+                                artist = item.artist,
+                                coverUrl = item.thumbnailUrl,
+                                durationMs = item.durationMs,
+                            )
+                        }
+                    }.getOrDefault(emptyList())
+                }
+                val sp = spotifyDef.await()
+                val yt = ytDef.await()
+                // Interleave Spotify & YouTube results so both appear immediately above the fold.
+                buildList {
+                    val maxLen = maxOf(sp.size, yt.size)
+                    for (i in 0 until maxLen) {
+                        sp.getOrNull(i)?.let(::add)
+                        yt.getOrNull(i)?.let(::add)
+                    }
+                }
+            }
+        }
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     internal fun mediaCache(context: Context): androidx.media3.datasource.cache.SimpleCache =

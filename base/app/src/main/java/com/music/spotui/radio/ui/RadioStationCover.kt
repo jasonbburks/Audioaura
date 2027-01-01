@@ -158,12 +158,26 @@ fun RadioStationCover(
 
     val bmp = resolvedBitmap
     if (bmp != null && !bmp.isRecycled) {
-        Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = station.name,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
+        if (station.isSiriusXm) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = modifier.background(Color(0xFF0B1120)),
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = station.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(if (compact) 2.dp else 6.dp),
+                )
+            }
+        } else {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = station.name,
+                contentScale = ContentScale.Crop,
+                modifier = modifier,
+            )
+        }
     } else if (station.isSiriusXm) {
         SxmMonogramFallback(
             name = station.name,

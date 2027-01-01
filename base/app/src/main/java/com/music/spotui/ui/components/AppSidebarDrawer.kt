@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
@@ -78,6 +79,7 @@ class SidebarController(
     private val scope: CoroutineScope,
     val openAccounts: () -> Unit,
     val openJam: () -> Unit,
+    val openAudioAuraJam: () -> Unit = {},
 ) {
     fun open() {
         scope.launch { drawerState.open() }
@@ -110,6 +112,7 @@ fun AppSidebarDrawer(
     val scope = rememberCoroutineScope()
     var showAccounts by remember { mutableStateOf(false) }
     var showJam by remember { mutableStateOf(false) }
+    var showAudioAuraJam by remember { mutableStateOf(false) }
 
     val controller = remember(drawerState, scope) {
         SidebarController(
@@ -117,6 +120,7 @@ fun AppSidebarDrawer(
             scope = scope,
             openAccounts = { showAccounts = true },
             openJam = { showJam = true },
+            openAudioAuraJam = { showAudioAuraJam = true },
         )
     }
 
@@ -148,6 +152,9 @@ fun AppSidebarDrawer(
     if (showJam) {
         JamSheet(onDismiss = { showJam = false })
     }
+    if (showAudioAuraJam) {
+        AudioAuraJamSheet(onDismiss = { showAudioAuraJam = false })
+    }
 
     CompositionLocalProvider(LocalSidebarController provides controller) {
         ModalNavigationDrawer(
@@ -174,6 +181,7 @@ private fun AppSidebarSheet(
     val avatar = ProfileCache.imageUrl
     val myId = ProfileCache.id
     val jamSession by MyspotiRuntime.api.jam.session.collectAsState()
+    val aaJamRoom by com.music.spotui.service.JamSessionManager.room.collectAsState()
 
     ModalDrawerSheet(
         drawerContainerColor = tone(0xFF1F1F1F),
@@ -331,6 +339,16 @@ private fun AppSidebarSheet(
                 controller.close { navController.navigateSingleTop(Routes.Friends.route) }
             }
 
+            // Self-contained AudioAura Jam (collaborative Wi-Fi queue with QR code)
+            SidebarVectorRow(
+                icon = Icons.Outlined.Groups,
+                label = "AudioAura Jam",
+                tint = if (aaJamRoom != null) AppAccent else AppText,
+                trailing = aaJamRoom?.let { "Live · ${it.members.size}" },
+            ) {
+                controller.close { controller.openAudioAuraJam() }
+            }
+
             // Plus "Listen Together" (Jam)
             SidebarDrawableRow(
                 iconRes = R.drawable.ic_friends_big,
@@ -351,6 +369,7 @@ private fun SidebarVectorRow(
     icon: ImageVector,
     label: String,
     tint: Color = AppText,
+    trailing: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -370,7 +389,18 @@ private fun SidebarVectorRow(
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (!trailing.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = trailing,
+                color = AppAccent,
+                fontFamily = AppSans,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 

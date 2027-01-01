@@ -20,4 +20,6 @@
     <string name="msp_unfavorite_station">Remove favorite station</string>
     <string name="msp_radio_retry">Next / Retry</string>
     <string name="msp_speed_action">Playback speed %1$s×</string>
+    <string name="msp_jam_start" translatable="false">Start Jam</string>
+    <string name="msp_jam_end" translatable="false">End Jam (%1$s)</string>
 </resources>

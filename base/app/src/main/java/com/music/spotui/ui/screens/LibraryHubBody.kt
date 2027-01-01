@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1380,8 +1382,10 @@ internal fun MultiPageLibraryBody(
                                 onSelectTag = { hub.selectRadioTag(RadioFilterCategory.LANGUAGE, it) },
                                 onClear = { hub.selectedRadioLanguage = "" },
                             )
-                            Row(
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                             ) {
                                 Row(
@@ -1395,7 +1399,7 @@ internal fun MultiPageLibraryBody(
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, tint = LibraryHubColors.Radio, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text(stringResource(R.string.aa_radio_add_stream), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.aa_radio_add_stream), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1408,7 +1412,7 @@ internal fun MultiPageLibraryBody(
                                 ) {
                                     Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = LibraryHubColors.Radio, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text(stringResource(R.string.aa_lib_radio_open_directory), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(stringResource(R.string.aa_lib_radio_open_directory), color = AppText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

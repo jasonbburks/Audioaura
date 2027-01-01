@@ -2,6 +2,22 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.31
+
+- **YouTube Music Search Fix (`InnerTubeManager`)**: Added Ktor `ContentNegotiation` + `kotlinx.serialization` JSON support so `ytm general` and `ytm playlists` search calls serialize `SearchBody` cleanly instead of failing with HTTP preparation errors.
+- **AudioAura Jam — Full LAN + Cellular Relay & Android Auto Support**:
+  - Wired Jam directly to playback (`SongPlayer.addToQueue(...)` for Spotify tracks, `YouTubeStreamPlayback.enqueue(...)` for YouTube tracks) and live Now Playing updates (including accurate `"YouTube"` source & auto-popping played tracks).
+  - Upgraded `JamLanServer` with unified Spotify + YouTube Music `/api/search`, per-guest `guestToken` auth, room-code verification, rate limiting, HTML escaping (XSS-safe), and a mobile guest web app.
+  - Added optional self-contained **`jam-relay/`** Render WebSocket/HTTP server + `JamRelayClient` with **Wi-Fi check**: uses local Wi-Fi when on Wi-Fi (`Wi-Fi (Relay Standby)`), and automatically switches to the cellular relay when off Wi-Fi.
+  - Added scannable **QR code**, **Copy Link**, **Share**, real host display name, and single-line **Lock** / **End Jam** controls in `AudioAuraJamSheet`.
+  - Added 1-tap **AudioAura Jam** entry points on the **Now Playing** bottom bar, the **side navigation drawer**, the **Queue** header, and as a native **Android Auto** `CommandButton` (`Start Jam` / `End Jam (<code>)`).
+- **Decluttered Now Playing Bar**: Merged the separate Devices icon into the left `[icon] Source ▾` pill, moved **Save/Remove Station** and **Start Track Radio** into `SourceSwitcherSheet`, leaving a clean `[Jam] [Share] [Queue]` right side.
+- **Playback Speed & Podcast Fixes**:
+  - Guarded `LyricsApi.prefetch(...)` (current and queued `next`) so podcasts, audiobooks, and chapters never trigger wasted `lrclib.net` / `lyricsplus` lookups.
+  - Added `SongPlayer.applySpeedForKind(...)` so Android Auto episode launches never overwrite another content type's saved speed, unified `SongPlayer` & `LocalPlayer` onto `SpokenSpeedPrefs`, and fixed resetting Spotify's Web Player back to `1.0×` when saved speed is `1.0×`.
+- **UI & Accessibility Polish**: Switched SiriusXM wide wordmark logos to `ContentScale.Fit` with a dark frame, added `contentDescription` to the SiriusXM search input, highlighted selected Audiobook tag chips in gold (`#FFC107`), and wrapped Live Radio action pills with `FlowRow`.
+- **Tests**: Full suite passed (`1,193 / 1,193` before Jam additions, plus updated `AndroidAutoMedia3Test`, `PlaybackPoliciesTest`, and expanded `AudiobookTagsAndJamTest` covering token auth, rate limit, URI normalization, loopback HTTP server, and Wi-Fi-gated relay).
+
 ## 1.5.30
 
 - **Unified Backup & Restore (`AudioauraBackup`)**: Full v2 JSON backup and restore (backward-compatible with v1 listens-only backups) saving SiriusXM settings/recents/cached channels/saved stations, YouTube saved stations, Radio favorites/custom streams/cover prefs, all `ListenLedgerDb` tables with deduplication, `LocalPlaylists`, and allowlisted non-sensitive preferences, plus optional SAF rolling auto-backup folder wired into Settings and background startup.

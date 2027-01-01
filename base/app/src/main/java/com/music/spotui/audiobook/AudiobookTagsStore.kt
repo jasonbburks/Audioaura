@@ -23,11 +23,13 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -118,6 +120,20 @@ fun AudiobookTagFilterRow(
     modifier: Modifier = Modifier,
 ) {
     val tags = AudiobookTagsStore.tags()
+    val accent = Color(0xFFFFC107)
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = Color.White.copy(alpha = 0.06f),
+        labelColor = AppText.copy(alpha = 0.85f),
+        selectedContainerColor = accent.copy(alpha = 0.22f),
+        selectedLabelColor = accent,
+        selectedLeadingIconColor = accent,
+    )
+    val chipBorder = FilterChipDefaults.filterChipBorder(
+        enabled = true,
+        selected = false,
+        borderColor = Color.White.copy(alpha = 0.16f),
+        selectedBorderColor = accent.copy(alpha = 0.72f),
+    )
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -129,23 +145,40 @@ fun AudiobookTagFilterRow(
         FilterChip(
             selected = selectedTagId == null,
             onClick = { onSelectTag(null) },
-            label = { Text("All", fontSize = 12.5.sp) },
+            label = { Text("All", fontSize = 12.5.sp, fontWeight = if (selectedTagId == null) FontWeight.SemiBold else FontWeight.Normal) },
             shape = RoundedCornerShape(50),
+            colors = chipColors,
+            border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selectedTagId == null,
+                borderColor = Color.White.copy(alpha = 0.16f),
+                selectedBorderColor = accent.copy(alpha = 0.72f),
+            ),
         )
         tags.forEach { tag ->
+            val isSelected = selectedTagId == tag.id
             FilterChip(
-                selected = selectedTagId == tag.id,
-                onClick = { onSelectTag(if (selectedTagId == tag.id) null else tag.id) },
-                label = { Text(tag.name, fontSize = 12.5.sp) },
+                selected = isSelected,
+                onClick = { onSelectTag(if (isSelected) null else tag.id) },
+                label = { Text(tag.name, fontSize = 12.5.sp, fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal) },
                 shape = RoundedCornerShape(50),
+                colors = chipColors,
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isSelected,
+                    borderColor = Color.White.copy(alpha = 0.16f),
+                    selectedBorderColor = accent.copy(alpha = 0.72f),
+                ),
             )
         }
         FilterChip(
             selected = false,
             onClick = onNewTagClick,
-            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp)) },
             label = { Text("New Tag", fontSize = 12.5.sp) },
             shape = RoundedCornerShape(50),
+            colors = chipColors,
+            border = chipBorder,
         )
     }
 }

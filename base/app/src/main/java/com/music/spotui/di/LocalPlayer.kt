@@ -971,10 +971,8 @@ object LocalPlayer {
         activeBookChapters.value = bookChapters
         audiobookSeekSettled = startMs <= 0L
         if (order.getOrNull(if (whole) 0 else start)?.speech == true && episodeSpeed == null) {
-            episodeSpeed = runCatching {
-                Graph.app.getSharedPreferences("myspoti_prefs", android.content.Context.MODE_PRIVATE)
-                    .getFloat("podcast_speed", 1f).coerceIn(0.5f, 3.5f)
-            }.getOrDefault(1f)
+            val isBookStart = order.getOrNull(if (whole) 0 else start)?.isAudiobook == true
+            episodeSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.get(isBookStart)
         }
         active.value = true
         endFade()

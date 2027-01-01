@@ -728,8 +728,10 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
     val playing = state.playingState.value
     val shuffle = state.shuffle.value
     var showTimer by remember { mutableStateOf(false) }
+    var showJam by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     if (showTimer) SleepTimerSheet { showTimer = false }
+    if (showJam) AudioAuraJamSheet(onDismiss = { showJam = false })
 
     // The queue rows are all ONE LazyColumn item, so a drag can only scroll the sheet
     // through this state.
@@ -754,7 +756,10 @@ fun QueueSheet(contextName: String, onDismiss: () -> Unit) {
                         Text(activeDeviceLabel(), color = Green, fontSize = 13.sp)
                     }
                 }
-                PillButton(if (editing) "OK" else stringResource(R.string.curation_actions_edit_button_title)) { editing = !editing }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("Jam") { showJam = true }
+                    PillButton(if (editing) "OK" else stringResource(R.string.curation_actions_edit_button_title)) { editing = !editing }
+                }
             }
             LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
                 q.current?.let { cur ->

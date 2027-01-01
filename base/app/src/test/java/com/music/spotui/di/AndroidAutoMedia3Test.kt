@@ -37,7 +37,7 @@ class AndroidAutoMedia3Test {
 
     @Test fun dynamicCommandButtonSlotsFollowMediaType() {
         assertEquals(
-            listOf(PlaybackService.ACTION_SHUFFLE, PlaybackService.ACTION_LIKE, PlaybackService.ACTION_REPEAT),
+            listOf(PlaybackService.ACTION_SHUFFLE, PlaybackService.ACTION_LIKE, PlaybackService.ACTION_REPEAT, PlaybackService.ACTION_JAM),
             PlaybackService.customActionOrder(AutoMediaType.MUSIC),
         )
         assertEquals(
@@ -46,6 +46,7 @@ class AndroidAutoMedia3Test {
                 PlaybackService.ACTION_FORWARD_15,
                 PlaybackService.ACTION_SPEED,
                 PlaybackService.ACTION_BOOKMARK,
+                PlaybackService.ACTION_JAM,
             ),
             PlaybackService.customActionOrder(AutoMediaType.AUDIOBOOK),
         )
@@ -54,7 +55,7 @@ class AndroidAutoMedia3Test {
             PlaybackService.customActionOrder(AutoMediaType.PODCAST),
         )
         assertEquals(
-            listOf(PlaybackService.ACTION_LIKE, PlaybackService.ACTION_RADIO_RETRY),
+            listOf(PlaybackService.ACTION_LIKE, PlaybackService.ACTION_RADIO_RETRY, PlaybackService.ACTION_JAM),
             PlaybackService.customActionOrder(AutoMediaType.LIVE_RADIO),
         )
         assertTrue(PlaybackService.isAutoController("com.google.android.projection.gearhead"))

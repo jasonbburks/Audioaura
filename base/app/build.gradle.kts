@@ -250,6 +250,8 @@ dependencies {
     // SimpMusic YouTube Music scraper (GPL-3.0 + Section 7, Android-only)
     implementation(project(":kotlinYtmusicScraper"))
     implementation(libs.ktor.client.okhttp)
+    implementation(libs.ktor.client.content.negotiation)
+    implementation(libs.ktor.serialization.kotlinx.json)
 
     // YouTube music videos (search + streams), as in Spotui / NewPipe.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")

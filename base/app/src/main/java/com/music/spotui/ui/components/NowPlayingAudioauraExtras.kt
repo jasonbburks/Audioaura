@@ -28,12 +28,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -128,11 +131,11 @@ object SpokenSpeedPrefs {
     }
 
     fun applyPodcastSpeedToPlayer() {
-        SongPlayer.setSpeed(podcastSpeed.toDouble())
+        SongPlayer.applySpeedForKind(com.music.spotui.di.PlaybackContentKind.PODCAST, podcastSpeed.toDouble())
     }
 
     fun applyAudiobookSpeedToPlayer() {
-        SongPlayer.setSpeed(audiobookSpeed.toDouble())
+        SongPlayer.applySpeedForKind(com.music.spotui.di.PlaybackContentKind.AUDIOBOOK, audiobookSpeed.toDouble())
     }
 
     fun format(speed: Float): String =
@@ -355,6 +358,75 @@ fun SourceSwitcherSheet(
                             Toast.makeText(ctx, R.string.aa_np_switch_to_spotify, Toast.LENGTH_SHORT).show()
                         }
                     }
+                }
+            }
+            val ytVideoId = SongPlayer.currentYouTubeVideoId.value
+            val activeYtStation = YouTubeStreamPlayback.currentStation()
+            val bookmarkableStation = when {
+                radio != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = if (radio.isYouTubeLive) {
+                        com.music.spotui.radio.YouTubeLiveStations.stationUuidFor(radio.youtubeVideoId)
+                    } else {
+                        "radio:${radio.stationUuid}"
+                    },
+                    title = radio.name,
+                    artistOrChannel = radio.channelName.ifBlank { radio.country },
+                    streamUrl = radio.streamUrl,
+                    watchUrl = radio.canonicalShareUrl,
+                    coverUrl = radio.favicon,
+                    sourceType = if (radio.isYouTubeLive) "YT_LIVE" else "LIVE_RADIO",
+                    videoId = radio.youtubeVideoId,
+                )
+                activeYtStation != null -> com.music.spotui.data.local.ListenLedgerDb.SavedStation(
+                    stationKey = activeYtStation.contextUri.ifBlank { "ytstation:${activeYtStation.seedVideoId}" },
+                    title = activeYtStation.seedTitle.ifBlank { activeYtStation.artistName.ifBlank { title } },
+                    artistOrChannel = activeYtStation.artistName.ifBlank { artist },
+                    streamUrl = activeYtStation.contextUri,
+                    watchUrl = activeYtStation.seedVideoId.takeIf { it.isNotBlank() }?.let { "https://www.youtube.com/watch?v=$it" }.orEmpty(),
+                    coverUrl = com.music.spotui.di.Graph.currentSongState.coverUri.value,
+                    sourceType = "YTM_STATION",
+                    videoId = activeYtStation.seedVideoId,
+                    playlistId = activeYtStation.playlistId.orEmpty(),
+                )
+                else -> null
+            }
+            if (bookmarkableStation != null) {
+                var savedStation by remember(bookmarkableStation.stationKey) {
+                    mutableStateOf(
+                        com.music.spotui.data.local.ListenLedgerDb.isStationSaved(bookmarkableStation.stationKey) ||
+                            (radio != null && com.music.spotui.radio.RadioFavoritesStore.favorites.containsKey(radio.stationUuid)),
+                    )
+                }
+                SheetActionRow(
+                    icon = if (savedStation) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    label = if (savedStation) "Remove saved station" else "Save station to Library",
+                ) {
+                    if (savedStation) {
+                        com.music.spotui.data.local.ListenLedgerDb.removeSavedStation(bookmarkableStation.stationKey)
+                        if (radio != null) com.music.spotui.radio.RadioFavoritesStore.remove(radio.stationUuid)
+                        savedStation = false
+                        Toast.makeText(ctx, "Removed saved station", Toast.LENGTH_SHORT).show()
+                    } else {
+                        com.music.spotui.data.local.ListenLedgerDb.saveStation(bookmarkableStation)
+                        if (radio != null) com.music.spotui.radio.RadioFavoritesStore.add(radio)
+                        savedStation = true
+                        Toast.makeText(ctx, "Station saved to Library", Toast.LENGTH_SHORT).show()
+                    }
+                    onDismiss()
+                }
+            }
+            if (ytVideoId.isNotBlank() && !RadioPlayer.isActive()) {
+                SheetActionRow(
+                    icon = Icons.Rounded.Sensors,
+                    label = stringResource(R.string.youtube_start_station),
+                ) {
+                    onDismiss()
+                    YouTubeStreamPlayback.startTrackStation(
+                        videoId = ytVideoId,
+                        title = title,
+                        artist = artist,
+                        thumbnailUrl = com.music.spotui.di.Graph.currentSongState.coverUri.value,
+                    )
                 }
             }
             SheetActionRow(Icons.Outlined.GraphicEq, stringResource(R.string.aa_np_stats_action)) {

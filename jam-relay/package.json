@@ -1,0 +1,16 @@
+{
+  "name": "audioaura-jam-relay",
+  "version": "1.0.0",
+  "description": "Lightweight WebSocket/HTTP relay for AudioAura Jam collaborative queues over cellular & Wireless Android Auto",
+  "main": "server.js",
+  "license": "GPL-3.0-only",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
