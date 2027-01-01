@@ -208,7 +208,7 @@ private fun SkeletonRows(tile: Color, line: Color, count: Int) {
 }
 
 /** The mini player's buttons' touch squares: Material allows 44 dp where 48 does not fit. */
-private val MINI_TOUCH = 44.dp
+private val MINI_TOUCH = 36.dp
 
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
@@ -386,23 +386,40 @@ fun MiniPlayer() {
                     label = "miniSong",
                 ) { m ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    val miniSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-                    val miniSxmLiveArt = miniSxmStation?.let {
+                    val miniRadioStation = com.music.spotui.radio.RadioPlayer.current()
+                    val miniRadioLiveArt = miniRadioStation?.let {
                         com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
                             com.music.spotui.radio.RadioPlayer.stableId(it),
                         )?.artUrl?.takeIf { u -> u.isNotBlank() }
                     }
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(if (glass) 8.dp else 4.dp))) {
-                        if (miniSxmStation != null && page == 1 && miniSxmLiveArt == null) {
-                            com.music.spotui.radio.ui.RadioStationCover(
-                                station = miniSxmStation,
-                                compact = true,
-                                modifier = Modifier.size(40.dp),
-                            )
+                        if (miniRadioStation != null && page == 1) {
+                            androidx.compose.animation.Crossfade(
+                                targetState = miniRadioLiveArt,
+                                animationSpec = androidx.compose.animation.core.tween(380),
+                                label = "mini_radio_cover_handoff",
+                            ) { trackArt ->
+                                if (trackArt != null) {
+                                    GlideImage(
+                                        modifier = Modifier.size(40.dp),
+                                        model = trackArt,
+                                        contentScale = ContentScale.Crop,
+                                        failure = placeholder(R.drawable.placeholder),
+                                        loading = placeholder(R.drawable.placeholder),
+                                        contentDescription = "",
+                                    )
+                                } else {
+                                    com.music.spotui.radio.ui.RadioStationCover(
+                                        station = miniRadioStation,
+                                        compact = true,
+                                        modifier = Modifier.size(40.dp),
+                                    )
+                                }
+                            }
                         } else {
                             GlideImage(
                                 modifier = Modifier.size(40.dp),
-                                model = if (miniSxmStation != null && page == 1 && miniSxmLiveArt != null) miniSxmLiveArt else m.cover,
+                                model = m.cover,
                                 contentScale = ContentScale.Crop,
                                 failure = placeholder(R.drawable.placeholder),
                                 loading = placeholder(R.drawable.placeholder),
@@ -413,7 +430,7 @@ fun MiniPlayer() {
                         if (page == 1) SongBlendCover(blend, Modifier.size(40.dp))
                     }
                     val remote = SongPlayer.activeDevice.value
-                    Column(modifier = Modifier.padding(start = 12.dp, end = 8.dp)
+                    Column(modifier = Modifier.padding(start = 10.dp, end = 4.dp)
                         .graphicsLayer { alpha = if (page == 1) blend?.wordsAlpha() ?: 1f else 1f }) {
                         if (adPlaying) {
                             Text(
@@ -430,13 +447,13 @@ fun MiniPlayer() {
                                 Text(
                                     text = m.singer,
                                     color = Color.White.copy(alpha = 0.7f),
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     lineHeight = 15.sp,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false).titleMarquee(iterations = 1),
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
                                 val miniRadio = com.music.spotui.radio.RadioPlayer.current()
                                 val miniLocal = com.music.spotui.di.LocalPlayer.current()
                                 val miniIsYtLive = miniRadio?.isYouTubeLive == true ||

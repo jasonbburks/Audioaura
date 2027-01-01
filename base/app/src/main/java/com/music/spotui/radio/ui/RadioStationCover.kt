@@ -65,10 +65,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Displays a radio station cover with automatic fallback to a deterministic context-generated
- * bitmap when the favicon is missing, invalid, fails to load, or is smaller than 64×64 px.
- * Always honors user overrides (`localImageOverride`, `paletteOverride`, `motifSeedOffset`).
+ * Displays a radio station cover resolved through [com.music.spotui.radio.RadioStationCoverResolver]:
+ * 1. User local image override (always wins immediately)
+ * 2. Tier 1: Artist-dedicated station -> Spotify / YTM artist profile photo (full-bleed)
+ * 3. Tier 2: Quality-gated favicon (`>=128` full-bleed, `64..127` inset glass, `<64` reject)
+ * 4. Tier 3: Homepage `<head>` high-res logo (`apple-touch-icon`, `og:image`, `icon >= 128`)
+ * 5. Tier 4: Wikipedia REST summary thumbnail (`>=64px`)
+ * 6. Tier 5: Genre-tinted Liquid Glass card (never blurry icons or raw `"EEJ"` initials)
  */
+@OptIn(com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi::class)
 @Composable
 fun RadioStationCover(
     station: RadioStation,
@@ -77,106 +82,97 @@ fun RadioStationCover(
 ) {
     val context = LocalContext.current
     val version = RadioCoverPrefs.overrideVersion
-    val autoGen = RadioCoverPrefs.autoGenerate
     val localOverride = remember(station.stationUuid, version) {
         RadioCoverPrefs.localImageOverride(station.stationUuid)
     }
 
-    var resolvedBitmap by remember(station.stationUuid, station.favicon, localOverride, version, compact, autoGen) {
-        mutableStateOf<Bitmap?>(null)
+    val cached = remember(station.stationUuid, station.favicon, station.homepage, version) {
+        if (!localOverride.isNullOrBlank()) null
+        else com.music.spotui.radio.RadioStationCoverResolver.getCached(context, station.stationUuid)
     }
 
-    LaunchedEffect(station.stationUuid, station.favicon, localOverride, version, compact, autoGen) {
-        val bmp = withContext(Dispatchers.IO) {
-            // 1. User local image override wins immediately.
-            if (!localOverride.isNullOrBlank()) {
+    var resolved by remember(station.stationUuid, station.favicon, station.homepage, localOverride, version) {
+        mutableStateOf(cached)
+    }
+    var overrideBitmap by remember(localOverride) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(station.stationUuid, station.favicon, station.homepage, localOverride, version) {
+        if (!localOverride.isNullOrBlank()) {
+            overrideBitmap = withContext(Dispatchers.IO) {
                 runCatching {
                     Glide.with(context).asBitmap().load(Uri.parse(localOverride)).submit().get()
-                }.getOrNull()?.let { return@withContext it }
+                }.getOrNull()
             }
-            // 2. Try station favicon (proxied through /icon?url=... and fallback to direct HTTPS for SiriusXM).
-            val candidateUrl = if (station.isSiriusXm) {
-                com.music.spotui.radio.SiriusXmProxyClient.proxiedIconUrl(station.favicon)
-            } else {
-                station.favicon.trim()
-            }
-            val directUrl = if (station.isSiriusXm) {
-                com.music.spotui.radio.SiriusXmProxyClient.sanitizeLogoUrl(
-                    com.music.spotui.radio.SiriusXmProxyClient.unwrapProxiedIconUrl(station.favicon)
-                )
-            } else {
-                ""
-            }
-
-            val urlsToTry = listOfNotNull(
-                candidateUrl.takeIf { it.isNotBlank() },
-                directUrl.takeIf { it.isNotBlank() && it != candidateUrl },
-            )
-
-            var loadedBmp: Bitmap? = null
-            for (url in urlsToTry) {
-                if (RadioCoverMetadataParser.shouldUseGeneratedCover(favicon = url, autoGenerateEnabled = true)) {
-                    continue
-                }
-                val fetchedResult = runCatching {
-                    Glide.with(context).asDrawable().load(url).submit().get()
-                }
-                fetchedResult.onFailure { err ->
-                    if (station.isSiriusXm) {
-                        android.util.Log.e("RadioStationCover", "Glide failed loading SiriusXM artwork for '${station.name}' (URL: $url): ${err.message}", err)
-                    }
-                }
-                val rawBmp = (fetchedResult.getOrNull() as? BitmapDrawable)?.bitmap
-                if (rawBmp != null &&
-                    !RadioCoverMetadataParser.shouldUseGeneratedCover(
-                        favicon = url,
-                        widthPx = rawBmp.width,
-                        heightPx = rawBmp.height,
-                        loadFailed = false,
-                        autoGenerateEnabled = autoGen,
-                    )
-                ) {
-                    loadedBmp = rawBmp
-                    break
-                }
-            }
-            if (loadedBmp != null) {
-                return@withContext loadedBmp
-            }
-            // 3. Fallback: SiriusXM uses crisp channel-number/initials monogram; others use generated cover.
-            if (station.isSiriusXm) {
-                null
-            } else if (autoGen) {
-                RadioCoverGenerator.getOrRenderFile(context, station, compact = compact)
-                RadioCoverGenerator.getOrRenderBitmap(context, station, compact = compact)
-            } else {
-                null
-            }
+            return@LaunchedEffect
         }
-        resolvedBitmap = bmp
+        overrideBitmap = null
+        if (resolved == null) {
+            resolved = com.music.spotui.radio.RadioStationCoverResolver.resolve(context, station)
+        }
     }
 
-    val bmp = resolvedBitmap
-    if (bmp != null && !bmp.isRecycled) {
-        if (station.isSiriusXm) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = modifier.background(Color(0xFF0B1120)),
-            ) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
+    val meta = remember(station.stationUuid, station.name, version) {
+        RadioCoverMetadataParser.parse(
+            station = station,
+            paletteOverrideId = RadioCoverPrefs.paletteOverride(station.stationUuid),
+            motifSeedOffset = RadioCoverPrefs.motifSeedOffset(station.stationUuid),
+        )
+    }
+
+    val localBmp = overrideBitmap
+    if (localBmp != null && !localBmp.isRecycled) {
+        Image(
+            bitmap = localBmp.asImageBitmap(),
+            contentDescription = station.name,
+            contentScale = ContentScale.Crop,
+            modifier = modifier,
+        )
+        return
+    }
+
+    val res = resolved
+    if (res != null && !res.imageUrl.isNullOrBlank()) {
+        when {
+            station.isSiriusXm -> {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = modifier.background(Color(0xFF0B1120)),
+                ) {
+                    com.bumptech.glide.integration.compose.GlideImage(
+                        model = res.imageUrl,
+                        contentDescription = station.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(if (compact) 2.dp else 6.dp),
+                    )
+                }
+            }
+            res.displayMode == com.music.spotui.radio.RadioCoverDisplayMode.INSET_GLASS -> {
+                val startColor = Color(meta.palette.startArgb)
+                val endColor = Color(meta.palette.endArgb)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = modifier
+                        .background(Brush.linearGradient(listOf(startColor.copy(alpha = 0.72f), endColor.copy(alpha = 0.90f))))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(if (compact) 6.dp else 12.dp)),
+                ) {
+                    com.bumptech.glide.integration.compose.GlideImage(
+                        model = res.imageUrl,
+                        contentDescription = station.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize(if (compact) 0.72f else 0.56f)
+                            .clip(RoundedCornerShape(if (compact) 4.dp else 8.dp)),
+                    )
+                }
+            }
+            else -> {
+                com.bumptech.glide.integration.compose.GlideImage(
+                    model = res.imageUrl,
                     contentDescription = station.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(if (compact) 2.dp else 6.dp),
+                    contentScale = ContentScale.Crop,
+                    modifier = modifier,
                 )
             }
-        } else {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = station.name,
-                contentScale = ContentScale.Crop,
-                modifier = modifier,
-            )
         }
     } else if (station.isSiriusXm) {
         SxmMonogramFallback(
@@ -186,26 +182,25 @@ fun RadioStationCover(
             modifier = modifier,
         )
     } else {
-        // Zero-frame placeholder matches station's deterministic palette so nothing flashes gray.
-        val meta = remember(station.stationUuid, station.name, version) {
-            RadioCoverMetadataParser.parse(
-                station = station,
-                paletteOverrideId = RadioCoverPrefs.paletteOverride(station.stationUuid),
-                motifSeedOffset = RadioCoverPrefs.motifSeedOffset(station.stationUuid),
-            )
-        }
+        // Tier 5: Genre-tinted Liquid Glass card with crisp radio emblem (no ugly raw initials).
         Box(
             contentAlignment = Alignment.Center,
-            modifier = modifier.background(
-                Brush.linearGradient(listOf(Color(meta.palette.startArgb), Color(meta.palette.endArgb))),
-            ),
+            modifier = modifier
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            Color(meta.palette.startArgb).copy(alpha = 0.88f),
+                            Color(meta.palette.endArgb).copy(alpha = 0.96f),
+                        ),
+                    ),
+                )
+                .border(0.75.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(if (compact) 6.dp else 12.dp)),
         ) {
-            Text(
-                text = meta.monogram,
-                color = Color.White.copy(alpha = 0.9f),
-                fontSize = if (compact) 12.sp else 28.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
+            androidx.compose.material3.Icon(
+                painter = androidx.compose.ui.res.painterResource(R.drawable.ic_radio_filled),
+                contentDescription = station.name,
+                tint = Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(if (compact) 22.dp else 44.dp),
             )
         }
     }

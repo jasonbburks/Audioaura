@@ -151,12 +151,12 @@ object RadioBrowserApi {
         countryCode: String = "",
         language: String = "",
         limit: Int = 40,
-        order: String = "votes",
+        order: String = "clickcount",
         offset: Int = 0,
     ): RadioResults = withContext(Dispatchers.IO) {
         val safeOffset = offset.coerceAtLeast(0)
         val params = buildString {
-            append("hidebroken=true&limit=${limit * 2}&order=${enc(order)}&reverse=true")
+            append("hidebroken=true&lastcheckok=1&limit=${limit * 2}&order=${enc(order)}&reverse=true")
             if (safeOffset > 0) append("&offset=$safeOffset")
             if (query.isNotBlank()) append("&name=${enc(query)}")
             if (tag.isNotBlank()) append("&tag=${enc(tag)}")
@@ -184,7 +184,7 @@ object RadioBrowserApi {
      * (cached) draw for a while, so every draw asks with another `offset` - a different address, hence a new draw.
      */
     private fun randomPath(limit: Int): String =
-        "/json/stations/search?hidebroken=true&order=random&limit=$limit&offset=${kotlin.random.Random.nextInt(0, RANDOM_OFFSET_MAX)}"
+        "/json/stations/search?hidebroken=true&lastcheckok=1&order=random&limit=$limit&offset=${kotlin.random.Random.nextInt(0, RANDOM_OFFSET_MAX)}"
 
     /**
      * A random working station of the whole directory that answers right now, or null when none does

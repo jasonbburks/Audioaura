@@ -860,22 +860,37 @@ fun PlayerScreen(navController: NavController) {
                         ) { animFrame ->
                             Box(Modifier.fillMaxSize()) {
                                 val activeAnim = animFrame == frame
-                                val activeSxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-                                val sxmLiveArt = activeSxmStation?.let {
+                                val activeRadioStation = com.music.spotui.radio.RadioPlayer.current()
+                                val liveRadioArt = activeRadioStation?.let {
                                     com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
                                         com.music.spotui.radio.RadioPlayer.stableId(it),
                                     )?.artUrl?.takeIf { u -> u.isNotBlank() }
                                 }
-                                if (activeSxmStation != null && page == 1 && sxmLiveArt == null) {
-                                    com.music.spotui.radio.ui.RadioStationCover(
-                                        station = activeSxmStation,
-                                        compact = false,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                if (activeRadioStation != null && page == 1) {
+                                    androidx.compose.animation.Crossfade(
+                                        targetState = liveRadioArt,
+                                        animationSpec = tween(420),
+                                        label = "radio_cover_handoff",
+                                    ) { trackArt ->
+                                        if (trackArt != null) {
+                                            GlideImage(
+                                                modifier = Modifier.fillMaxSize(),
+                                                model = trackArt,
+                                                contentScale = ContentScale.Crop,
+                                                contentDescription = "",
+                                            )
+                                        } else {
+                                            com.music.spotui.radio.ui.RadioStationCover(
+                                                station = activeRadioStation,
+                                                compact = false,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
                                 } else {
                                     GlideImage(
                                         modifier = Modifier.fillMaxSize(),
-                                        model = if (activeSxmStation != null && page == 1 && sxmLiveArt != null) sxmLiveArt else animFrame.second,
+                                        model = animFrame.second,
                                         contentScale = ContentScale.Crop,
                                         contentDescription = "",
                                     )
@@ -1412,21 +1427,36 @@ private fun ImmersiveStrip(
             .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val sxmStation = com.music.spotui.radio.RadioPlayer.current()?.takeIf { it.isSiriusXm }
-            val sxmLiveArt = sxmStation?.let {
+            val activeRadio = com.music.spotui.radio.RadioPlayer.current()
+            val liveRadioArt = activeRadio?.let {
                 com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(
                     com.music.spotui.radio.RadioPlayer.stableId(it),
                 )?.artUrl?.takeIf { u -> u.isNotBlank() }
             }
-            if (sxmStation != null && sxmLiveArt == null) {
-                com.music.spotui.radio.ui.RadioStationCover(
-                    station = sxmStation,
-                    compact = true,
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
-                )
+            if (activeRadio != null) {
+                androidx.compose.animation.Crossfade(
+                    targetState = liveRadioArt,
+                    animationSpec = tween(420),
+                    label = "immersive_radio_cover_handoff",
+                ) { trackArt ->
+                    if (trackArt != null) {
+                        GlideImage(
+                            model = trackArt,
+                            contentDescription = "",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                        )
+                    } else {
+                        com.music.spotui.radio.ui.RadioStationCover(
+                            station = activeRadio,
+                            compact = true,
+                            modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
+                        )
+                    }
+                }
             } else {
                 GlideImage(
-                    model = sxmLiveArt ?: coverUri,
+                    model = coverUri,
                     contentDescription = "",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(4.dp)),
@@ -2016,28 +2046,47 @@ fun PlayerFull(
             .padding(start = 12.dp, end = 12.dp, top = if (compact) 8.dp else 18.dp, bottom = if (compact) 4.dp else 18.dp)
             .height(64.dp)
     ) {
+        val shufflePlusEnabled by com.music.spotui.di.ShufflePlusPref.state.collectAsState()
         Icon(
             modifier = Modifier
                 .size(com.music.spotui.ui.components.MinTouch)
                 .graphicsLayer { alpha = if (radioActive) 0.25f else 1f }
-                .then(if (radioActive) Modifier else Modifier.pressable {
-                    // As in Spotify: off → shuffle → smart shuffle (playlists, Liked Songs) → off.
-                    val ctx = SongPlayer.nowPlaying.value.contextUri
-                    when {
-                        smartOn -> { SmartShuffle.on.value = null; playerViewModel.updateShuffleState(false) }
-                        shuffle && SmartShuffle.canPlay(ctx) -> {
-                            SmartShuffle.on.value = ctx
-                            android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
-                            smartScope.launch {
-                                if (!SmartShuffle.startFor(ctx)) {
-                                    SmartShuffle.on.value = null
-                                    android.widget.Toast.makeText(context, context.getString(R.string.page_load_failed), android.widget.Toast.LENGTH_SHORT).show()
+                .then(
+                    if (radioActive) Modifier
+                    else Modifier
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                // As in Spotify: off → shuffle → smart shuffle (playlists, Liked Songs) → off.
+                                val ctx = SongPlayer.nowPlaying.value.contextUri
+                                when {
+                                    smartOn -> { SmartShuffle.on.value = null; playerViewModel.updateShuffleState(false) }
+                                    shuffle && SmartShuffle.canPlay(ctx) -> {
+                                        SmartShuffle.on.value = ctx
+                                        android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
+                                        smartScope.launch {
+                                            if (!SmartShuffle.startFor(ctx)) {
+                                                SmartShuffle.on.value = null
+                                                android.widget.Toast.makeText(context, context.getString(R.string.page_load_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    }
+                                    else -> playerViewModel.updateShuffleState(!shuffle)
                                 }
-                            }
-                        }
-                        else -> playerViewModel.updateShuffleState(!shuffle)
-                    }
-                })
+                            },
+                            onLongClick = if (shufflePlusEnabled) {
+                                {
+                                    val appCtx = context.applicationContext
+                                    smartScope.launch {
+                                        val ok = com.music.spotui.di.ShufflePlusEngine.startForCurrentQueue(appCtx)
+                                        if (!ok) {
+                                            android.widget.Toast.makeText(appCtx, R.string.page_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            } else null,
+                        ),
+                )
                 .wrapContentSize()
                 .size(28.dp)
                 .drawWithContent {

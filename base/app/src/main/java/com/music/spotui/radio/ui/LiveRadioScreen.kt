@@ -1093,6 +1093,8 @@ private fun StationOverflowDropdown(
 ) {
     val context = LocalContext.current
     val fav = RadioFavoritesStore.favorites.containsKey(station.stationUuid)
+    val pinSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
+    val pinned = pinSettings.pinnedShortcuts.any { it.id == station.stationUuid }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         DropdownMenuItem(
             text = { Text(stringResource(if (fav) R.string.live_radio_unfavorite else R.string.live_radio_favorite)) },
@@ -1101,6 +1103,30 @@ private fun StationOverflowDropdown(
                 RadioFavoritesStore.toggle(station)
             },
         )
+        if (pinSettings.enabled) {
+            DropdownMenuItem(
+                text = { Text(if (pinned) "Unpin from Home" else "Pin to Home") },
+                onClick = {
+                    onDismiss()
+                    val nowPinned = com.music.spotui.data.preferences.HomePinShortcutsPref.togglePin(
+                        context,
+                        com.music.spotui.data.preferences.PinnedShortcut(
+                            id = station.stationUuid,
+                            type = com.music.spotui.data.preferences.PinnedShortcutType.RADIO_STATION,
+                            title = station.name,
+                            subtitle = station.channelName.ifBlank { "Live Radio" },
+                            artworkUrl = station.favicon,
+                            uriOrRoute = station.streamUrl.ifBlank { station.stationUuid },
+                        ),
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        if (nowPinned) "Pinned to Home" else "Unpinned from Home",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+        }
         DropdownMenuItem(
             text = { Text(stringResource(R.string.aa_radio_cover_customize)) },
             onClick = {

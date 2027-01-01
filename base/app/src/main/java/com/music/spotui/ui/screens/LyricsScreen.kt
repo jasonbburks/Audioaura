@@ -69,6 +69,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.collectAsState
@@ -700,11 +701,14 @@ fun LyricsScreen(
                 val amStyle = com.music.spotui.data.preferences.LyricsAnimationPref.style == com.music.spotui.data.preferences.LyricsAnimationPref.Style.APPLE_MUSIC
                 val amClock = remember(l) { mutableLongStateOf((position() + LINE_LEAD_MS).coerceAtLeast(0L)) }
                 val playing = SongPlayer.isPlaying()
-                LaunchedEffect(amStyle, playing, l) {
+                val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+                LaunchedEffect(amStyle, playing, l, lifecycle) {
                     amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L)
                     if (!amStyle || !playing) return@LaunchedEffect
-                    while (true) {
-                        withFrameMillis { amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L) }
+                    lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                        while (true) {
+                            withFrameMillis { amClock.longValue = (position() + LINE_LEAD_MS).coerceAtLeast(0L) }
+                        }
                     }
                 }
                 // Pause auto-recentering on manual scroll and surface a compact "Resume sync" pill.

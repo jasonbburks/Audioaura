@@ -44,7 +44,13 @@ internal fun track(d: JsonElement?, uid: String? = null): Track? {
         durationMs = d.long("duration.totalMilliseconds") ?: d.long("trackDuration.totalMilliseconds") ?: 0,
         artists = artistRefs(d.obj("artists")).ifEmpty { artistRefs(d.obj("firstArtist")) + artistRefs(d.obj("otherArtists")) },
         album = album?.let { a ->
-            AlbumRef(a.str("uri") ?: "", a.str("name") ?: "", images(a.list("coverArt.sources")))
+            AlbumRef(
+                uri = a.str("uri") ?: "",
+                name = a.str("name") ?: "",
+                images = images(a.list("coverArt.sources")),
+                type = a.str("albumType") ?: a.str("type"),
+                releaseDate = a.str("date.isoString") ?: a.str("releaseDate.isoString") ?: a.long("date.year")?.toString(),
+            )
         },
         explicit = d.str("contentRating.label") == "EXPLICIT",
         playable = d.bool("playability.playable") ?: true,

@@ -461,19 +461,27 @@ object CastPlayback {
         try { c.send(to, namespace, json) } catch (e: Throwable) { log("send failed: ${e.javaClass.simpleName}") }
     }
 
-    /** Keeps the Wi-Fi and the CPU awake while the device fetches from the phone. */
+    /** Keeps Wi-Fi and CPU awake while a Cast device fetches from the phone (bounded timeout + safe release). */
     private fun hold(on: Boolean) {
-        runCatching {
+        try {
             if (on) {
                 val wifiMode = android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY
                 if (wifiLock == null) wifiLock = (Graph.app.applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
-                    .createWifiLock(wifiMode, "myspoti:cast").apply { setReferenceCounted(false) }
+                    .createWifiLock(wifiMode, "Audioaura:cast").apply { setReferenceCounted(false) }
                 if (wakeLock == null) wakeLock = (Graph.app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
-                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "myspoti:cast").apply { setReferenceCounted(false) }
-                wifiLock?.acquire(); wakeLock?.acquire(6 * 60 * 60 * 1000L)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Audioaura:cast").apply { setReferenceCounted(false) }
+                wifiLock?.takeIf { !it.isHeld }?.acquire()
+                wakeLock?.acquire(2 * 60 * 60 * 1000L)
             } else {
-                wifiLock?.takeIf { it.isHeld }?.release(); wakeLock?.takeIf { it.isHeld }?.release()
+                try {
+                    wifiLock?.takeIf { it.isHeld }?.release()
+                } finally {
+                    wakeLock?.takeIf { it.isHeld }?.release()
+                }
             }
+        } catch (_: Throwable) {
+            runCatching { wifiLock?.takeIf { it.isHeld }?.release() }
+            runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         }
     }
 

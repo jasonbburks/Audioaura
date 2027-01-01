@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -15,7 +14,9 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -65,7 +66,7 @@ fun NowPlayingBackdrop(
     fallbackContent: (@Composable BoxScope.() -> Unit)? = null,
     videoLayer: (@Composable BoxScope.() -> Unit)? = null,
 ) {
-    val energy by EnergySettings.state.collectAsState()
+    val energy by EnergySettings.state.collectAsStateWithLifecycle()
     val lowPower = energy.policy.lowPower
     val resolvedCover = resolveActiveArtworkUri(coverUri)
     val showArtwork = VideoBackdropPolicy.shouldShowArtworkBackdrop(
@@ -80,10 +81,11 @@ fun NowPlayingBackdrop(
     val useBlur = blurDp > 0.dp && !lowPower && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val targetPx = if (useBlur) 256 else 720
 
-    Box(modifier = modifier.fillMaxSize().graphicsLayer()) {
+    Box(modifier = modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
         if (showArtwork) {
-            val imageMod = remember(useBlur, blurDp) {
-                if (useBlur) Modifier.fillMaxSize().blur(blurDp) else Modifier.fillMaxSize()
+            val imageMod = remember(resolvedCover, useBlur, blurDp) {
+                if (useBlur) Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.blur(blurDp)
+                else Modifier.fillMaxSize()
             }
             Crossfade(
                 targetState = resolvedCover,

@@ -27,15 +27,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -192,10 +196,50 @@ fun AlbumOptionsSheet(albumUri: String, name: String, known: com.music.spotui.da
     var adding by remember { mutableStateOf(false) }
     if (adding) { AddCollectionToPlaylistSheet(albumUri, name, onDismiss); return }
     val linkContext = LocalContext.current
+    val pinSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
+    val shufflePlusEnabled by com.music.spotui.di.ShufflePlusPref.state.collectAsState()
     com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(name, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 8.dp))
+            if (shufflePlusEnabled && com.music.spotui.di.ShufflePlusEngine.canShuffleContext(albumUri)) {
+                val shuffleLabel = if (albumUri.contains(":collection")) "Shuffle+ Liked Songs" else "Shuffle+ this album"
+                OptionRow(Icons.Outlined.Shuffle, shuffleLabel) {
+                    val appCtx = linkContext.applicationContext
+                    onDismiss()
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
+                        val ok = com.music.spotui.di.ShufflePlusEngine.startForContext(appCtx, albumUri, known)
+                        if (!ok) {
+                            android.widget.Toast.makeText(appCtx, R.string.page_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            if (pinSettings.enabled) {
+                val isLiked = albumUri.contains(":collection")
+                val pinId = if (isLiked) com.music.spotui.data.api.Api.LIKED_SONGS_ID else albumUri.substringAfterLast(':').ifBlank { albumUri }
+                val pinType = if (isLiked) com.music.spotui.data.preferences.PinnedShortcutType.LIKED_SONGS else com.music.spotui.data.preferences.PinnedShortcutType.ALBUM
+                val pinned = pinSettings.pinnedShortcuts.any { it.id == pinId }
+                OptionRow(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin from Home" else "Pin to Home") {
+                    val nowPinned = com.music.spotui.data.preferences.HomePinShortcutsPref.togglePin(
+                        linkContext,
+                        com.music.spotui.data.preferences.PinnedShortcut(
+                            id = pinId,
+                            type = pinType,
+                            title = name,
+                            subtitle = known?.ownerName.orEmpty(),
+                            artworkUrl = known?.coverUri.orEmpty(),
+                            uriOrRoute = albumUri,
+                        ),
+                    )
+                    android.widget.Toast.makeText(
+                        linkContext,
+                        if (nowPinned) "Pinned to Home" else "Unpinned from Home",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    onDismiss()
+                }
+            }
             QueueListRows(albumUri, known, onDismiss)
             // Liked Songs has no playlist to copy from: only the albums.
             if (albumUri.startsWith("spotify:album:")) OptionRow(Icons.Outlined.AddCircleOutline, stringResource(R.string.context_menu_add_to_playlist)) { adding = true }

@@ -147,11 +147,51 @@ object LocalPlayer {
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(12_000)
             .setAllowCrossProtocolRedirects(true)
+        val radioHttpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) AudioAura/1.0")
+            .setDefaultRequestProperties(mapOf("Icy-MetaData" to "1"))
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
+            .setAllowCrossProtocolRedirects(true)
         val plainHttpFactory = androidx.media3.datasource.ResolvingDataSource.Factory(baseHttpFactory) { spec ->
             val headers = com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString())
             if (headers.isEmpty()) spec
             else spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
         }
+        val radioResolvingFactory = androidx.media3.datasource.ResolvingDataSource.Factory(radioHttpFactory) { spec ->
+            val headers = com.music.spotui.video.MusicVideoController.streamHeaders(spec.uri.toString())
+            if (headers.isEmpty()) spec
+            else spec.buildUpon().setHttpRequestHeaders(spec.httpRequestHeaders + headers).build()
+        }
+        val radioStatsFactory = androidx.media3.datasource.DataSource.Factory {
+            val delegate = radioResolvingFactory.createDataSource()
+            object : androidx.media3.datasource.DataSource by delegate {
+                private var openedUri: android.net.Uri? = null
+                override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+                    val len = delegate.open(dataSpec)
+                    openedUri = dataSpec.uri
+                    com.music.spotui.radio.RadioStreamInfo.opened(dataSpec.uri, delegate.uri, delegate.responseHeaders)
+                    return len
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val n = delegate.read(buffer, offset, length)
+                    openedUri?.let { com.music.spotui.radio.RadioStreamInfo.read(it, n) }
+                    return n
+                }
+                override fun close() {
+                    openedUri = null
+                    delegate.close()
+                }
+            }
+        }
+        val radioProgressiveFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+            radioStatsFactory,
+            androidx.media3.extractor.DefaultExtractorsFactory(),
+        ).setLoadErrorHandlingPolicy(NoAudioNotRetried)
+        val radioHlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(radioStatsFactory)
+            .setPlaylistParserFactory(sxmPlaylistParserFactory())
+            .setAllowChunklessPreparation(true)
+            .setLoadErrorHandlingPolicy(NoAudioNotRetried)
         val hlsFactory = androidx.media3.exoplayer.hls.HlsMediaSource.Factory(plainHttpFactory)
             .setPlaylistParserFactory(sxmPlaylistParserFactory())
             .setAllowChunklessPreparation(true)
@@ -163,6 +203,8 @@ object LocalPlayer {
                 drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider,
             ) = apply {
                 defaultFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                radioProgressiveFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
+                radioHlsFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
                 hlsFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
                 dashFactory.setDrmSessionManagerProvider(drmSessionManagerProvider)
             }
@@ -171,6 +213,8 @@ object LocalPlayer {
                 loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy,
             ) = apply {
                 defaultFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                radioProgressiveFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                radioHlsFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 hlsFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 dashFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
             }
@@ -181,12 +225,15 @@ object LocalPlayer {
                 val uri = mediaItem.localConfiguration?.uri
                 val mime = mediaItem.localConfiguration?.mimeType
                 val isHttp = uri?.scheme.equals("http", ignoreCase = true) || uri?.scheme.equals("https", ignoreCase = true)
+                val isRadioItem = isHttp && tracks.any { it.isRadio && it.uri == uri }
                 val isHls = isHttp && (
                     mime == androidx.media3.common.MimeTypes.APPLICATION_M3U8 ||
                         com.music.spotui.radio.RadioBrowserApi.looksHls(uri.toString())
                     )
                 val isDash = isHttp && mime == androidx.media3.common.MimeTypes.APPLICATION_MPD
                 return when {
+                    isRadioItem && isHls -> radioHlsFactory.createMediaSource(mediaItem)
+                    isRadioItem && !isDash -> radioProgressiveFactory.createMediaSource(mediaItem)
                     isHls -> hlsFactory.createMediaSource(mediaItem)
                     isDash -> dashFactory.createMediaSource(mediaItem)
                     else -> defaultFactory.createMediaSource(mediaItem)
@@ -342,9 +389,10 @@ object LocalPlayer {
         val mode = if (on) androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
             else androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
         if (p.trackSelectionParameters.audioOffloadPreferences.audioOffloadMode == mode) return
+        val gapless = com.music.spotui.data.preferences.GaplessPref.on
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setAudioOffloadPreferences(androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences.Builder()
-                .setAudioOffloadMode(mode).setIsGaplessSupportRequired(true).build())
+                .setAudioOffloadMode(mode).setIsGaplessSupportRequired(gapless).build())
             .build()
         log("audio offload ${if (on) "allowed" else "off"}")
     }
@@ -460,6 +508,13 @@ object LocalPlayer {
             if (mix == null && p.playbackParameters.speed != rate()) tune(p)
             refreshSnapshots(p)
             publish()
+        }
+        override fun onMetadata(metadata: androidx.media3.common.Metadata) {
+            if (exo !== p) return
+            val cur = current() ?: return
+            if (cur.isRadio) {
+                com.music.spotui.radio.RadioPlayer.onStreamMetadata(metadata)
+            }
         }
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             if (exo !== p || !com.music.spotui.automix.AutoMix.on || !com.music.spotui.automix.AutoMix.djEq) return
@@ -609,7 +664,12 @@ object LocalPlayer {
             refreshSnapshots(p)
             log("isPlaying $isPlaying at ${p.currentPosition} ms")
             if (isPlaying) errors.played()
-            if (isPlaying) tick.run()
+            if (isPlaying) {
+                tick.run()
+            } else {
+                // Zero active ticker loops or wake locks while playback is paused.
+                cancelDualDeckTimers()
+            }
             handler.removeCallbacks(audiobookTick)
             if (isPlaying && listUri.startsWith(com.music.spotui.data.local.LocalAudiobookProgress.CONTEXT_PREFIX)) {
                 handler.postDelayed(audiobookTick, AUDIOBOOK_SAVE_MS)
@@ -978,6 +1038,8 @@ object LocalPlayer {
         endFade()
         val p = player()
         p.shuffleModeEnabled = false
+        // Disable video track decoding on live radio streams (H.264 radio / audio-only default).
+        setVideoTrackDisabled(isStation && !com.music.spotui.radio.RadioPlayer.videoModeEnabled.value)
         // A new session takes the repeat the player shows (changed on a Spotify song meanwhile).
         replaying = null
         repeat = SongPlayer.repeatMode.value
@@ -1252,15 +1314,24 @@ object LocalPlayer {
             (a != null && com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = a.uri.toString(), speechFlag = a.speech)) ||
             (b != null && com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = b.uri.toString(), speechFlag = b.speech))
 
-    /** Pure helper: crossfade strictly bypasses podcasts, audiobooks, and live radio. */
-    internal fun shouldBypassCrossfade(track: LocalTrack?): Boolean = track != null && (
-        track.isRadio ||
-            track.isAudiobook ||
-            track.speech ||
-            com.music.spotui.data.local.SpokenWordClassifier.isRadio(uri = track.uri.toString(), isRadioFlag = track.isRadio) ||
-            com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = track.uri.toString(), isAudiobookFlag = track.isAudiobook) ||
-            com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = track.uri.toString(), speechFlag = track.speech)
+    /** Pure helper: crossfade strictly bypasses podcasts, audiobooks, Live Radio, and SiriusXM. */
+    internal fun shouldBypassCrossfade(track: LocalTrack?): Boolean {
+        if (track == null) return false
+        val uri = track.uri.toString()
+        val isRadio = track.isRadio ||
+            com.music.spotui.data.local.SpokenWordClassifier.isRadio(uri = uri, isRadioFlag = track.isRadio)
+        val isSxm = isSiriusXmLiveTrack(track)
+        val isBook = track.isAudiobook ||
+            com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = uri, isAudiobookFlag = track.isAudiobook)
+        val isPod = track.speech ||
+            com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = uri, speechFlag = track.speech)
+        return CrossfadeBypass.shouldBypass(
+            isPodcast = isPod,
+            isAudiobook = isBook,
+            isLiveRadio = isRadio,
+            isSiriusXm = isSxm,
         )
+    }
 
     /** The plan for this pair: the analysed one, else (once the end is near) a fade on the songs' lengths. */
     private fun planFor(p: ExoPlayer, next: Int, nextId: String): app.myspoti.automix.MixPlan? {
@@ -2028,40 +2099,76 @@ object LocalPlayer {
         return ((0.3f + 0.7f * loud) * (if (down) 1f else 0.7f) * env).toFloat()
     }
 
-    // ── Crossfade (real overlap: every song of this player is a local-player one) ──
-    // Near the end of a song, a second player takes over its last seconds (fading out) while the
-    // main player moves on to the next item at once (fading in). The main player thus sees an
-    // ordinary track change: session, notification, queue and play counting are untouched.
+    // ── Smart Crossfade (Dual-Deck Media3 Mixer with 10s standby pre-buffer & atomic swap) ──
+    // Modeled on LastWave-Native's dual-deck handoff: Deck A (active) and Deck B (standby).
+    // The standby deck silently pre-buffers the next queue item ~10s before the crossfade window.
+    // A coroutine ticker runs ONLY during the active blend (equal-power cos/sin curves) and
+    // swaps deck roles atomically at completion so MediaSession, lock screen, and Android Auto
+    // stay synced with zero duplicate notifications or audio dropouts.
+    private var dualDeckState = DualDeckState()
     private var outgoing: ExoPlayer? = null
+    private var standbyDeck: ExoPlayer? = null
+    private var standbyListener: Player.Listener? = null
+    private var standbyMediaKey: String? = null
+    private var standbyTrackIndex: Int = -1
+    private var standbyReady: Boolean = false
+    private var standbyPreparing: Boolean = false
     private var fadeMs = 0L
+    private var blendStartElapsedMs = 0L
+    private var blendProgressValue = 1f
+    private var activeLoudnessGain = 1f
+    private var standbyLoudnessGain = 1f
+    private val mixerScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
+    )
+    private var watchJob: kotlinx.coroutines.Job? = null
+    private var blendJob: kotlinx.coroutines.Job? = null
     private var startingFade = false
-    private var preparingFade = false
-    /** The item index whose end must not fade (the user sought into its tail, or the fade failed). */
+    /** The item index whose end must not fade (manual seek into tail, error, or bypass). */
     private var noFadeFor = -1
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun cancelDualDeckTimers() {
+        watchJob?.cancel()
+        watchJob = null
+        blendJob?.cancel()
+        blendJob = null
+        handler.removeCallbacks(tick)
+    }
+
+    private fun releaseStandbyDeck() {
+        val deck = standbyDeck
+        val lst = standbyListener
+        standbyDeck = null
+        standbyListener = null
+        standbyMediaKey = null
+        standbyTrackIndex = -1
+        standbyReady = false
+        standbyPreparing = false
+        if (deck != null) {
+            if (lst != null) deck.removeListener(lst)
+            runCatching { deck.stop(); deck.release() }
+        }
+        if (!dualDeckState.isBlending) {
+            dualDeckState = dualDeckState.reset()
+        }
+    }
 
     private val tick: Runnable = object : Runnable {
         override fun run() {
             handler.removeCallbacks(this)
             val p = exo ?: return
-            if (outgoing != null && mix == null) {
-                val t = CrossfadeRamp.progress(p.currentPosition, fadeMs)
-                p.volume = CrossfadeRamp.incomingGain(t)
-                outgoing?.volume = CrossfadeRamp.outgoingGain(t)
-                if (t >= 1f) endFade() else handler.postDelayed(this, 40)
-                return
-            }
+            if (blendJob != null || outgoing != null) return
             if (mix != null || (com.music.spotui.automix.AutoMix.on && !CastPlayback.active)) {
                 if (mixTick(p)) handler.postDelayed(this, mixTickDelay(p))
                 return
             }
-            if (!p.isPlaying) return
-            val length = p.duration.takeIf { it > 0 } ?: 0L
-            if (!preparingFade && p.currentMediaItemIndex != noFadeFor && canFade(p) &&
-                CrossfadeRamp.shouldStart(CrossfadePref.seconds, length, p.currentPosition)) beginFade(p)
-            // No crossfade: nothing to look for until a setting, a play or a seek asks again.
-            CrossfadeRamp.nextLookMs(CrossfadePref.seconds, length, p.currentPosition, p.playbackParameters.speed)
-                ?.let { handler.postDelayed(this, it) }
+            if (!p.isPlaying || !canFade(p)) {
+                cancelDualDeckTimers()
+                releaseStandbyDeck()
+                return
+            }
+            scheduleDualDeckWatch(p)
         }
     }
 
@@ -2069,94 +2176,221 @@ object LocalPlayer {
         val next = p.nextMediaItemIndex
         val curTrack = tracks.getOrNull(p.currentMediaItemIndex)
         val nextTrack = tracks.getOrNull(next)
-        return CrossfadePref.seconds > 0 && !LocalRepeat.loopsSong(repeat, p.mediaItemCount) && next != C.INDEX_UNSET &&
-            p.currentMediaItem != null && p.playWhenReady && !CastPlayback.active &&
-            !shouldBypassCrossfade(curTrack) && !shouldBypassCrossfade(nextTrack)
+        val repeatOne = LocalRepeat.loopsSong(repeat, p.mediaItemCount)
+        return CrossfadePref.seconds > 0 &&
+            next != C.INDEX_UNSET &&
+            next in tracks.indices &&
+            p.currentMediaItem != null &&
+            p.playWhenReady &&
+            !CastPlayback.active &&
+            !CrossfadeBypass.shouldBypass(repeatOne = repeatOne) &&
+            !shouldBypassCrossfade(curTrack) &&
+            !shouldBypassCrossfade(nextTrack)
     }
 
-    /** How long a crossfade's copy of the song may take to be ready, on Wi-Fi and on a metered network. */
-    private const val FADE_READY_MS = 1_500L
-    private const val FADE_READY_METERED_MS = 4_000L
-
-    private fun beginFade(p: ExoPlayer) {
-        val item = p.currentMediaItem ?: return
-        val index = p.currentMediaItemIndex
-        val remaining = (p.duration - p.currentPosition).coerceAtLeast(0)
-        val fade = minOf(CrossfadeRamp.fadeMs(CrossfadePref.seconds, p.duration), remaining)
-        if (fade < 500) return
-        preparingFade = true
-        val out = build(false)
-        out.volume = 1f
-        // The copy starts a little ahead of the main player: it is heard once it is ready.
-        out.setMediaItem(item, p.currentPosition + 300)
-        out.addListener(object : Player.Listener {
-            private var aligned = false
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state != Player.STATE_READY || exo == null) return
-                val main = exo ?: return
-                // Ready later than its lead (an extension's stream opened at an offset can take a
-                // second): started there, the copy would play again what was just heard. Moved
-                // once to where the main player is, inside what it has loaded, then started.
-                if (!aligned && main.currentMediaItemIndex == index && main.currentPosition + 50 > out.currentPosition) {
-                    aligned = true
-                    out.seekTo(main.currentPosition + 100)
-                    return
+    /** Schedules a single coroutine wakeup (zero polling while paused or when Crossfade is off). */
+    private fun scheduleDualDeckWatch(p: ExoPlayer) {
+        watchJob?.cancel()
+        if (!p.isPlaying || !canFade(p) || blendJob != null) {
+            watchJob = null
+            return
+        }
+        watchJob = mixerScope.launch {
+            while (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) {
+                val active = exo ?: break
+                if (active !== p || !active.isPlaying || !canFade(active) || blendJob != null) break
+                val idx = active.currentMediaItemIndex
+                val length = active.duration.takeIf { it > 0 } ?: 0L
+                val pos = active.currentPosition.coerceAtLeast(0L)
+                val fadeSec = CrossfadePref.seconds
+                if (idx != noFadeFor && length > 0L) {
+                    val nextIdx = active.nextMediaItemIndex
+                    if (CrossfadeRamp.shouldPrebuffer(fadeSec, length, pos)) {
+                        prebufferStandby(active, nextIdx)
+                    }
+                    if (CrossfadeRamp.shouldStart(fadeSec, length, pos)) {
+                        val sb = standbyDeck
+                        if (sb != null && standbyReady && standbyTrackIndex == nextIdx) {
+                            val remaining = (length - pos).coerceAtLeast(0L)
+                            val blendLen = minOf(CrossfadeRamp.fadeMs(fadeSec, length), remaining)
+                            if (blendLen >= CrossfadeRamp.MIN_FADE_MS) {
+                                startDualDeckBlend(active, sb, nextIdx, blendLen)
+                                break
+                            }
+                        } else if (!standbyPreparing) {
+                            // Standby not available in time: fall back cleanly to gapless handoff.
+                            noFadeFor = idx
+                            break
+                        }
+                    }
                 }
-                out.removeListener(this)
-                preparingFade = false
-                if (!active.value || main.currentMediaItemIndex != index || !main.playWhenReady || !canFade(main)) return out.release()
-                // What is left of the song now, not when the copy was asked for: a longer fade would
-                // run past the copy's end, the next song not yet at full volume.
-                val length = minOf(fade, (main.duration - main.currentPosition).coerceAtLeast(0))
-                if (length < 500) { noFadeFor = index; return out.release() }
-                outgoing = out; fadeMs = length
-                out.play()
-                startingFade = true
-                main.volume = 0f
-                main.seekToNextMediaItem()
-                startingFade = false
-                // After the switch, synchronously: the screens' state still shows the song fading out.
-                SongPlayer.onLocalFade(true)
-                log("crossfade $length ms")
-                tick.run()
+                val delayMs = CrossfadeRamp.nextLookMs(fadeSec, length, pos, active.playbackParameters.speed)
+                    ?: break
+                kotlinx.coroutines.delay(delayMs)
+            }
+            watchJob = null
+        }
+    }
+
+    /** Pre-buffers the next queue item on the standby deck ~10s before the blend window. */
+    private fun prebufferStandby(active: ExoPlayer, nextIndex: Int) {
+        val nextTrack = tracks.getOrNull(nextIndex) ?: return
+        val key = "${nextIndex}|${nextTrack.uri}"
+        if (standbyMediaKey == key && (standbyReady || standbyPreparing)) return
+        releaseStandbyDeck()
+        standbyMediaKey = key
+        standbyTrackIndex = nextIndex
+        standbyPreparing = true
+        standbyReady = false
+        standbyLoudnessGain = CrossfadeRamp.loudnessGain(null)
+        dualDeckState = dualDeckState.beginPrebuffer(key)
+
+        val sb = build(main = false)
+        sb.volume = 0f
+        sb.repeatMode = Player.REPEAT_MODE_OFF
+        sb.setMediaItem(item(nextTrack), 0L)
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (standbyDeck !== sb || standbyMediaKey != key) return
+                if (state == Player.STATE_READY) {
+                    standbyPreparing = false
+                    standbyReady = true
+                    dualDeckState = dualDeckState.markStandbyReady(key)
+                    log("dual-deck: standby (${dualDeckState.standbyRole}) ready for '${nextTrack.title}'")
+                }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // Could not start the copy: this song ends as usual.
-                preparingFade = false; noFadeFor = index; out.release()
+                if (standbyDeck !== sb || standbyMediaKey != key) return
+                log("dual-deck: standby pre-buffer failed (${error.errorCodeName}); falling back to gapless")
+                releaseStandbyDeck()
+                noFadeFor = active.currentMediaItemIndex
             }
-        })
-        out.prepare()
-        // Not ready in time: no fade for this song. The copy is a second connection to the song's
-        // stream, seeked: on mobile data it can take longer than 1.5 s, and the fade was then never
-        // heard there ("crossfade only works on Wi-Fi", B12). Longer on a metered network (the fade
-        // starts later and is shorter, see its length above), and said in the log.
-        val ready = if (com.music.spotui.data.DataSaver.metered) FADE_READY_METERED_MS else FADE_READY_MS
-        handler.postDelayed({
-            if (preparingFade && outgoing == null) {
-                log("crossfade: the song's second stream not ready in $ready ms, no fade")
-                preparingFade = false; noFadeFor = index; out.release()
-            }
-        }, ready)
+        }
+        standbyListener = listener
+        standbyDeck = sb
+        sb.addListener(listener)
+        sb.prepare()
     }
 
-    /** Ends a fade (done, or interrupted by a skip/seek/stop): the copy goes, the main player is at full volume. */
+    /** Starts the equal-power coroutine crossfade ticker ONLY for the active overlap window. */
+    private fun startDualDeckBlend(active: ExoPlayer, incoming: ExoPlayer, targetIndex: Int, lengthMs: Long) {
+        watchJob?.cancel()
+        watchJob = null
+        standbyListener?.let { incoming.removeListener(it) }
+        standbyListener = null
+        fadeMs = lengthMs
+        blendStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+        blendProgressValue = 0f
+        activeLoudnessGain = CrossfadeRamp.loudnessGain(null)
+        dualDeckState = dualDeckState.startBlend()
+        outgoing = active
+        incoming.volume = 0f
+        incoming.play()
+        SongPlayer.onLocalFade(true)
+        log("dual-deck: equal-power blend ${lengthMs} ms (${dualDeckState.activeRole} -> ${dualDeckState.standbyRole})")
+
+        blendJob?.cancel()
+        blendJob = mixerScope.launch {
+            while (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) {
+                if (exo !== active || standbyDeck !== incoming) break
+                if (!active.playWhenReady) {
+                    // Paused mid-blend: cancel ticker so zero loops remain active.
+                    incoming.pause()
+                    break
+                }
+                val elapsed = (android.os.SystemClock.elapsedRealtime() - blendStartElapsedMs).coerceAtLeast(0L)
+                val pos = incoming.currentPosition.coerceAtLeast(elapsed)
+                val t = CrossfadeRamp.progress(pos, fadeMs)
+                blendProgressValue = t
+                dualDeckState = dualDeckState.updateProgress(t)
+                active.volume = CrossfadeRamp.outgoingGain(t) * activeLoudnessGain
+                incoming.volume = CrossfadeRamp.incomingGain(t) * standbyLoudnessGain
+                if (t >= 1f || active.playbackState == Player.STATE_ENDED || active.playbackState == Player.STATE_IDLE) {
+                    completeAtomicDeckSwap(active, incoming, targetIndex)
+                    break
+                }
+                kotlinx.coroutines.delay(CrossfadeRamp.BLEND_TICK_MS)
+            }
+            blendJob = null
+        }
+    }
+
+    /** Atomically swaps active/standby deck roles while preserving the full queue & MediaSession sync. */
+    private fun completeAtomicDeckSwap(oldActive: ExoPlayer, newActive: ExoPlayer, targetIndex: Int) {
+        if (exo !== oldActive || standbyDeck !== newActive) return
+        startingFade = true
+        try {
+            // 1. Hand off audio focus & noisy-audio pause cleanly (release old first to avoid focus dip).
+            oldActive.setAudioAttributes(audioAttributes, false)
+            oldActive.setHandleAudioBecomingNoisy(false)
+            newActive.setAudioAttributes(audioAttributes, managesAudioFocus)
+            newActive.setHandleAudioBecomingNoisy(true)
+
+            // 2. Detach old listener, attach main listener to the new active deck.
+            mainListener?.let { oldActive.removeListener(it) }
+            mainListener = listenerFor(newActive).also(newActive::addListener)
+
+            // 3. Re-populate surrounding queue items on newActive without disturbing the playing track.
+            if (targetIndex in tracks.indices) {
+                val before = if (targetIndex > 0) tracks.subList(0, targetIndex).map(::item) else emptyList()
+                val after = if (targetIndex + 1 < tracks.size) tracks.subList(targetIndex + 1, tracks.size).map(::item) else emptyList()
+                if (before.isNotEmpty()) newActive.addMediaItems(0, before)
+                if (after.isNotEmpty()) newActive.addMediaItems(after)
+            }
+
+            // 4. Atomic role flip.
+            exo = newActive
+            outgoing = null
+            standbyDeck = null
+            standbyMediaKey = null
+            standbyTrackIndex = -1
+            standbyReady = false
+            standbyPreparing = false
+            blendProgressValue = 1f
+            activeLoudnessGain = standbyLoudnessGain
+            newActive.volume = standbyLoudnessGain
+            dualDeckState = dualDeckState.completeSwap()
+            applyRepeat(newActive)
+            tune(newActive)
+
+            // 5. Release old outgoing deck cleanly.
+            runCatching { oldActive.stop(); oldActive.release() }
+        } finally {
+            startingFade = false
+        }
+        SongPlayer.onLocalFade(false)
+        prefetchNext(newActive)
+        continueIfLast(newActive)
+        publish()
+        if (newActive.isPlaying && canFade(newActive)) scheduleDualDeckWatch(newActive)
+        log("dual-deck: atomic swap complete (active=${dualDeckState.activeRole})")
+    }
+
+    /** Ends a fade or pre-buffer (manual skip, seek, stop): zero timers/standby decks left alive. */
     private fun endFade() {
-        handler.removeCallbacks(tick)
-        outgoing?.let { it.stop(); it.release() }
-        if (outgoing != null) SongPlayer.onLocalFade(false)
+        cancelDualDeckTimers()
+        val out = outgoing
+        val sb = standbyDeck
+        if (out != null && exo !== out) {
+            runCatching { out.stop(); out.release() }
+        }
+        if (out != null) SongPlayer.onLocalFade(false)
         outgoing = null
+        blendProgressValue = 1f
+        if (sb != null) releaseStandbyDeck() else dualDeckState = dualDeckState.reset()
         endMix()
-        exo?.let { it.volume = 1f; if (it.isPlaying) handler.postDelayed(tick, 200) }
+        exo?.let { p ->
+            p.volume = activeLoudnessGain
+            if (p.isPlaying && canFade(p)) scheduleDualDeckWatch(p)
+        }
     }
 
     /**
-     * How far the fade is, 0 (the song going out alone) to 1 (the next one alone); 1 with no fade.
-     * Follows the incoming song's own position, as the volumes do: a stall holds it.
+     * How far the fade is, `0` (outgoing alone) to `1` (incoming alone); `1` with no fade.
      */
     fun fadeProgress(): Float {
-        val p = exo ?: return 1f
         mix?.takeIf { it.state == MixState.MIXING }?.let { m -> return m.progress().toFloat().coerceIn(0f, 1f) }
-        return if (outgoing == null) 1f else CrossfadeRamp.progress(p.currentPosition, fadeMs)
+        return if (outgoing == null && blendJob == null) 1f else blendProgressValue
     }
     /** Where the song fading out is (0 with no fade). */
     fun fadeOutPosition(): Long = outgoing?.currentPosition ?: 0L

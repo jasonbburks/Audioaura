@@ -66,6 +66,9 @@ object RadioPlayer {
     val liveNowPlaying = androidx.compose.runtime.mutableStateOf<YouTubeLiveStations.LiveNowPlaying?>(null)
 
     private var metadataPollJob: Job? = null
+    private var artworkLookupJob: Job? = null
+    @Volatile private var artworkLookupGen = 0L
+    private val metadataDeduplicator = RadioMetadataParser.Deduplicator()
     private const val LIVE_METADATA_POLL_MS = 15_000L
     private const val SXM_METADATA_POLL_MS = 15_000L
     private const val MAX_SXM_METADATA_DELAY_MS = 30_000L
@@ -93,7 +96,7 @@ object RadioPlayer {
 
     /** Returns the parsed live song/artist only when [trackId] and generation/channel match the active station. */
     fun liveNowPlayingFor(trackId: Long): YouTubeLiveStations.LiveNowPlaying? {
-        val station = current()?.takeIf { it.isYouTubeLive || it.isSiriusXm } ?: return null
+        val station = current() ?: return null
         if (stableId(station) != trackId) return null
         if (liveNowPlayingOwnerUuid != station.stationUuid) return null
         if (station.isSiriusXm) {
@@ -127,8 +130,97 @@ object RadioPlayer {
     private fun stopMetadataPolling() {
         metadataPollJob?.cancel()
         metadataPollJob = null
+        artworkLookupJob?.cancel()
+        artworkLookupJob = null
+        artworkLookupGen++
+        metadataDeduplicator.reset("")
         hasTimedId3Metadata = false
         clearLiveNowPlaying()
+    }
+
+    /**
+     * Handles raw Media3 [androidx.media3.common.Metadata] from [LocalPlayer]'s `onMetadata` callback
+     * across ICY (`IcyInfo` / `IcyHeaders`), HLS Timed ID3 (`TIT2`/`TPE1`/`TALB`), and Ogg/Opus/FLAC
+     * (`VorbisComment`). Deduplicates consecutive frames and resolves album art through the 3-tier
+     * [RadioArtworkResolver] waterfall (`CACHE` -> `SPOTIFY` -> `YTM` -> `MUSICBRAINZ` -> `STATION_FALLBACK`).
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun onStreamMetadata(metadata: androidx.media3.common.Metadata) {
+        val station = current() ?: return
+        if (station.isYouTubeLive) return
+        val reqSnapshot = playRequest
+        val genSnapshot = LocalPlayer.playbackGeneration()
+        val parsed = RadioMetadataParser.parse(metadata, station.name)
+        when (parsed) {
+            is RadioMetadataParseResult.Empty,
+            is RadioMetadataParseResult.StationHeaders -> Unit
+            is RadioMetadataParseResult.Junk -> {
+                android.util.Log.d(
+                    RadioArtworkResolver.LOG_TAG,
+                    "metadata [${station.name}] JUNK='${parsed.raw}' -> reverting to station fallback",
+                )
+                artworkLookupJob?.cancel()
+                artworkLookupJob = null
+                artworkLookupGen++
+                metadataDeduplicator.reset(station.stationUuid)
+                runOnMain {
+                    if (playRequest == reqSnapshot && started?.stationUuid == station.stationUuid) {
+                        clearLiveNowPlaying()
+                        com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta(expectedGeneration = genSnapshot)
+                    }
+                }
+            }
+            is RadioMetadataParseResult.Track -> {
+                val tr = parsed.track
+                if (!metadataDeduplicator.shouldEmit(station.stationUuid, tr)) return
+                val chId = if (station.isSiriusXm) siriusXmChannelIdOf(station) else ""
+                val displayArtist = tr.artist.ifBlank { station.name }
+                val immediateNp = YouTubeLiveStations.LiveNowPlaying(
+                    title = tr.title,
+                    artist = displayArtist,
+                    rawSubtitle = tr.raw,
+                    album = tr.album.ifBlank { station.name },
+                    artUrl = "",
+                )
+                android.util.Log.d(
+                    RadioArtworkResolver.LOG_TAG,
+                    "metadata [${station.name}] format=${tr.format} artist='$displayArtist' title='${tr.title}' album='${tr.album}' artLookup=${tr.canLookupArtwork}",
+                )
+                artworkLookupJob?.cancel()
+                val lookupGen = ++artworkLookupGen
+                if (station.isSiriusXm) hasTimedId3Metadata = true
+                runOnMain {
+                    if (playRequest != reqSnapshot || started?.stationUuid != station.stationUuid) return@runOnMain
+                    setLiveNowPlaying(station, genSnapshot, chId, immediateNp)
+                    com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta(expectedGeneration = genSnapshot)
+                }
+                if (!tr.canLookupArtwork) {
+                    android.util.Log.d(
+                        RadioArtworkResolver.LOG_TAG,
+                        "art [${station.name}] '${tr.title}' -> tier=STATION_FALLBACK (missing artist)",
+                    )
+                    return
+                }
+                artworkLookupJob = scope.launch {
+                    val resolved = RadioArtworkResolver.resolve(artist = tr.artist, title = tr.title)
+                    withContext(Dispatchers.Main.immediate) {
+                        if (playRequest != reqSnapshot ||
+                            started?.stationUuid != station.stationUuid ||
+                            artworkLookupGen != lookupGen
+                        ) {
+                            return@withContext
+                        }
+                        val finalAlbum = resolved.albumTitle.ifBlank { tr.album }.ifBlank { station.name }
+                        val updated = immediateNp.copy(
+                            album = finalAlbum,
+                            artUrl = resolved.artworkUrl.orEmpty(),
+                        )
+                        setLiveNowPlaying(station, genSnapshot, chId, updated)
+                        com.music.spotui.di.SongPlayer.refreshCurrentLocalMeta(expectedGeneration = genSnapshot)
+                    }
+                }
+            }
+        }
     }
 
     private fun startLiveMetadataPolling(station: RadioStation, requestId: Int) {
@@ -137,6 +229,10 @@ object RadioPlayer {
         clearLiveNowPlaying()
         metadataPollJob = scope.launch {
             while (playRequest == requestId && started?.stationUuid == station.stationUuid) {
+                if (!LocalPlayer.isPlaying()) {
+                    delay(LIVE_METADATA_POLL_MS)
+                    continue
+                }
                 val parsed = YouTubeLiveStations.fetchLiveNowPlaying(station.youtubeVideoId)
                 if (playRequest != requestId) break
                 if (parsed != null && parsed != liveNowPlaying.value) {
@@ -206,6 +302,10 @@ object RadioPlayer {
         metadataPollJob = scope.launch {
             var lastApplied: YouTubeLiveStations.LiveNowPlaying? = null
             while (isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid)) {
+                if (!LocalPlayer.isPlaying()) {
+                    delay(SXM_METADATA_POLL_MS)
+                    continue
+                }
                 val parsed = SiriusXmProxyClient.fetchNowPlaying(channelId)
                 if (!isCurrentSxmPoll(requestId, playbackGeneration, channelId, station.stationUuid)) {
                     android.util.Log.d(
@@ -690,6 +790,10 @@ object RadioPlayer {
 
     private fun resolveArtUri(station: RadioStation): android.net.Uri {
         RadioCoverPrefs.localImageOverride(station.stationUuid)?.let { return android.net.Uri.parse(it) }
+        RadioStationCoverResolver.getCached(Graph.app, station.stationUuid)?.imageUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return android.net.Uri.parse(it) }
+        RadioStationCoverResolver.prefetch(Graph.app, station)
         if (station.isSiriusXm) {
             val iconUrl = SiriusXmProxyClient.proxiedIconUrl(station.favicon)
             if (iconUrl.startsWith("https://", ignoreCase = true) || iconUrl.startsWith("http://", ignoreCase = true)) {
@@ -704,15 +808,6 @@ object RadioPlayer {
             autoGenerateEnabled = RadioCoverPrefs.autoGenerate,
         )
         if (!needsGen && station.favicon.isNotBlank()) return android.net.Uri.parse(station.favicon.trim())
-        if (RadioCoverPrefs.autoGenerate) {
-            val cached = runCatching {
-                RadioCoverGenerator.cachedFileIfExists(Graph.app, station, compact = false)
-            }.getOrNull()
-            if (cached != null) return android.net.Uri.fromFile(cached)
-            scope.launch {
-                runCatching { RadioCoverGenerator.getOrRenderFile(Graph.app, station, compact = false) }
-            }
-        }
         return android.net.Uri.parse("android.resource://${Graph.app.packageName}/drawable/live_radio_cover")
     }
 

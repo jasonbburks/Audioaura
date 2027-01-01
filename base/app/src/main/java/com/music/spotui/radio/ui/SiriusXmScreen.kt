@@ -45,6 +45,7 @@ import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -859,6 +860,9 @@ private fun SxmChannelOverflowMenu(
                 modifier = Modifier.size(18.dp),
             )
         }
+        val pinSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
+        val sxmPinId = "${SiriusXmProxyClient.STATION_PREFIX}${channel.id}"
+        val sxmPinned = pinSettings.pinnedShortcuts.any { it.id == sxmPinId }
         DropdownMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
@@ -877,6 +881,38 @@ private fun SxmChannelOverflowMenu(
                     menuOpen = false
                 },
             )
+            if (pinSettings.enabled) {
+                DropdownMenuItem(
+                    text = { Text(if (sxmPinned) "Unpin from Home" else "Pin to Home") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = if (sxmPinned) SxmBlue else AppText,
+                        )
+                    },
+                    onClick = {
+                        val streamUrl = SiriusXmProxyClient.resolveStreamUrl(channel)
+                        val nowPinned = com.music.spotui.data.preferences.HomePinShortcutsPref.togglePin(
+                            context,
+                            com.music.spotui.data.preferences.PinnedShortcut(
+                                id = sxmPinId,
+                                type = com.music.spotui.data.preferences.PinnedShortcutType.SIRIUSXM,
+                                title = channel.name,
+                                subtitle = if (channel.channelNumber > 0) "Ch. ${channel.channelNumber}" else "SiriusXM",
+                                artworkUrl = channel.logoUrl,
+                                uriOrRoute = streamUrl,
+                            ),
+                        )
+                        Toast.makeText(
+                            context,
+                            if (nowPinned) "Pinned to Home" else "Unpinned from Home",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        menuOpen = false
+                    },
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Copy Stream URL") },
                 leadingIcon = {

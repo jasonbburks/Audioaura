@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
  * never promoted, because nothing said what the app held at that moment. Registered by
  * [PlaybackService] only while it plays; it logs, it never pauses or restarts anything.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object ScreenWatch {
     /** How long after the screen goes off the playback is looked at once more. */
     private const val CHECK_MS = 30_000L

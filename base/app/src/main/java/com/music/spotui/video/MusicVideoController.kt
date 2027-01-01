@@ -451,8 +451,14 @@ object MusicVideoController {
                     downloadAudioFile(reference.url, refFile)
                     runInterruptible { AudioAlign.features(AudioAlign.decode(refFile, 45)) }
                 }
-                val relaxed = spotifyHasVideo.await()
-                if (relaxed) Log.i(TAG, "$title: Spotify has a clip of it, ordinary uploads checked too")
+                val spotifyHas = spotifyHasVideo.await()
+                val preferMv = com.music.spotui.data.preferences.AudioauraFilterPrefs.preferMusicVideo
+                val relaxed = spotifyHas || preferMv
+                if (spotifyHas) {
+                    Log.i(TAG, "$title: Spotify has a clip of it, ordinary uploads checked too")
+                } else if (preferMv) {
+                    Log.i(TAG, "$title: Prefer Music Video enabled, checking YouTube uploads even without a Spotify clip")
+                }
                 val result = firstVerifiedClip(candidates,
                     accepts = { it == "MUSIC_VIDEO_TYPE_OMV" || (relaxed && it == "MUSIC_VIDEO_TYPE_UGC") },
                     classify = { c -> withContext(Dispatchers.IO) { runInterruptible { YouTubeSource.musicVideoType(c.url) } } },
@@ -551,7 +557,7 @@ object MusicVideoController {
                         }
                     }
                 }
-                val target = files ?: return@launch
+                val target = files
                 val full = refineLock.withLock { coroutineScope {
                     val reference = async(Dispatchers.Default) {
                         runInterruptible { AudioAlign.features(AudioAlign.decode(target.reference)) }
@@ -766,10 +772,11 @@ object MusicVideoController {
         val vs = freshSource(s.videoUrl)
         if (vs == null) { preloadStream(s.videoUrl) { if (on.value && s.trackId == currentTrackId) start(s) }; return }
         val p = ensurePlayer()
-        val withSound = clipSound.value && vs.audio != null
+        val audio = vs.audio
+        val withSound = clipSound.value && audio != null
         val key = s.videoUrl + if (withSound) SOUND_KEY else ""
         if (warmedFor != key || p.playbackState == Player.STATE_IDLE) {
-            p.setMediaSource(if (withSound) androidx.media3.exoplayer.source.MergingMediaSource(true, vs.source, vs.audio!!) else vs.source)
+            p.setMediaSource(if (withSound) androidx.media3.exoplayer.source.MergingMediaSource(true, vs.source, audio) else vs.source)
             p.prepare()
             warmedFor = key
         }
@@ -1066,7 +1073,18 @@ object MusicVideoController {
         surfaceIdleJob = null
         syncJob?.cancel()
         discardRetained()
-        player?.let { it.playWhenReady = false; it.stop() }
+        player?.let { p ->
+            // When backgrounded without PiP, detach the video surface and disable video decoding
+            // so the hardware decoder never runs off-screen (audio continues uninterrupted).
+            if (!inPip.value) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
+                    .build()
+                p.clearVideoSurface()
+            }
+            p.playWhenReady = false
+            p.stop()
+        }
         warmedFor = null
         if (state.value is State.Searching) { state.value = State.Idle; nextPrepareAt = 0L }
     }

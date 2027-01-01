@@ -139,8 +139,10 @@ interface PlaybackControls {
     fun setRemoteVolume(volume: Int) {}
     fun setShuffle(on: Boolean) {}
     fun setRepeatMode(mode: Int) {}
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun toggleFavorite() { setLiked(!(PlaybackService.currentInfo()?.liked ?: false)) }
     fun setSpeed(speed: Float) {}
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun cycleSpokenSpeed(isAudiobook: Boolean) {
         val next = PlaybackSpeedCycle.next(PlaybackService.currentInfo()?.speed ?: 1f)
         setSpeed(next)
@@ -208,6 +210,7 @@ class PlaybackService : MediaLibraryService() {
         if (info != null) show(info)
         if (info?.playing != true && isStop(intent)) {
             handler.removeCallbacks(leaveForeground)
+        handler.removeCallbacks(idleStop)
             inPauseGrace = false
             releaseLocks()
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -1036,6 +1039,17 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    /** After 5 minutes paused with no interaction, stop the service cleanly so Doze can engage. */
+    private val idleStop = Runnable {
+        if (current?.makesSound == true || playingRemote) return@Runnable
+        releaseLocks()
+        if (foreground) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+            foreground = false
+        }
+        stopSelf()
+    }
+
     private var cpuLock: android.os.PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private val locks = PlaybackLocks()
@@ -1062,9 +1076,8 @@ class PlaybackService : MediaLibraryService() {
 
     private val debuggable by lazy { applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 
-    @android.annotation.SuppressLint("WakelockTimeout")
     private fun holdCpu(on: Boolean) {
-        runCatching {
+        try {
             if (on) {
                 val cpu = cpuLock ?: getSystemService(android.os.PowerManager::class.java)
                     .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "Audioaura:playback")
@@ -1072,9 +1085,15 @@ class PlaybackService : MediaLibraryService() {
                 cpu.acquire(LOCK_TIMEOUT_MS)
                 if (debuggable) ScreenWatch.start(this)
             } else {
-                if (debuggable) ScreenWatch.stop(this)
-                cpuLock?.takeIf { it.isHeld }?.release()
+                try {
+                    if (debuggable) ScreenWatch.stop(this)
+                } finally {
+                    cpuLock?.takeIf { it.isHeld }?.release()
+                }
             }
+        } catch (_: Throwable) {
+            // Never leave a partial wake lock dangling on unexpected failure.
+            runCatching { cpuLock?.takeIf { it.isHeld }?.release() }
         }
     }
 
@@ -1113,6 +1132,7 @@ class PlaybackService : MediaLibraryService() {
         if (info.makesSound) {
             inPauseGrace = false
             handler.removeCallbacks(leaveForeground)
+            handler.removeCallbacks(idleStop)
             updateLocks(info)
             if (notification != null) startForegroundSafely(notification)
         } else {
@@ -1123,9 +1143,13 @@ class PlaybackService : MediaLibraryService() {
                     handler.removeCallbacks(leaveForeground)
                     handler.postDelayed(leaveForeground, PAUSE_GRACE_MS)
                 }
+                handler.removeCallbacks(idleStop)
+                handler.postDelayed(idleStop, IDLE_STOP_MS)
                 updateLocks(info)
             } else {
                 releaseLocks()
+                handler.removeCallbacks(idleStop)
+                handler.postDelayed(idleStop, IDLE_STOP_MS)
                 if (notification != null) notifySafely(notification)
             }
         }
@@ -1231,7 +1255,8 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         private const val CLOSE_STOP_MS = 800L
         private const val CLOSE_PREFS = "playback_service"
-        private const val LOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L
+        private const val LOCK_TIMEOUT_MS = 2 * 60 * 60 * 1000L
+        private const val IDLE_STOP_MS = 5 * 60_000L
         private const val LIVE_TARGET_OFFSET_MS = 10_000L
         private const val LIVE_MIN_OFFSET_MS = 5_000L
         private const val LIVE_MAX_OFFSET_MS = 25_000L

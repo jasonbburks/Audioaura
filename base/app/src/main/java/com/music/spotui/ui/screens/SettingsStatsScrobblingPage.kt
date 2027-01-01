@@ -120,35 +120,6 @@ internal fun SettingsStatsScrobblingPage() {
         }
     }
 
-    val importBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        scope.launch {
-            val res = runCatching { com.music.spotui.data.local.AudioauraBackup.restoreFromUri(ctx, uri) }
-            busy = false
-            res.onSuccess {
-                statusText = "Restored ${it.listensInserted} listens, ${it.savedStationsRestored} XM/YT stations, ${it.sessionsInserted} sessions, ${it.radioFavoritesAdded + it.customStreamsAdded} radio items"
-                refreshCount()
-            }.onFailure {
-                statusText = it.message ?: ctx.getString(R.string.aa_stats_import_failed)
-            }
-        }
-    }
-
-    val exportBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        busy = true
-        scope.launch {
-            val res = runCatching { com.music.spotui.data.local.AudioauraBackup.exportToUri(ctx, uri) }
-            busy = false
-            res.onSuccess { s ->
-                statusText = "Exported ${s.listens} listens, ${s.savedStations} XM/YT stations, ${s.sessions} sessions, ${s.radioFavorites + s.customStreams} radio items"
-            }.onFailure {
-                statusText = it.message ?: ctx.getString(R.string.aa_stats_import_failed)
-            }
-        }
-    }
-
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -336,34 +307,43 @@ internal fun SettingsStatsScrobblingPage() {
                 }
             }
         }
-        SettingsCardDivider()
-        OptionRow(
-            label = stringResource(R.string.aa_scrobble_include_yt),
-            detail = stringResource(R.string.aa_scrobble_include_yt_detail),
-            checked = ScrobbleManager.includeYouTube,
-            onChecked = { ScrobbleManager.setIncludeYouTube(ctx, it) },
-        )
-        SettingsCardDivider()
-        OptionRow(
-            label = stringResource(R.string.aa_scrobble_include_offline),
-            detail = stringResource(R.string.aa_scrobble_include_offline_detail),
-            checked = ScrobbleManager.includeOffline,
-            onChecked = { ScrobbleManager.setIncludeOffline(ctx, it) },
-        )
-        SettingsCardDivider()
-        SettingsNavRow(
-            title = stringResource(R.string.aa_scrobble_flush_title, ScrobbleManager.pendingCount),
-            detail = ScrobbleManager.lastStatusMessage.ifBlank { stringResource(R.string.aa_scrobble_flush_detail) },
-            onClick = {
-                if (busy) return@SettingsNavRow
-                busy = true
-                scope.launch {
-                    val sent = ScrobbleManager.flushQueue()
-                    busy = false
-                    Toast.makeText(ctx, "Synced $sent scrobble(s)", Toast.LENGTH_SHORT).show()
-                }
-            },
-        )
+        val anyScrobblerOn = ScrobbleManager.listenBrainzEnabled || ScrobbleManager.lastFmEnabled
+        AnimatedVisibility(
+            visible = anyScrobblerOn,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column {
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_scrobble_include_yt),
+                    detail = stringResource(R.string.aa_scrobble_include_yt_detail),
+                    checked = ScrobbleManager.includeYouTube,
+                    onChecked = { ScrobbleManager.setIncludeYouTube(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_scrobble_include_offline),
+                    detail = stringResource(R.string.aa_scrobble_include_offline_detail),
+                    checked = ScrobbleManager.includeOffline,
+                    onChecked = { ScrobbleManager.setIncludeOffline(ctx, it) },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = stringResource(R.string.aa_scrobble_flush_title, ScrobbleManager.pendingCount),
+                    detail = ScrobbleManager.lastStatusMessage.ifBlank { stringResource(R.string.aa_scrobble_flush_detail) },
+                    onClick = {
+                        if (busy) return@SettingsNavRow
+                        busy = true
+                        scope.launch {
+                            val sent = ScrobbleManager.flushQueue()
+                            busy = false
+                            Toast.makeText(ctx, "Synced $sent scrobble(s)", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+        }
     }
 
     Section(R.string.aa_stats_section_imports)
@@ -378,18 +358,6 @@ internal fun SettingsStatsScrobblingPage() {
             title = stringResource(R.string.aa_stats_import_youtube),
             detail = stringResource(R.string.aa_stats_import_youtube_detail),
             onClick = { importYouTube.launch(arrayOf("application/json", "*/*")) },
-        )
-        SettingsCardDivider()
-        SettingsNavRow(
-            title = stringResource(R.string.aa_stats_export_backup),
-            detail = stringResource(R.string.aa_stats_export_backup_detail, ledgerCount),
-            onClick = { exportBackup.launch("audioaura-listening-backup.json") },
-        )
-        SettingsCardDivider()
-        SettingsNavRow(
-            title = stringResource(R.string.aa_stats_import_backup),
-            detail = stringResource(R.string.aa_stats_import_backup_detail),
-            onClick = { importBackup.launch(arrayOf("application/json", "*/*")) },
         )
         SettingsCardDivider()
         SettingsNavRow(

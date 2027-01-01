@@ -847,13 +847,13 @@ object SongPlayer {
             !ad && isEpisode -> app.myspoti.host.android.AutoMediaType.PODCAST
             else -> app.myspoti.host.android.AutoMediaType.MUSIC
         }
-        val sxmLiveArt = if (radioStation?.isSiriusXm == true && localCur != null) {
+        val liveRadioArt = if (radioStation != null && localCur != null) {
             com.music.spotui.radio.RadioPlayer.liveNowPlayingFor(localCur.id)?.artUrl?.takeIf { it.isNotBlank() }
         } else null
         val autoCover = when {
-            sxmLiveArt != null -> if (sxmLiveArt.startsWith("https://", ignoreCase = true)) {
-                ArtworkProvider.uriFor(sxmLiveArt)?.toString() ?: sxmLiveArt
-            } else sxmLiveArt
+            liveRadioArt != null -> if (liveRadioArt.startsWith("https://", ignoreCase = true)) {
+                ArtworkProvider.uriFor(liveRadioArt)?.toString() ?: liveRadioArt
+            } else liveRadioArt
             radioStation != null -> ArtworkProvider.uriForRadioCover(radioStation).toString()
             cover?.startsWith("https://") == true -> ArtworkProvider.uriFor(cover)?.toString() ?: cover
             else -> cover
@@ -861,7 +861,7 @@ object SongPlayer {
         if (radioStation?.isSiriusXm == true) {
             Log.d(
                 com.music.spotui.radio.SiriusXmProxyClient.NOW_PLAYING_LOG_TAG,
-                "PlaybackService.update: title='$title' artist='$artist' cover='$cover' autoCover='$autoCover' sxmLiveArt='$sxmLiveArt'",
+                "PlaybackService.update: title='$title' artist='$artist' cover='$cover' autoCover='$autoCover' sxmLiveArt='$liveRadioArt'",
             )
         }
         PlaybackService.update(Graph.app, NowPlayingInfo(
@@ -1843,26 +1843,46 @@ object SongPlayer {
             } == true)
         val routedId = if (spoken) null else spotifyTrackIdForPlayback(song)
         val allowYtFallback = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback
-        if (_activeDevice.value == null && askExtensions &&
-            com.music.spotui.extensions.AudioRoute.shouldSubstituteWithFallback(
-                trackId = routedId,
-                hasAudioSource = com.music.spotui.extensions.Extensions.hasAudioSource(),
-                allowYouTubeFallback = allowYtFallback,
-            )
-        ) {
+        val hasAudioExt = com.music.spotui.extensions.Extensions.hasAudioSource()
+        val smartAutomixRoute = com.music.spotui.di.SpotifyAutomixGate.shouldRouteToMedia3(
+            smartCrossfadeEnabled = com.music.spotui.data.preferences.TransitionPref.mode == com.music.spotui.data.preferences.TransitionPref.Mode.SMART_CROSSFADE,
+            spotifyAutomixEnabled = com.music.spotui.data.preferences.SpotifyAutomixPref.enabled,
+            hasAudioSource = hasAudioExt,
+            allowYouTubeFallback = allowYtFallback,
+            isSpoken = spoken,
+            hasTrackId = !routedId.isNullOrBlank(),
+        )
+        if (_activeDevice.value == null && askExtensions && smartAutomixRoute) {
             val ctx = if (alone) "" else (contextUri ?: contextRegistry[song]).orEmpty()
             val shuffle = isShuffleOn()
-            playThroughExtensions(
-                routedId!!,
-                songs?.firstOrNull { it.spotifyTrackId == routedId },
-                knownContextName(ctx),
-                { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone) },
-                songs = songs,
-                contextUri = ctx, spotifyFirst = spotifyFirst,
-            ) { isLatest, shown ->
-                com.music.spotui.extensions.ExtensionAudio.route(routedId, songs, knownContextName(ctx), shuffle, ctx, isLatest, shown, positionMs ?: 0L)
+            if (hasAudioExt) {
+                playThroughExtensions(
+                    routedId!!,
+                    songs?.firstOrNull { it.spotifyTrackId == routedId },
+                    knownContextName(ctx),
+                    { playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone) },
+                    songs = songs,
+                    contextUri = ctx, spotifyFirst = spotifyFirst,
+                ) { isLatest, shown ->
+                    com.music.spotui.extensions.ExtensionAudio.route(routedId, songs, knownContextName(ctx), shuffle, ctx, isLatest, shown, positionMs ?: 0L)
+                }
+                return
+            } else if (com.music.spotui.data.preferences.SpotifyAutomixPref.enabled) {
+                val trackId = routedId!!
+                val list = songs?.takeIf { it.isNotEmpty() }
+                if (list != null) {
+                    val resolvedCtxName = knownContextName(ctx)
+                    scope.launch(Dispatchers.IO) {
+                        val ok = routeSpotifyTracksViaInnerTube(trackId, list, resolvedCtxName, ctx)
+                        if (!ok) {
+                            main.post {
+                                playSong(song, context, contextUri, order, positionMs, askExtensions = false, alone = alone)
+                            }
+                        }
+                    }
+                    return
+                }
             }
-            return
         }
         if (routedId != null && !allowYtFallback && !accountPlays) {
             main.post {
@@ -2648,6 +2668,60 @@ object SongPlayer {
         }
         return true
     }
+
+    /**
+     * Resolves a Spotify track list through AudioAura's existing InnerTube/YouTube Music resolver
+     * (`YouTubeSource.findSong` / `findAudio`) and hands the resulting items to Media3 [LocalPlayer]
+     * so dual-deck Smart Crossfade works on Spotify playlists even without an audio extension.
+     */
+    private suspend fun routeSpotifyTracksViaInnerTube(
+        pickedTrackId: String,
+        songs: List<SongsModel>,
+        contextName: String,
+        contextUri: String,
+    ): Boolean = runCatching {
+        val startIdx = songs.indexOfFirst { it.spotifyTrackId == pickedTrackId }.coerceAtLeast(0)
+        val picked = songs[startIdx]
+        val pickedHit = kotlinx.coroutines.runInterruptible {
+            com.music.spotui.video.YouTubeSource.findSong(picked.title, picked.singer, picked.durationMs.toLong())
+                ?: com.music.spotui.video.YouTubeSource.findAudio(picked.title, picked.singer, picked.durationMs.toLong())
+        } ?: return@runCatching false
+        val pickedVid = com.music.spotui.video.YouTubeSource.videoId(pickedHit.url) ?: return@runCatching false
+        val initialItem = com.music.spotui.video.YouTubeTrackItem(
+            videoId = pickedVid,
+            title = picked.title,
+            artist = picked.singer,
+            album = picked.album,
+            durationMs = picked.durationMs.toLong(),
+            thumbnailUrl = picked.coverUri,
+        )
+        // Resolve the next tracks ahead on IO so standby deck pre-buffering works immediately.
+        val upcomingItems = songs.drop(startIdx + 1).take(12).mapNotNull { s ->
+            val hit = kotlinx.coroutines.runInterruptible {
+                com.music.spotui.video.YouTubeSource.findSong(s.title, s.singer, s.durationMs.toLong())
+                    ?: com.music.spotui.video.YouTubeSource.findAudio(s.title, s.singer, s.durationMs.toLong())
+            } ?: return@mapNotNull null
+            val vid = com.music.spotui.video.YouTubeSource.videoId(hit.url) ?: return@mapNotNull null
+            com.music.spotui.video.YouTubeTrackItem(
+                videoId = vid,
+                title = s.title,
+                artist = s.singer,
+                album = s.album,
+                durationMs = s.durationMs.toLong(),
+                thumbnailUrl = s.coverUri,
+            )
+        }
+        val items = listOf(initialItem) + upcomingItems
+        withContext(Dispatchers.Main) {
+            com.music.spotui.video.YouTubeStreamPlayback.playItems(
+                items = items,
+                index = 0,
+                contextName = contextName,
+                contextUri = contextUri,
+            )
+        }
+        true
+    }.getOrDefault(false)
 
     /** [first] then the engine's songs after it, for the extensions' list. */
     private fun upcomingSongs(first: SongsModel): List<SongsModel> {

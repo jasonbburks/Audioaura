@@ -237,34 +237,100 @@ object CrossfadePref {
 }
 
 /**
- * How the local player's songs follow each other: one choice over [CrossfadePref] and AutoMix,
- * which never run together (AutoMix on, the crossfade's length is kept for later but unused).
- * Spotify songs, which AutoMix cannot mix (the app never has the Web Player's audio), then change
- * with a short fade of [SPOTIFY_FADE_SECONDS] rather than with that kept length (up to 12 s).
+ * Gapless playback toggle for Media3-backed audio (ON by default).
+ * Stored in `settings_prefs` under `"gapless_playback"`.
+ */
+object GaplessPref {
+    private const val KEY = "gapless_playback"
+    var on by androidx.compose.runtime.mutableStateOf(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, true) }.getOrDefault(true),
+    )
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        on = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+        runCatching { com.music.spotui.di.LocalPlayer.applyOffload() }
+    }
+
+    internal fun resetForTest(value: Boolean = true) {
+        on = value
+    }
+}
+
+/**
+ * Persisted toggle for **"Use YouTube / Lossless stream for Spotify Automix"** (OFF by default).
+ * Stored in `settings_prefs` under `"spotify_automix_yt_lossless"`.
+ */
+object SpotifyAutomixPref {
+    private const val KEY = "spotify_automix_yt_lossless"
+    private val _state = kotlinx.coroutines.flow.MutableStateFlow(
+        runCatching { prefs(com.music.spotui.di.Graph.app).getBoolean(KEY, false) }.getOrDefault(false),
+    )
+    val state: kotlinx.coroutines.flow.StateFlow<Boolean> = _state
+
+    var enabled by androidx.compose.runtime.mutableStateOf(_state.value)
+        private set
+
+    fun set(c: Context, value: Boolean) {
+        enabled = value
+        _state.value = value
+        prefs(c).edit().putBoolean(KEY, value).apply()
+    }
+
+    internal fun resetForTest(value: Boolean = false) {
+        enabled = value
+        _state.value = value
+    }
+}
+
+/**
+ * How Media3-played songs transition between tracks:
+ * - [Mode.OFF]: neither gapless nor crossfade.
+ * - [Mode.GAPLESS]: gapless playback active (default, ON).
+ * - [Mode.SMART_CROSSFADE]: dual-deck equal-power crossfade active (`CrossfadePref.seconds > 0`).
+ *
+ * Legacy broken AutoMix beat-matching is disabled.
  */
 object TransitionPref {
-    enum class Mode { OFF, CROSSFADE, AUTOMIX }
+    enum class Mode { OFF, GAPLESS, SMART_CROSSFADE }
 
-    /** The Spotify songs' fade while AutoMix is on, seconds. */
-    const val SPOTIFY_FADE_SECONDS = 3
+    const val DEFAULT_CROSSFADE_SECONDS = 6
 
     val mode: Mode get() = when {
-        com.music.spotui.automix.AutoMix.on -> Mode.AUTOMIX
-        CrossfadePref.seconds > 0 -> Mode.CROSSFADE
+        CrossfadePref.seconds > 0 -> Mode.SMART_CROSSFADE
+        GaplessPref.on -> Mode.GAPLESS
         else -> Mode.OFF
     }
 
+    /** Formats the Playback -> Transitions row subtitle cleanly. */
+    fun formatSummary(gaplessOn: Boolean, crossfadeSeconds: Int): String {
+        val clamped = crossfadeSeconds.coerceIn(0, CrossfadePref.MAX)
+        return when {
+            clamped > 0 -> "Smart Crossfade · ${clamped}s"
+            gaplessOn -> "Gapless"
+            else -> "Off"
+        }
+    }
+
     fun set(c: Context, mode: Mode) {
-        val automix = mode == Mode.AUTOMIX
-        if (automix != com.music.spotui.automix.AutoMix.on) {
-            com.music.spotui.automix.AutoMix.set(automix)
-            com.music.spotui.di.LocalPlayer.autoMixChanged(automix)
+        if (com.music.spotui.automix.AutoMix.on) {
+            com.music.spotui.automix.AutoMix.set(false)
+            com.music.spotui.di.LocalPlayer.autoMixChanged(false)
         }
         when (mode) {
-            Mode.OFF -> CrossfadePref.set(c, 0)
-            // Back to the crossfade: its last length, 6 s the first time.
-            Mode.CROSSFADE -> if (CrossfadePref.seconds == 0) CrossfadePref.set(c, 6)
-            Mode.AUTOMIX -> Unit
+            Mode.OFF -> {
+                CrossfadePref.set(c, 0)
+                GaplessPref.set(c, false)
+            }
+            Mode.GAPLESS -> {
+                CrossfadePref.set(c, 0)
+                GaplessPref.set(c, true)
+            }
+            Mode.SMART_CROSSFADE -> {
+                GaplessPref.set(c, true)
+                if (CrossfadePref.seconds == 0) CrossfadePref.set(c, DEFAULT_CROSSFADE_SECONDS)
+            }
         }
     }
 }
@@ -338,12 +404,7 @@ fun applyCrossfade(seconds: Int) {
     com.music.spotui.di.LocalPlayer.crossfadeChanged()
     val runtime = app.myspoti.host.android.MyspotiRuntime
     if (!runtime.isStarted) return
-    // AutoMix on: respect any user-selected crossfade slider length (else fall back to SPOTIFY_FADE_SECONDS).
-    runtime.spotify.player.crossfadeSeconds = if (com.music.spotui.automix.AutoMix.on) {
-        seconds.takeIf { it > 0 } ?: TransitionPref.SPOTIFY_FADE_SECONDS
-    } else {
-        seconds
-    }
+    runtime.spotify.player.crossfadeSeconds = seconds.coerceIn(0, CrossfadePref.MAX)
 }
 
 fun getLyricTranslateLang(c: Context): String =

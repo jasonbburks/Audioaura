@@ -1844,12 +1844,9 @@ internal fun SearchRadioStationRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Box(Modifier.size(48.dp)) {
-            GlideImage(
-                model = station.favicon,
-                contentDescription = station.name,
-                contentScale = ContentScale.Crop,
-                loading = placeholder(R.drawable.live_radio_cover),
-                failure = placeholder(R.drawable.live_radio_cover),
+            com.music.spotui.radio.ui.RadioStationCover(
+                station = station,
+                compact = true,
                 modifier = Modifier.matchParentSize().clip(RoundedCornerShape(4.dp)),
             )
             if (playing) com.music.spotui.ui.components.PlayingBars(Modifier.align(Alignment.Center))

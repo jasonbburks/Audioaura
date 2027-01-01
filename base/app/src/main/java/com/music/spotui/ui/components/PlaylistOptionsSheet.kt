@@ -41,7 +41,10 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.GroupRemove
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Shuffle
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +170,61 @@ fun PlaylistOptionsSheet(
             androidx.compose.material3.HorizontalDivider(color = AppText.copy(alpha = 0.08f))
             Spacer(Modifier.height(6.dp))
             val share = { SpotifyCode.show(ShareTarget(page.uri, page.name, page.ownerName, page.coverUri)); onDismiss() }
+            val pinSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
+            val shufflePlusEnabled by com.music.spotui.di.ShufflePlusPref.state.collectAsState()
+            if (shufflePlusEnabled && onSpotify && com.music.spotui.di.ShufflePlusEngine.canShuffleContext(page.uri)) {
+                val shuffleLabel = when {
+                    page.type == "liked" || page.uri.contains(":collection") -> "Shuffle+ Liked Songs"
+                    page.type == "album" || page.uri.startsWith("spotify:album:") -> "Shuffle+ this album"
+                    else -> "Shuffle+ this playlist"
+                }
+                OptionRow(Icons.Outlined.Shuffle, shuffleLabel) {
+                    val appCtx = context.applicationContext
+                    onDismiss()
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main).launch {
+                        val ok = com.music.spotui.di.ShufflePlusEngine.startForContext(appCtx, page.uri, page)
+                        if (!ok) {
+                            android.widget.Toast.makeText(appCtx, R.string.page_load_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            if (pinSettings.enabled) {
+                val isLiked = page.type == "liked" || page.uri.contains(":collection")
+                val pinId = when {
+                    isLiked -> com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID
+                    else -> page.uri.substringAfterLast(':').ifBlank { page.uri }
+                }
+                val pinType = when {
+                    isLiked -> com.music.spotui.data.preferences.PinnedShortcutType.LIKED_SONGS
+                    page.type == "album" || page.uri.startsWith("spotify:album:") ->
+                        com.music.spotui.data.preferences.PinnedShortcutType.ALBUM
+                    else -> com.music.spotui.data.preferences.PinnedShortcutType.PLAYLIST
+                }
+                val pinned = pinSettings.pinnedShortcuts.any { it.id == pinId }
+                OptionRow(
+                    if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    if (pinned) "Unpin from Home" else "Pin to Home",
+                ) {
+                    val nowPinned = com.music.spotui.data.preferences.HomePinShortcutsPref.togglePin(
+                        context,
+                        com.music.spotui.data.preferences.PinnedShortcut(
+                            id = pinId,
+                            type = pinType,
+                            title = page.name,
+                            subtitle = page.ownerName,
+                            artworkUrl = page.coverUri,
+                            uriOrRoute = page.uri,
+                        ),
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        if (nowPinned) "Pinned to Home" else "Unpinned from Home",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                    onDismiss()
+                }
+            }
             OptionRow(Icons.Outlined.Share, stringResource(R.string.context_menu_share), onClick = share)
             OptionRow(Icons.Outlined.ContentCopy, stringResource(R.string.copy_link)) { SpotifyCode.copyLink(context, page.uri); onDismiss() }
             if (onSpotify) {

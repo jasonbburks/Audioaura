@@ -44,20 +44,22 @@ object AutoMix {
     }
     private val initialDurationPair = loadDurationPair()
 
-    /** The setting, Compose state (off by default). */
-    var on by mutableStateOf(Graph.app.getSharedPreferences(PREFS, 0).getBoolean(KEY, false))
+    /** AutoMix beat-matching/interweaving is disabled in favor of verified Gapless & Crossfade transitions. */
+    const val DISABLED = true
+
+    /** Always false while [DISABLED] is true so broken AutoMix paths never execute. */
+    var on by mutableStateOf(false)
         private set
 
     fun set(value: Boolean) {
-        on = value
-        if (!value) cancelRequests()
-        Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY, value).apply()
-        // Immediately update Audio Offload & AutoMix deck polling on the active player.
+        val effective = value && !DISABLED
+        on = effective
+        if (!effective) cancelRequests()
+        Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY, effective).apply()
         com.music.spotui.di.LocalPlayer.applyOffload()
-        com.music.spotui.di.LocalPlayer.autoMixChanged(value)
-        // The Spotify songs' fade follows: a short one with AutoMix on (see TransitionPref).
+        com.music.spotui.di.LocalPlayer.autoMixChanged(effective)
         com.music.spotui.data.preferences.applyCrossfade(com.music.spotui.data.preferences.CrossfadePref.seconds)
-        journal("AutoMix ${if (value) "on" else "off"}")
+        journal("AutoMix ${if (effective) "on" else "off"}${if (DISABLED && value) " (disabled)" else ""}")
     }
 
     /**

@@ -69,6 +69,6 @@ class SettingsSearchTest {
         assertEquals("themes", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.settings_amoled_theme }.place)
         assertEquals("themes", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.settings_app_icon_title }.place)
         assertEquals("2", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.aa_genius_token_title }.place)
-        assertEquals("transitions", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.aa_spotify_automix_handoff_title }.place)
+        assertEquals("transitions", SettingsSearch.classic.first { it.title == app.myspoti.engine.R.string.settings_crossfade_title }.place)
     }
 }

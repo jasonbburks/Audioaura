@@ -8,6 +8,7 @@ import com.music.spotui.ui.theme.AppAccent
 import com.music.spotui.ui.theme.AppSurfaceElevated
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AccountCircle
@@ -96,36 +98,6 @@ fun SettingsScreen(
     var showSourceSheet by remember { mutableStateOf(false) }
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
-
-    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val ok = com.music.spotui.data.preferences.SettingsImportExport.exportToUri(ctx, uri)
-                android.widget.Toast.makeText(
-                    ctx,
-                    if (ok) ctx.getString(R.string.settings_export_success) else ctx.getString(R.string.settings_export_failed),
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
-
-    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                val ok = com.music.spotui.data.preferences.SettingsImportExport.importFromUri(ctx, uri)
-                android.widget.Toast.makeText(
-                    ctx,
-                    if (ok) ctx.getString(R.string.settings_import_success) else ctx.getString(R.string.settings_import_failed),
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
 
     var autoBackupState by remember { mutableStateOf(com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)) }
 
@@ -541,13 +513,19 @@ fun SettingsScreen(
                     checked = com.music.spotui.di.VolumePlayback.pauseAtZero,
                     onChecked = { com.music.spotui.di.VolumePlayback.setPause(it) },
                 )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.volume_resume_positive_title),
-                    detail = stringResource(R.string.volume_resume_positive_detail),
-                    checked = com.music.spotui.di.VolumePlayback.resumeAboveZero,
-                    onChecked = { com.music.spotui.di.VolumePlayback.setResume(it) },
-                )
+                androidx.compose.animation.AnimatedVisibility(visible = com.music.spotui.di.VolumePlayback.pauseAtZero) {
+                    Column {
+                        SettingsCardDivider()
+                        Box(Modifier.padding(start = 16.dp)) {
+                            OptionRow(
+                                label = stringResource(R.string.volume_resume_positive_title),
+                                detail = stringResource(R.string.volume_resume_positive_detail),
+                                checked = com.music.spotui.di.VolumePlayback.resumeAboveZero,
+                                onChecked = { com.music.spotui.di.VolumePlayback.setResume(it) },
+                            )
+                        }
+                    }
+                }
                 SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_autoplay_title),
@@ -570,18 +548,12 @@ fun SettingsScreen(
                     onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
                 )
                 SettingsCardDivider()
+                val shufflePlusOn by com.music.spotui.di.ShufflePlusPref.state.collectAsState()
                 OptionRow(
-                    label = stringResource(R.string.aa_allow_yt_fallback_title),
-                    detail = stringResource(R.string.aa_allow_yt_fallback_detail),
-                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback,
-                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setAllowYouTubeFallback(ctx, it) },
-                )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.aa_prefer_music_video_title),
-                    detail = stringResource(R.string.aa_prefer_music_video_detail),
-                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.preferMusicVideo,
-                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setPreferMusicVideo(ctx, it) },
+                    label = "Shuffle+",
+                    detail = "True random Fisher-Yates shuffle when long-pressing Shuffle or choosing Shuffle+ in playlist/album menus.",
+                    checked = shufflePlusOn,
+                    onChecked = { com.music.spotui.di.ShufflePlusPref.set(ctx, it) },
                 )
             }
             // An extension above Spotify: its settings, and Spotify's quality (kept, still used for what Spotify plays) leaves.
@@ -610,12 +582,6 @@ fun SettingsScreen(
                     title = stringResource(R.string.equalizer_title),
                     detail = stringResource(R.string.equalizer_settings_detail),
                     onClick = { navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route) },
-                )
-                SettingsCardDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.aa_filter_sources_title),
-                    detail = stringResource(R.string.aa_settings_source_filters_detail),
-                    onClick = { showSourceSheet = true },
                 )
             }
             // What keeps the music going and what the headset buttons do.
@@ -1119,8 +1085,14 @@ fun SettingsScreen(
                     checked = com.music.spotui.data.preferences.LyricsTranslateButtonPref.on,
                     onChecked = { com.music.spotui.data.preferences.LyricsTranslateButtonPref.set(ctx, it) },
                 )
-                SettingsCardDivider()
-                LyricsTranslationRow()
+                androidx.compose.animation.AnimatedVisibility(visible = com.music.spotui.data.preferences.LyricsTranslateButtonPref.on) {
+                    Column {
+                        SettingsCardDivider()
+                        Box(Modifier.padding(start = 16.dp)) {
+                            LyricsTranslationRow()
+                        }
+                    }
+                }
             }
             com.music.spotui.ui.components.LyricsAppearanceControls()
             }
@@ -1192,7 +1164,221 @@ fun SettingsScreen(
             }
             if (tab == TAB_LOOK) {
             Section(R.string.settings_section_display)
-            var videoBackdropExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+            var showGreetingDialog by remember { mutableStateOf(false) }
+            val greetingSettings by com.music.spotui.data.preferences.HomeGreetingPref.state.collectAsState()
+            val profileNameForGreeting = com.music.spotui.data.api.ProfileCache.name
+            val greetingPreviewNow = remember(greetingSettings, profileNameForGreeting) {
+                val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                com.music.spotui.data.preferences.HomeGreetingPref.formatGreeting(hr, greetingSettings, profileNameForGreeting)
+            }
+            SettingsCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showGreetingDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Home greeting",
+                            color = AppText,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = greetingPreviewNow,
+                            color = AppMuted,
+                            fontSize = 12.5.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Icon(
+                        imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = AppMuted,
+                    )
+                }
+            }
+            if (showGreetingDialog) {
+                var selectedMode by remember { mutableStateOf(greetingSettings.mode) }
+                var draftName by remember { mutableStateOf(greetingSettings.customName) }
+                val hr = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+                val livePreview = com.music.spotui.data.preferences.HomeGreetingPref.formatGreeting(
+                    hour = hr,
+                    settings = com.music.spotui.data.preferences.HomeGreetingSettings(selectedMode, draftName),
+                    accountName = profileNameForGreeting,
+                )
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showGreetingDialog = false },
+                    title = { Text("Home greeting", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Preview", color = AppMuted, fontSize = 11.sp)
+                                    Text(livePreview, color = AppText, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            listOf(
+                                com.music.spotui.data.preferences.HomeGreetingMode.ACCOUNT_NAME to "Account username",
+                                com.music.spotui.data.preferences.HomeGreetingMode.CUSTOM_NAME to "Custom name or title",
+                                com.music.spotui.data.preferences.HomeGreetingMode.GREETING_ONLY to "Greeting only",
+                            ).forEach { (mode, label) ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { selectedMode = mode }
+                                        .padding(vertical = 4.dp),
+                                ) {
+                                    androidx.compose.material3.RadioButton(
+                                        selected = selectedMode == mode,
+                                        onClick = { selectedMode = mode },
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(label, color = AppText, fontSize = 14.sp)
+                                }
+                            }
+                            if (selectedMode == com.music.spotui.data.preferences.HomeGreetingMode.CUSTOM_NAME) {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = draftName,
+                                    onValueChange = {
+                                        if (it.length <= com.music.spotui.data.preferences.HomeGreetingPref.MAX_CUSTOM_NAME_LENGTH) {
+                                            draftName = it
+                                        }
+                                    },
+                                    singleLine = true,
+                                    label = { Text("Name or title") },
+                                    placeholder = { Text("e.g., Captain") },
+                                    supportingText = {
+                                        Text("${draftName.trim().length}/${com.music.spotui.data.preferences.HomeGreetingPref.MAX_CUSTOM_NAME_LENGTH} · blank uses account username")
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                com.music.spotui.data.preferences.HomeGreetingPref.set(ctx, selectedMode, draftName)
+                                showGreetingDialog = false
+                            },
+                        ) { Text("Save") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { showGreetingDialog = false }) { Text("Cancel") }
+                    },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            val pinShortcutsSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
+            SettingsCard {
+                OptionRow(
+                    label = "Pin Shortcuts on Home",
+                    detail = "Pin playlists, albums, Liked Songs, Live Radio, and SiriusXM channels to the top of Home.",
+                    checked = pinShortcutsSettings.enabled,
+                    onChecked = { com.music.spotui.data.preferences.HomePinShortcutsPref.setEnabled(ctx, it) },
+                )
+                androidx.compose.animation.AnimatedVisibility(visible = pinShortcutsSettings.enabled) {
+                    Column {
+                        SettingsCardDivider()
+                        Box(Modifier.padding(start = 16.dp)) {
+                            OptionRow(
+                                label = "Show only my pins",
+                                detail = "Hide default Home shortcut tiles and display only your pinned items.",
+                                checked = pinShortcutsSettings.showOnlyMyPins,
+                                onChecked = { com.music.spotui.data.preferences.HomePinShortcutsPref.setShowOnlyMyPins(ctx, it) },
+                            )
+                        }
+                        if (pinShortcutsSettings.pinnedShortcuts.isEmpty()) {
+                            SettingsCardDivider()
+                            Text(
+                                text = "No pins yet. Use \"Pin to Home\" in any playlist, album, Liked Songs, or radio menu.",
+                                color = AppMuted,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        } else {
+                            pinShortcutsSettings.pinnedShortcuts.forEachIndexed { idx, pin ->
+                                SettingsCardDivider()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                ) {
+                                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = pin.title,
+                                            color = AppText,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                        val typeLabel = when (pin.type) {
+                                            com.music.spotui.data.preferences.PinnedShortcutType.PLAYLIST -> "Playlist"
+                                            com.music.spotui.data.preferences.PinnedShortcutType.ALBUM -> "Album"
+                                            com.music.spotui.data.preferences.PinnedShortcutType.LIKED_SONGS -> "Liked Songs"
+                                            com.music.spotui.data.preferences.PinnedShortcutType.RADIO_STATION -> "Live Radio"
+                                            com.music.spotui.data.preferences.PinnedShortcutType.SIRIUSXM -> "SiriusXM"
+                                        }
+                                        Text(
+                                            text = if (pin.subtitle.isNotBlank()) "$typeLabel · ${pin.subtitle}" else typeLabel,
+                                            color = AppMuted,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { com.music.spotui.data.preferences.HomePinShortcutsPref.movePin(ctx, pin.id, moveUp = true) },
+                                        enabled = idx > 0,
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.KeyboardArrowUp,
+                                            contentDescription = "Move up",
+                                            tint = if (idx > 0) AppText else AppMuted.copy(alpha = 0.35f),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { com.music.spotui.data.preferences.HomePinShortcutsPref.movePin(ctx, pin.id, moveUp = false) },
+                                        enabled = idx < pinShortcutsSettings.pinnedShortcuts.lastIndex,
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Move down",
+                                            tint = if (idx < pinShortcutsSettings.pinnedShortcuts.lastIndex) AppText else AppMuted.copy(alpha = 0.35f),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { com.music.spotui.data.preferences.HomePinShortcutsPref.removePin(ctx, pin.id) },
+                                    ) {
+                                        Icon(
+                                            imageVector = androidx.compose.material.icons.Icons.Rounded.Close,
+                                            contentDescription = "Remove pin",
+                                            tint = AppMuted,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            var videoBackdropExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             SettingsCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1236,21 +1422,51 @@ fun SettingsScreen(
                             onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setBehindScreenArtwork(ctx, it) },
                         )
                         SettingsCardDivider()
-                        val behindVideoOn = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo
                         OptionRow(
                             label = stringResource(R.string.aa_behind_video_title),
                             detail = stringResource(R.string.aa_behind_video_detail),
-                            checked = behindVideoOn,
+                            checked = com.music.spotui.data.preferences.VideoBackdropPrefs.behindScreenVideo,
                             onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setBehindScreenVideo(ctx, it) },
                         )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            SettingsCard {
+                val autoVideoPip = com.music.spotui.data.preferences.VideoBackdropPrefs.autoPipOnLeave
+                val miniAudioPip = com.music.spotui.data.preferences.SongPipPref.on
+                val pipMasterOn = autoVideoPip || miniAudioPip
+                OptionRow(
+                    label = "Picture-in-Picture",
+                    detail = "Keep video or audio playback controls in a small window when leaving the app.",
+                    checked = pipMasterOn,
+                    onChecked = { enabled ->
+                        if (enabled) {
+                            com.music.spotui.data.preferences.VideoBackdropPrefs.setAutoPipOnLeave(ctx, true)
+                        } else {
+                            com.music.spotui.data.preferences.VideoBackdropPrefs.setAutoPipOnLeave(ctx, false)
+                            com.music.spotui.data.preferences.SongPipPref.set(ctx, false)
+                        }
+                    },
+                )
+                androidx.compose.animation.AnimatedVisibility(visible = pipMasterOn) {
+                    Column {
                         SettingsCardDivider()
                         Box(Modifier.padding(start = 16.dp)) {
                             OptionRow(
-                                label = stringResource(R.string.aa_auto_pip_title),
-                                detail = stringResource(R.string.aa_auto_pip_detail),
-                                checked = com.music.spotui.data.preferences.VideoBackdropPrefs.autoPipOnLeave && behindVideoOn,
-                                enabled = behindVideoOn,
+                                label = "Auto-PiP for video",
+                                detail = "Enters PiP with playback controls when leaving the app during video playback; locking stays audio-only.",
+                                checked = autoVideoPip,
                                 onChecked = { com.music.spotui.data.preferences.VideoBackdropPrefs.setAutoPipOnLeave(ctx, it) },
+                            )
+                        }
+                        SettingsCardDivider()
+                        Box(Modifier.padding(start = 16.dp)) {
+                            OptionRow(
+                                label = "Mini-player PiP for audio",
+                                detail = "Keeps cover, lyrics, and playback controls in a small window when leaving the app during audio playback.",
+                                checked = miniAudioPip,
+                                onChecked = { com.music.spotui.data.preferences.SongPipPref.set(ctx, it) },
                             )
                         }
                     }
@@ -1258,21 +1474,28 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(10.dp))
             SettingsCard {
+                val canvasActive = energy.canvasEnabled && !energy.policy.saverEnabled
                 OptionRow(
                     label = stringResource(R.string.settings_item_canvas_title),
                     detail = stringResource(if (energy.policy.saverEnabled) R.string.energy_saver_summary else R.string.video_settings_canvas_subtitle),
-                    checked = energy.canvasEnabled && !energy.policy.saverEnabled,
+                    checked = canvasActive,
                     enabled = !energy.policy.saverEnabled,
                     onChecked = app.myspoti.power.EnergySettings::setCanvasEnabled,
                 )
-                SettingsCardDivider()
-                var canvasWifiOnly by remember { mutableStateOf(com.music.spotui.data.preferences.isCanvasWifiOnly(ctx)) }
-                OptionRow(
-                    label = stringResource(R.string.canvas_wifi_only),
-                    detail = stringResource(R.string.canvas_wifi_only_detail),
-                    checked = canvasWifiOnly,
-                    onChecked = { canvasWifiOnly = it; com.music.spotui.data.preferences.setCanvasWifiOnly(ctx, it) },
-                )
+                androidx.compose.animation.AnimatedVisibility(visible = canvasActive) {
+                    Column {
+                        SettingsCardDivider()
+                        var canvasWifiOnly by remember { mutableStateOf(com.music.spotui.data.preferences.isCanvasWifiOnly(ctx)) }
+                        Box(Modifier.padding(start = 16.dp)) {
+                            OptionRow(
+                                label = stringResource(R.string.canvas_wifi_only),
+                                detail = stringResource(R.string.canvas_wifi_only_detail),
+                                checked = canvasWifiOnly,
+                                onChecked = { canvasWifiOnly = it; com.music.spotui.data.preferences.setCanvasWifiOnly(ctx, it) },
+                            )
+                        }
+                    }
+                }
                 SettingsCardDivider()
                 OptionRow(
                     label = stringResource(R.string.settings_music_video_title),
@@ -1302,13 +1525,6 @@ fun SettingsScreen(
                     detail = stringResource(R.string.settings_solid_nav_detail),
                     checked = com.music.spotui.data.preferences.SolidNavBar.on,
                     onChecked = { com.music.spotui.data.preferences.SolidNavBar.set(ctx, it) },
-                )
-                SettingsCardDivider()
-                OptionRow(
-                    label = stringResource(R.string.settings_song_pip_title),
-                    detail = stringResource(R.string.settings_song_pip_detail),
-                    checked = com.music.spotui.data.preferences.SongPipPref.on,
-                    onChecked = { com.music.spotui.data.preferences.SongPipPref.set(ctx, it) },
                 )
                 SettingsCardDivider()
                 var floatingPillOn by remember { mutableStateOf(com.music.spotui.data.preferences.AudioauraThemePref.showFloatingMediaPill) }
@@ -1410,6 +1626,35 @@ fun SettingsScreen(
                 SourcesBlock(app.myspoti.extensions.Action.AUDIO_SOURCE, navController)
             if (com.music.spotui.extensions.Extensions.sources(app.myspoti.extensions.Action.DOWNLOAD_SOURCE).isNotEmpty())
                 SourcesBlock(app.myspoti.extensions.Action.DOWNLOAD_SOURCE, navController)
+            Text(
+                text = "PLAYBACK & FALLBACK SOURCES",
+                color = AppText,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
+            )
+            SettingsCard {
+                SettingsNavRow(
+                    title = stringResource(R.string.aa_filter_sources_title),
+                    detail = stringResource(R.string.aa_settings_source_filters_detail),
+                    onClick = { showSourceSheet = true },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_allow_yt_fallback_title),
+                    detail = stringResource(R.string.aa_allow_yt_fallback_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.allowYouTubeFallback,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setAllowYouTubeFallback(ctx, it) },
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = stringResource(R.string.aa_prefer_music_video_title),
+                    detail = stringResource(R.string.aa_prefer_music_video_detail),
+                    checked = com.music.spotui.data.preferences.AudioauraFilterPrefs.preferMusicVideo,
+                    onChecked = { com.music.spotui.data.preferences.AudioauraFilterPrefs.setPreferMusicVideo(ctx, it) },
+                )
+            }
             // Where searches, albums and artists come from: the metadata providers, in their order.
             Section(R.string.metadata_title)
             SettingsCard {
@@ -1602,18 +1847,6 @@ fun SettingsScreen(
                         },
                     )
                 }
-                SettingsCardDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_export_button),
-                    detail = "Export app preferences only to JSON",
-                    onClick = { exportLauncher.launch("potify_settings_backup.json") },
-                )
-                SettingsCardDivider()
-                SettingsNavRow(
-                    title = stringResource(R.string.settings_import_button),
-                    detail = "Restore app preferences only from JSON",
-                    onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                )
             }
             }
             // Clear of the mini player and the navigation bar, as every other page (96 dp left the
@@ -1866,343 +2099,92 @@ private fun SettingsCategoryRow(
     }
 }
 
-/** Transitions in the Playback tab: what is on, one line; its choices and AutoMix's options on their own page. */
+/** Transitions in the Playback tab: reflects active Off / Gapless / Smart Crossfade · Xs state. */
 @Composable
 private fun TransitionsLink(onOpen: () -> Unit) {
-    val seconds = com.music.spotui.data.preferences.CrossfadePref.seconds
+    val summary = com.music.spotui.data.preferences.TransitionPref.formatSummary(
+        gaplessOn = com.music.spotui.data.preferences.GaplessPref.on,
+        crossfadeSeconds = com.music.spotui.data.preferences.CrossfadePref.seconds,
+    )
     SettingsNavRow(
         title = stringResource(R.string.settings_transitions_title),
         detail = stringResource(R.string.settings_transitions_detail),
-        value = when (com.music.spotui.data.preferences.TransitionPref.mode) {
-            TransitionMode.AUTOMIX -> stringResource(R.string.settings_automix_title)
-            TransitionMode.CROSSFADE -> stringResource(R.string.settings_transition_crossfade_value, seconds)
-            TransitionMode.OFF -> stringResource(R.string.settings_crossfade_off)
-        },
+        value = summary,
         valueColor = AppText.copy(alpha = 0.85f),
         onClick = onOpen,
     )
 }
 
 /**
- * Transitions: off, a crossfade (its length under it) or AutoMix (its options under it), with
- * what the choice does in one line.
+ * Transitions: three clean modes — Off, Gapless (default), and Smart Crossfade.
+ * Legacy broken Spotify AutoMix code paths are removed.
  */
 @Composable
 private fun TransitionsRow() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val transition = com.music.spotui.data.preferences.TransitionPref
-    val automix = com.music.spotui.automix.AutoMix
-    val mode = transition.mode
-    var intro by remember { mutableStateOf(false) }
+    val mode = com.music.spotui.data.preferences.TransitionPref.mode
+    val spotifyAutomixOn by com.music.spotui.data.preferences.SpotifyAutomixPref.state.collectAsState()
     Spacer(Modifier.height(10.dp))
     SettingsCard {
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Text(stringResource(R.string.settings_transitions_title), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
             Text(
-                stringResource(R.string.settings_transitions_detail),
-                color = AppMuted, fontSize = 12.5.sp,
+                text = stringResource(R.string.settings_transitions_title),
+                color = AppText,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Choose how Media3 transitions between consecutive music tracks.",
+                color = AppMuted,
+                fontSize = 12.5.sp,
                 modifier = Modifier.padding(top = 2.dp),
             )
             Row(
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 12.dp),
             ) {
-                SettingsChoiceChip(stringResource(R.string.settings_crossfade_off), mode == TransitionMode.OFF) { transition.set(ctx, TransitionMode.OFF) }
-                SettingsChoiceChip(stringResource(R.string.settings_crossfade_title), mode == TransitionMode.CROSSFADE) { transition.set(ctx, TransitionMode.CROSSFADE) }
-                SettingsChoiceChip(stringResource(R.string.settings_automix_title), mode == TransitionMode.AUTOMIX) {
-                    transition.set(ctx, TransitionMode.AUTOMIX)
-                    if (!com.music.spotui.ui.components.AutoMixIntro.seen) intro = true
-                }
+                SettingsChoiceChip(
+                    label = "Off",
+                    selected = mode == TransitionMode.OFF,
+                ) { com.music.spotui.data.preferences.TransitionPref.set(ctx, TransitionMode.OFF) }
+                SettingsChoiceChip(
+                    label = "Gapless",
+                    selected = mode == TransitionMode.GAPLESS,
+                ) { com.music.spotui.data.preferences.TransitionPref.set(ctx, TransitionMode.GAPLESS) }
+                SettingsChoiceChip(
+                    label = "Smart Crossfade",
+                    selected = mode == TransitionMode.SMART_CROSSFADE,
+                ) { com.music.spotui.data.preferences.TransitionPref.set(ctx, TransitionMode.SMART_CROSSFADE) }
             }
-            Text(
-                stringResource(when (mode) {
-                    TransitionMode.OFF -> R.string.settings_transition_off_detail
-                    TransitionMode.CROSSFADE -> R.string.settings_transition_crossfade_detail
-                    TransitionMode.AUTOMIX -> R.string.settings_transition_automix_detail
-                }),
-                color = AppMuted, fontSize = 12.5.sp, lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 10.dp),
-            )
-            // The long explanation of AutoMix, as the Immersive page gives it under the choice.
-            if (mode == TransitionMode.AUTOMIX) Text(
-                stringResource(R.string.settings_automix_detail),
-                color = AppMuted, fontSize = 12.5.sp, lineHeight = 17.sp,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            // Why the song playing will not mix into the next one, while that is so.
-            if (mode == TransitionMode.AUTOMIX) com.music.spotui.ui.components.autoMixReasonText(automix.whyNot())?.let {
-                Text(stringResource(it), color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
-            }
-            if (mode == TransitionMode.AUTOMIX && !com.music.spotui.extensions.Extensions.hasAudioSource()) {
-                Text(
-                    "Note: True dual-deck beat mixing, bass swaps, and echo tails run on local files, downloads, YouTube Music, and extension-routed Spotify tracks. Raw Spotify Web Player only supports a sequential fade.",
-                    color = AppMuted,
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    modifier = Modifier.padding(top = 6.dp),
+        }
+        androidx.compose.animation.AnimatedVisibility(visible = mode == TransitionMode.SMART_CROSSFADE) {
+            Column {
+                SettingsCardDivider()
+                com.music.spotui.ui.components.CrossfadeSlider(
+                    accent = AppAccent,
+                    text = AppText,
+                    muted = AppMuted,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+                )
+                SettingsCardDivider()
+                OptionRow(
+                    label = "Use YouTube / Lossless stream for Spotify Automix",
+                    detail = "Resolves Spotify tracks through AudioAura's Media3 stream layer so dual-deck crossfade works on Spotify playlists.",
+                    checked = spotifyAutomixOn,
+                    onChecked = { com.music.spotui.data.preferences.SpotifyAutomixPref.set(ctx, it) },
                 )
             }
-            if (mode == TransitionMode.AUTOMIX) {
-                Spacer(Modifier.height(10.dp))
-                SettingsChoiceChip(
-                    label = "Apply Club DJ Preset",
-                    selected = automix.orpheon && automix.segue && automix.style == 0 && automix.djEq && automix.harmonic &&
-                        (automix.ideas and automix.REAL_DJ_IDEAS_MASK) == automix.REAL_DJ_IDEAS_MASK,
-                ) {
-                    automix.applyRealDjPreset()
-                }
-            }
-            // Any length from 1 to 12 s on a slider (it was four fixed choices).
-            if (mode == TransitionMode.CROSSFADE) com.music.spotui.ui.components.CrossfadeSlider(
-                com.music.spotui.ui.theme.AppAccent, AppText, AppMuted, Modifier.padding(top = 12.dp))
         }
     }
-    if (mode == TransitionMode.AUTOMIX) {
-        Spacer(Modifier.height(14.dp))
-        SettingsCard {
-            // The data-plan transitions are the blend's own engine; the session DJ steers only the older planner.
-            if (automix.style == 0) {
-                OptionRow(stringResource(R.string.settings_automix_segue), stringResource(R.string.settings_automix_segue_detail),
-                    checked = automix.segue, onChecked = automix::changeSegue)
-                SettingsCardDivider()
-            }
-            if (!automix.segueActive) {
-                OptionRow(stringResource(R.string.settings_automix_session), stringResource(R.string.settings_automix_session_detail),
-                    checked = automix.sessionDj, onChecked = automix::changeSessionDj)
-                SettingsCardDivider()
-            }
-            // The planner: Orpheon by default, the earlier one as a way back.
-            OptionRow(stringResource(R.string.settings_automix_orpheon), stringResource(R.string.settings_automix_orpheon_detail),
-                checked = automix.orpheon, onChecked = automix::changeOrpheon)
-            // Expose Orpheon's DJ mix controls (bass handover, vocal clear, echo tail, on-beat drops, energy style, gentle tempo).
-            for (idea in app.myspoti.automix.segue.MixIdea.values()) {
-                SettingsCardDivider()
-                OptionRow(idea.title, idea.detail,
-                    checked = automix.hasIdea(idea), enabled = automix.orpheon, onChecked = { automix.changeIdea(idea, it) })
-            }
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_album_order), stringResource(R.string.settings_automix_album_order_detail),
-                checked = automix.albumOrder, onChecked = automix::changeAlbumOrder)
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_podcasts), stringResource(R.string.settings_automix_podcasts_detail),
-                checked = automix.mixPodcasts, onChecked = automix::changeMixPodcasts)
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_harmonic), stringResource(R.string.settings_automix_harmonic_detail),
-                checked = automix.harmonic, onChecked = automix::changeHarmonic)
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_eq), stringResource(R.string.settings_automix_eq_detail),
-                checked = automix.djEq, onChecked = automix::changeDjEq)
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_show), stringResource(R.string.settings_automix_show_detail),
-                checked = automix.showInPlayer, onChecked = automix::changeShowInPlayer)
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_mobile_data), stringResource(R.string.settings_automix_mobile_data_detail),
-                checked = automix.analyzeOnMobileData, onChecked = automix::changeAnalyzeOnMobileData)
-        }
-        // Chips wrap: the style's labels do not fit one line in every language.
-        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-        @Composable
-        fun Choices(title: Int, detail: Int?, labels: List<Int>, selected: Int, pick: (Int) -> Unit) =
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(stringResource(title), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                detail?.let { Text(stringResource(it), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp)) }
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
-                    labels.forEachIndexed { i, l -> SettingsChoiceChip(stringResource(l), selected == i) { pick(i) } }
-                }
-            }
-        Spacer(Modifier.height(14.dp))
-        SettingsCard {
-            Choices(R.string.settings_automix_on_next, R.string.settings_automix_on_next_detail,
-                listOf(R.string.settings_automix_next_cut, R.string.settings_automix_next_quick, R.string.settings_automix_next_full),
-                automix.nextStyle, automix::changeNextStyle)
-            SettingsCardDivider()
-            Choices(R.string.settings_automix_style, R.string.settings_automix_style_detail,
-                listOf(R.string.settings_automix_style_blend, R.string.settings_automix_style_cut, R.string.settings_automix_style_fade),
-                automix.style, automix::changeStyle)
-            SettingsCardDivider()
-            Choices(R.string.settings_automix_length, R.string.settings_automix_length_detail,
-                listOf(R.string.settings_automix_length_short, R.string.settings_automix_length_auto, R.string.settings_automix_length_long),
-                automix.mixLength, automix::changeMixLength)
-            SettingsCardDivider()
-            AutoMixDurationBoundsRow()
-            SettingsCardDivider()
-            OptionRow(stringResource(R.string.settings_automix_performance), stringResource(R.string.settings_automix_performance_detail),
-                checked = automix.performancePriority, onChecked = automix::changePerformancePriority)
-            SettingsCardDivider()
-            Choices(R.string.settings_automix_tempo, R.string.settings_automix_tempo_detail,
-                listOf(R.string.settings_automix_tempo_strict, R.string.settings_automix_tempo_normal, R.string.settings_automix_tempo_wide),
-                automix.tempoRange, automix::changeTempoRange)
-            if (automix.showInPlayer) {
-                SettingsCardDivider()
-                Choices(R.string.settings_automix_pulse, null,
-                    listOf(R.string.settings_crossfade_off, R.string.settings_automix_pulse_subtle, R.string.settings_automix_pulse_strong),
-                    automix.pulseLevel, automix::changePulseLevel)
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-        SettingsCard {
-            SettingsNavRow(
-                title = stringResource(R.string.aa_spotify_automix_handoff_title),
-                detail = stringResource(R.string.aa_spotify_automix_handoff_detail),
-                onClick = {
-                    val npUri = com.music.spotui.di.SongPlayer.nowPlaying.value.contextUri
-                        .ifBlank { com.music.spotui.di.SongPlayer.nowPlaying.value.uri }
-                    val intent = if (npUri.startsWith("spotify:")) {
-                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(npUri))
-                            .setPackage("com.spotify.music")
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    } else {
-                        ctx.packageManager.getLaunchIntentForPackage("com.spotify.music")
-                    }
-                    val ok = intent != null && runCatching { ctx.startActivity(intent) }.isSuccess
-                    if (!ok) {
-                        android.widget.Toast.makeText(ctx, R.string.aa_spotify_automix_handoff_missing, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                },
-            )
-            SettingsCardDivider()
-            AutoMixDiagnosticsPanel()
-            SettingsCardDivider()
-            AutoMixCacheRow()
-        }
-    }
-    if (intro) androidx.compose.material3.AlertDialog(
-        onDismissRequest = { intro = false; com.music.spotui.ui.components.AutoMixIntro.markSeen() },
-        containerColor = tone(0xFF282828),
-        title = { Text(stringResource(R.string.settings_automix_intro_title), color = AppText) },
-        text = { Text(stringResource(R.string.settings_automix_intro_text), color = AppMuted) },
-        confirmButton = {
-            androidx.compose.material3.TextButton(onClick = { intro = false; com.music.spotui.ui.components.AutoMixIntro.markSeen() }) {
-                Text(stringResource(R.string.settings_automix_intro_ok), color = com.music.spotui.ui.theme.AppAccent)
-            }
-        },
+    Text(
+        text = "Smart Crossfade uses a dual-deck Media3 mixer with equal-power overlap and 10s standby pre-buffering. It applies to YouTube/YTM, local files, downloads, extensions, and Media3-backed streams. Podcasts, audiobooks, Live Radio, SiriusXM, repeat-one, and manual skips always bypass crossfade. Hidden WebView and external Spotify Connect playback are bypassed gracefully unless the toggle above is enabled.",
+        color = AppMuted,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
     )
 }
 
-@Composable
-private fun AutoMixDurationBoundsRow() {
-    val automix = com.music.spotui.automix.AutoMix
-    var minText by androidx.compose.runtime.remember(automix.minDurationSeconds) { androidx.compose.runtime.mutableStateOf(automix.minDurationSeconds.toString()) }
-    var maxText by androidx.compose.runtime.remember(automix.maxDurationSeconds) { androidx.compose.runtime.mutableStateOf(automix.maxDurationSeconds.toString()) }
-    val minValue = minText.toIntOrNull()?.takeIf { it in 0..90 }
-    val maxValue = maxText.toIntOrNull()?.takeIf { it in 0..90 }
-    val valid = minValue != null && maxValue != null && (maxValue == 0 || minValue <= maxValue)
-    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.settings_automix_duration), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-        Text(stringResource(R.string.settings_automix_duration_detail), color = AppMuted, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
-        Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-            androidx.compose.material3.OutlinedTextField(minText, { minText = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.settings_automix_duration_min)) },
-                singleLine = true, isError = minValue == null || (maxValue != null && maxValue > 0 && minValue > maxValue),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.weight(1f))
-            androidx.compose.material3.OutlinedTextField(maxText, { maxText = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.settings_automix_duration_max)) },
-                singleLine = true, isError = maxValue == null || (minValue != null && maxValue != 0 && minValue > maxValue),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.weight(1f))
-        }
-        if (!valid) Text(stringResource(R.string.settings_automix_duration_error), color = com.music.spotui.ui.theme.AppAccent, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-        else if (minValue != automix.minDurationSeconds || maxValue != automix.maxDurationSeconds) {
-            androidx.compose.material3.TextButton(onClick = { automix.changeDurationBounds(minValue, maxValue) }, modifier = Modifier.align(androidx.compose.ui.Alignment.End)) {
-                Text(stringResource(R.string.settings_automix_duration_apply))
-            }
-        }
-    }
-}
-
-/** Event-driven status and recent AutoMix events; copied text is redacted before leaving the app. */
-@Composable
-private fun AutoMixDiagnosticsPanel() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboard.current
-    val clipboardScope = androidx.compose.runtime.rememberCoroutineScope()
-    val expandedState = remember { mutableStateOf(false) }
-    val expanded = expandedState.value
-    val events = com.music.spotui.automix.AutoMix.journalSnapshot
-    val cue by com.music.spotui.di.LocalPlayer.mixCue
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.settings_automix_diagnostics), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    stringResource(if (cue == null) R.string.settings_automix_diagnostics_no_plan else
-                        if (cue?.mixing == true) R.string.settings_automix_diagnostics_running else R.string.settings_automix_diagnostics_planned),
-                    color = AppMuted, fontSize = 12.sp,
-                )
-            }
-            androidx.compose.material3.TextButton(onClick = {
-                val reason = com.music.spotui.ui.components.autoMixReasonText(com.music.spotui.automix.AutoMix.whyNot())
-                    ?.let(context.resources::getString).orEmpty()
-                val cueLine = cue?.let {
-                    "${if (it.mixing) "running" else "planned"} ${it.style}, A ${it.exitMs}-${it.endMs} ms, B ${it.entryMs}-${it.resumeMs} ms"
-                } ?: "no transition planned"
-                val safeEvents = com.music.spotui.automix.AutoMixDiagnostics.safeJournal(events.takeLast(20))
-                val report = buildString {
-                    appendLine("AutoMix diagnostics")
-                    appendLine("Enabled: ${com.music.spotui.automix.AutoMix.on}")
-                    appendLine("Transition: $cueLine")
-                    if (reason.isNotBlank()) appendLine("Reason: $reason")
-                    appendLine("Recent events:")
-                    safeEvents.forEach { appendLine(it) }
-                }
-                clipboardScope.launch {
-                    clipboard.setClipEntry(
-                        androidx.compose.ui.platform.ClipEntry(
-                            android.content.ClipData.newPlainText("AutoMix diagnostics", report),
-                        ),
-                    )
-                }
-            }) { Text(stringResource(R.string.settings_automix_diagnostics_copy), color = com.music.spotui.ui.theme.AppAccent) }
-            androidx.compose.material3.TextButton(onClick = { expandedState.value = !expanded }) {
-                Text(stringResource(if (expanded) R.string.settings_automix_diagnostics_hide else R.string.settings_automix_diagnostics_show), color = com.music.spotui.ui.theme.AppAccent)
-            }
-        }
-        if (expanded) {
-            cue?.let {
-                Text(
-                    stringResource(R.string.settings_automix_diagnostics_cue,
-                        stringResource(if (it.mixing) R.string.settings_automix_diagnostics_running_short else R.string.settings_automix_diagnostics_planned_short),
-                        it.style.name, it.exitMs, it.endMs, it.entryMs, it.resumeMs),
-                    color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            com.music.spotui.ui.components.autoMixReasonText(com.music.spotui.automix.AutoMix.whyNot())?.let {
-                Text(stringResource(it), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-            }
-            val visible = events.takeLast(12)
-            if (visible.isEmpty()) Text(stringResource(R.string.settings_automix_diagnostics_empty), color = AppMuted, fontSize = 12.sp)
-            else visible.forEach { Text(it, color = AppMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp)) }
-            Text(stringResource(R.string.settings_automix_diagnostics_privacy), color = AppMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
-        }
-    }
-}
-
-/** The AutoMix analyses kept on the phone: their space, and a button that drops them (analysed again when played). */
-@Composable
-private fun AutoMixCacheRow() {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var refresh by remember { mutableStateOf(0) }
-    val bytes by androidx.compose.runtime.produceState<Long?>(null, refresh) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.music.spotui.automix.AutoMix.cacheBytes() }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)) {
-        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.settings_automix_cache), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                bytes?.let { stringResource(R.string.settings_automix_cache_detail, android.text.format.Formatter.formatShortFileSize(ctx, it)) }.orEmpty(),
-                color = AppMuted, fontSize = 12.sp,
-            )
-        }
-        androidx.compose.material3.TextButton(
-            enabled = (bytes ?: 0L) > 0L,
-            onClick = {
-                scope.launch {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.music.spotui.automix.AutoMix.clearCache() }
-                    refresh++
-                }
-            },
-        ) { Text(stringResource(R.string.settings_automix_cache_clear), color = com.music.spotui.ui.theme.AppAccent) }
-    }
-}
 
 /**
  * "Music account": Spotify or none, as chips.

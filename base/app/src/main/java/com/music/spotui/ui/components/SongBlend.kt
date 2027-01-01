@@ -8,6 +8,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,12 +54,15 @@ fun rememberSongBlend(): SongBlend? {
     val from = SongPlayer.fadingOut.value
     val reduceMotion = rememberReduceMotion()
     val blend = remember(from, reduceMotion) { from?.takeIf { !reduceMotion }?.let(::SongBlend) }
-    LaunchedEffect(blend) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(blend, lifecycle) {
         val b = blend ?: return@LaunchedEffect
-        while (true) {
-            // Paused mid-fade, the progress holds still: a few checks a second instead of every frame.
-            if (!LocalPlayer.isPlaying()) { kotlinx.coroutines.delay(250); continue }
-            withFrameNanos { b.t.floatValue = LocalPlayer.fadeProgress() }
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                // Paused mid-fade, the progress holds still: a few checks a second instead of every frame.
+                if (!LocalPlayer.isPlaying()) { kotlinx.coroutines.delay(250); continue }
+                withFrameNanos { b.t.floatValue = LocalPlayer.fadeProgress() }
+            }
         }
     }
     return blend

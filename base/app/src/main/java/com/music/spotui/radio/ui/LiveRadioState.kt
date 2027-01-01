@@ -239,7 +239,7 @@ internal fun announceShuffle(context: android.content.Context, result: com.music
     android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
 }
 
-/** A station's concise line under its name: country, first genre, and bitrate (`USA · disco · 128 kbps`). */
+/** A station's concise line under its name: country code, first genre, and bitrate (`US · Jazz · 320 kbps`). */
 fun stationSubtitle(station: RadioStation): String =
     if (station.isYouTubeLive) {
         listOfNotNull(
@@ -247,9 +247,14 @@ fun stationSubtitle(station: RadioStation): String =
             station.tags.firstOrNull()?.takeIf { it.isNotBlank() && it != station.channelName },
         ).joinToString(" · ")
     } else {
+        val cc = station.countryCode.trim().uppercase(Locale.ROOT)
+            .takeIf { it.isNotBlank() }
+            ?: station.country.trim().takeIf { it.isNotBlank() }
+        val primaryTag = station.tags.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
         listOfNotNull(
-            station.country.takeIf { it.isNotBlank() },
-            station.tags.firstOrNull()?.takeIf { it.isNotBlank() },
+            cc,
+            primaryTag,
             station.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },
         ).joinToString(" · ")
     }

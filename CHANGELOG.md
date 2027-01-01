@@ -2,6 +2,17 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.35
+
+- **Live Radio Metadata & Artwork Pipeline**: Added `RadioMetadataParser` (Icecast `IcyInfo`, HLS ID3, Ogg `VorbisComment`, junk/URL/ad filtering, deduplication), `RadioArtworkResolver` (in-memory LRU cache + in-flight deduplication + Spotify → YouTube Music → MusicBrainz/CAA waterfall with original-album anti-compilation scoring), and `RadioStationCoverResolver` (persistent cache + artist-photo, favicon, homepage `og:image`/`apple-touch-icon`, and Wikipedia fallbacks).
+- **Smart Crossfade Dual-Deck Mixer**: Rebuilt `Playback -> Transitions` with **Off**, **Gapless** (default), and **Smart Crossfade** (`1–12s` equal-power blend, pre-buffered standby deck, atomic role swap, strict bypass for podcasts/audiobooks/radio/repeat-one/manual skips, and optional **Use YouTube / Lossless stream for Spotify Automix** toggle). Disabled legacy broken `AutoMix` mode.
+- **Pin Shortcuts on Home, Shuffle+ & Custom Home Greeting**: Added native **Pin Shortcuts on Home** (reorderable + "Show only my pins"), **Shuffle+** (Fisher-Yates true random shuffle on Shuffle long-press & playlist/album menus), and 3-mode **Home greeting** customization (Account username, Custom name/title, Greeting only).
+- **Settings Cleanup & Battery Efficiency**: Merged duplicate Picture-in-Picture toggles, consolidated Backup & Restore into **Accounts** (renamed Stats section to *History Imports & Ledger*), moved source-routing toggles to **Sources**, converted quality/4th-tab pickers to compact bottom sheets, enforced `AnimatedVisibility` on child controls, tightened wake-lock timeouts with `try/finally` + 5-minute idle-pause service stop, paused radio metadata polling when paused, gated UI loops/backdrop blur to `STARTED`, and cleared video surfaces off-screen when PiP is off.
+- **Wired Controls & Fixes**: Wired `AndroidAutoPrefs.fourthTab`, `includeRadioInQuickPicks`, and `includeAudiobooksInQuickPicks` in `AutoBrowser`, wired `AudioauraFilterPrefs.preferMusicVideo` in `MusicVideoController`, tightened the mini-player layout spacing, fixed all 23 `:host-android:lintDebug` errors (`UnstableApi` opt-ins + `MissingTranslation`), and cleaned up Settings/controller warnings.
+- **Automix Camelot Key Matching**: Integrated Camelot Wheel system representation (`CamelotKey`) for musical key harmonic matching and score calculation during Automix transitions.
+- **AI Audiobook Catch-Up Recaps**: Added `AudiobookRecapManager` and `RecapSpeechSynthesizer` with configurable inactivity thresholds (`AudiobookRecapPref`) for generating spoiler-free narrative recap scripts and TTS playback when resuming audiobooks.
+- **Playback Analytics**: Introduced `PlaybackAnalyticsTracker` and SQLite-backed `AnalyticsDatabase` to log play, skip, and completion events with time-of-day binning across music and audiobooks.
+
 ## 1.5.34
 
 - **Built-In AudioAura Jam Cellular Relay**: Included `https://audioaura-jam-relay.onrender.com` as the default `JamRelayClient.DEFAULT_RELAY_URL` out of the box (still strictly off on Wi-Fi and auto-enabled off Wi-Fi / on cellular & Wireless Android Auto). Users can still override or clear it anytime from the Jam sheet's relay badge.

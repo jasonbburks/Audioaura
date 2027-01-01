@@ -151,14 +151,33 @@ object AutoBrowser {
         else -> null
     }
 
-    // ── Strictly 4 Root Tabs: Home | Music | Talk & Books | Live ──
+    // ── Strictly 4 Root Tabs: Home | Music | Talk & Books | Configured 4th Tab ──
 
-    private fun rootTabs(context: Context): List<MediaItem> = listOf(
-        tab(context, BROWSE_ROOT_HOME, context.getString(R.string.aa_home), resource(context, "aa_ic_home"), grid = true),
-        tab(context, BROWSE_ROOT_MUSIC, "Music", resource(context, "aa_ic_library"), grid = true),
-        tab(context, BROWSE_ROOT_TALK_BOOKS, "Talk & Books", resource(context, "aa_ic_podcasts"), grid = true),
-        tab(context, BROWSE_ROOT_LIVE, "Live", resource(context, "aa_ic_radio"), grid = true),
-    )
+    internal data class FourthTabSpec(val id: String, val title: String, val iconRes: String)
+
+    internal fun fourthTabSpec(tab: AndroidAutoPrefs.FourthTab): FourthTabSpec = when (tab) {
+        AndroidAutoPrefs.FourthTab.OFFLINE -> FourthTabSpec("offline", "Offline", "aa_ic_downloads")
+        AndroidAutoPrefs.FourthTab.RADIO -> FourthTabSpec(BROWSE_ROOT_LIVE, "Live", "aa_ic_radio")
+        AndroidAutoPrefs.FourthTab.AUDIOBOOKS -> FourthTabSpec("audiobooks", "Audiobooks", "aa_ic_library")
+        AndroidAutoPrefs.FourthTab.PODCASTS -> FourthTabSpec("podcasts", "Podcasts", "aa_ic_podcasts")
+    }
+
+    internal fun shouldIncludeQuickPick(
+        isRadio: Boolean,
+        isAudiobook: Boolean,
+        allowRadio: Boolean,
+        allowAudiobooks: Boolean,
+    ): Boolean = (!isRadio || allowRadio) && (!isAudiobook || allowAudiobooks)
+
+    private fun rootTabs(context: Context): List<MediaItem> {
+        val fourth = fourthTabSpec(AndroidAutoPrefs.fourthTab)
+        return listOf(
+            tab(context, BROWSE_ROOT_HOME, context.getString(R.string.aa_home), resource(context, "aa_ic_home"), grid = true),
+            tab(context, BROWSE_ROOT_MUSIC, "Music", resource(context, "aa_ic_library"), grid = true),
+            tab(context, BROWSE_ROOT_TALK_BOOKS, "Talk & Books", resource(context, "aa_ic_podcasts"), grid = true),
+            tab(context, fourth.id, fourth.title, resource(context, fourth.iconRes), grid = true),
+        )
+    }
 
     private fun tab(context: Context, id: String, title: String, icon: Uri, grid: Boolean): MediaItem {
         val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
@@ -210,14 +229,28 @@ object AutoBrowser {
                 emptyList()
             }
         }
-        val sxmFavs = com.music.spotui.radio.SiriusXmProxyClient.allSavedStations()
-            .map { com.music.spotui.radio.SiriusXmProxyClient.toRadioStation(it) }
-        val ytLive = (RadioFavoritesStore.list() + RadioCustomStreams.list())
-            .distinctBy { it.stationUuid }
-            .filter { it.isYouTubeLive || it.source == com.music.spotui.radio.RadioSource.YOUTUBE }
-        val liveRadio = (RadioFavoritesStore.traditionalList() + RadioCustomStreams.traditionalList())
-            .distinctBy { it.stationUuid }
-        val books = localAudiobooks(context)
+        val allowRadio = AndroidAutoPrefs.includeRadioInQuickPicks
+        val allowBooks = AndroidAutoPrefs.includeAudiobooksInQuickPicks
+        val sxmFavs = if (allowRadio) {
+            com.music.spotui.radio.SiriusXmProxyClient.allSavedStations()
+                .map { com.music.spotui.radio.SiriusXmProxyClient.toRadioStation(it) }
+        } else {
+            emptyList()
+        }
+        val ytLive = if (allowRadio) {
+            (RadioFavoritesStore.list() + RadioCustomStreams.list())
+                .distinctBy { it.stationUuid }
+                .filter { it.isYouTubeLive || it.source == com.music.spotui.radio.RadioSource.YOUTUBE }
+        } else {
+            emptyList()
+        }
+        val liveRadio = if (allowRadio) {
+            (RadioFavoritesStore.traditionalList() + RadioCustomStreams.traditionalList())
+                .distinctBy { it.stationUuid }
+        } else {
+            emptyList()
+        }
+        val books = if (allowBooks) localAudiobooks(context) else emptyList()
         val recents = recentsDeferred.await()
 
         // Slot 3: Personalized Pick (recent artist/album/playlist, else Playlists folder)
@@ -235,7 +268,7 @@ object AutoBrowser {
             out += browsable("playlists", context.getString(R.string.aa_playlists), ArtworkProvider.uriForFallback("playlists", "Playlists"), grid = true, group = quickGroup)
         }
 
-        // Slot 4: Personalized Pick (recent SiriusXM / Live station / audiobook, else Live tab)
+        // Slot 4: Personalized Pick (recent SiriusXM / Live station / audiobook, else Live or Albums tab)
         val pick4Station = sxmFavs.firstOrNull() ?: ytLive.firstOrNull() ?: liveRadio.firstOrNull()
         when {
             pick4Station != null -> out += radioStationItem(context, pick4Station, group = quickGroup, grid = true)
@@ -243,7 +276,8 @@ object AutoBrowser {
                 val b = books.first()
                 out += browsable("lbook:${b.id}", b.title, artLocalOrFallback(b.artUri, "audiobooks", b.title), subtitle = b.author, grid = true, group = quickGroup)
             }
-            else -> out += browsable(BROWSE_ROOT_LIVE, "Live", ArtworkProvider.uriForFallback("siriusxm", "Live"), grid = true, group = quickGroup)
+            allowRadio -> out += browsable(BROWSE_ROOT_LIVE, "Live", ArtworkProvider.uriForFallback("siriusxm", "Live"), grid = true, group = quickGroup)
+            else -> out += browsable("albums", context.getString(R.string.aa_albums), ArtworkProvider.uriForFallback("albums", "Albums"), grid = true, group = quickGroup)
         }
 
         // Row 2: Recently Played & Live (dynamic mix)

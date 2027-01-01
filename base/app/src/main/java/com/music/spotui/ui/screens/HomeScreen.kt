@@ -270,6 +270,7 @@ fun HomeFeedContent(
         }
     }
 
+    val pinSettings by com.music.spotui.data.preferences.HomePinShortcutsPref.state.collectAsState()
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace()),
@@ -324,12 +325,20 @@ fun HomeFeedContent(
                 HomeOfflineSection(navController)
             }
         }
-        if (showSpotifySource && !offlineOnlyFilter) {
+        if (pinSettings.enabled && (pinSettings.pinnedShortcuts.isNotEmpty() || (!pinSettings.showOnlyMyPins && showSpotifySource && !offlineOnlyFilter && !shortcuts.isNullOrEmpty()))) {
+            item(key = "home_shortcut_grid_2x3") {
+                val sortedPins = pinSettings.pinnedShortcuts.sortedBy { it.orderIndex }
+                val defaultItems = if (pinSettings.showOnlyMyPins || !showSpotifySource || offlineOnlyFilter) emptyList() else shortcuts.orEmpty()
+                PinnedAwareHomeShortcutGrid(navController, sortedPins, defaultItems)
+            }
+        } else if (showSpotifySource && !offlineOnlyFilter) {
             shortcuts?.let { tiles ->
                 item(key = "home_shortcut_grid_2x3") {
                     HomeShortcutGrid(navController, tiles.take(6))
                 }
             }
+        }
+        if (showSpotifySource && !offlineOnlyFilter) {
             item(key = "home_continue_listening_hero") {
                 ContinueListeningHeroSection(navController)
             }
@@ -418,14 +427,14 @@ private fun HomeHeaderRow(
 
     val cal = remember { java.util.Calendar.getInstance() }
     val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
-    val timeGreeting = when (hour) {
-        in 4..11 -> "Good morning"
-        in 12..16 -> "Good afternoon"
-        else -> "Good evening"
-    }
+    remember { com.music.spotui.data.preferences.HomeGreetingPref.ensureLoaded(context); true }
+    val greetingSettings by com.music.spotui.data.preferences.HomeGreetingPref.state.collectAsState()
     val profileName = com.music.spotui.data.api.ProfileCache.name
-    val firstName = profileName?.split(" ")?.firstOrNull()?.ifBlank { "Jason" } ?: "Jason"
-    val greetingText = "$timeGreeting, $firstName"
+    val greetingText = com.music.spotui.data.preferences.HomeGreetingPref.formatGreeting(
+        hour = hour,
+        settings = greetingSettings,
+        accountName = profileName,
+    )
 
     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
 
@@ -653,6 +662,187 @@ private fun HomeShortcutGrid(navController: NavController, items: List<HomeItem>
                     }
                 }
                 repeat(cols - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+private sealed interface ShortcutGridEntry {
+    data class Pinned(val pin: com.music.spotui.data.preferences.PinnedShortcut) : ShortcutGridEntry
+    data class Default(val item: HomeItem) : ShortcutGridEntry
+}
+
+private fun homeItemPinKey(item: HomeItem): String = when (item) {
+    is HomeItem.Playlist -> if (item.id == com.music.spotui.data.api.Api.LIKED_SONGS_ID) com.music.spotui.data.api.Api.LIKED_SONGS_ID else item.id
+    is HomeItem.Album -> item.id
+    else -> ""
+}
+
+private fun pinnedSourceLabel(type: com.music.spotui.data.preferences.PinnedShortcutType): String = when (type) {
+    com.music.spotui.data.preferences.PinnedShortcutType.SIRIUSXM -> "SiriusXM"
+    com.music.spotui.data.preferences.PinnedShortcutType.RADIO_STATION -> "Live Radio"
+    else -> "Spotify"
+}
+
+private fun onPinnedShortcutClick(
+    navController: NavController,
+    pin: com.music.spotui.data.preferences.PinnedShortcut,
+) {
+    when (pin.type) {
+        com.music.spotui.data.preferences.PinnedShortcutType.LIKED_SONGS ->
+            navController.navigate(Routes.Liked.route)
+        com.music.spotui.data.preferences.PinnedShortcutType.PLAYLIST ->
+            navController.navigate(com.music.spotui.ui.navigation.playlistRoute(pin.id, pin.title))
+        com.music.spotui.data.preferences.PinnedShortcutType.ALBUM ->
+            navController.navigate(com.music.spotui.ui.navigation.albumRoute(pin.title, pin.subtitle, pin.id))
+        com.music.spotui.data.preferences.PinnedShortcutType.RADIO_STATION -> {
+            val station = com.music.spotui.radio.RadioFavoritesStore.favorites[pin.id]?.station
+                ?: com.music.spotui.radio.RadioCustomStreams.list().firstOrNull { it.stationUuid == pin.id }
+                ?: com.music.spotui.radio.RadioStation(
+                    stationUuid = pin.id,
+                    name = pin.title,
+                    streamUrl = pin.uriOrRoute,
+                    homepage = "",
+                    favicon = pin.artworkUrl,
+                    tags = emptyList(),
+                    country = "",
+                    countryCode = "",
+                    language = "",
+                    codec = "",
+                    bitrateKbps = 0,
+                    votes = 0,
+                    clickCount = 0,
+                    lastCheckOk = true,
+                    hls = pin.uriOrRoute.contains(".m3u8", ignoreCase = true),
+                )
+            com.music.spotui.radio.RadioPlayer.play(station)
+        }
+        com.music.spotui.data.preferences.PinnedShortcutType.SIRIUSXM -> {
+            val station = com.music.spotui.radio.SiriusXmProxyClient.findStationByUuid(pin.id)
+                ?: com.music.spotui.radio.SiriusXmProxyClient.findStationByUuid(
+                    "${com.music.spotui.radio.SiriusXmProxyClient.STATION_PREFIX}${pin.id}",
+                )
+                ?: com.music.spotui.radio.RadioStation(
+                    stationUuid = pin.id,
+                    name = pin.title,
+                    streamUrl = pin.uriOrRoute,
+                    homepage = "",
+                    favicon = pin.artworkUrl,
+                    tags = listOf("siriusxm"),
+                    country = "",
+                    countryCode = "",
+                    language = "",
+                    codec = "",
+                    bitrateKbps = 0,
+                    votes = 0,
+                    clickCount = 0,
+                    lastCheckOk = true,
+                    hls = pin.uriOrRoute.contains(".m3u8", ignoreCase = true),
+                    source = com.music.spotui.radio.RadioSource.SIRIUSXM,
+                )
+            com.music.spotui.radio.RadioPlayer.play(station)
+        }
+    }
+}
+
+@OptIn(ExperimentalGlideComposeApi::class)
+@Composable
+private fun PinnedAwareHomeShortcutGrid(
+    navController: NavController,
+    pinned: List<com.music.spotui.data.preferences.PinnedShortcut>,
+    defaults: List<HomeItem>,
+) {
+    val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+    val cols = com.music.spotui.ui.components.windowSize().columns(2, 280.dp)
+    val pinnedIds = remember(pinned) { pinned.map { it.id }.toSet() }
+    val entries = remember(pinned, defaults) {
+        val list = ArrayList<ShortcutGridEntry>(pinned.size + 6)
+        pinned.forEach { list += ShortcutGridEntry.Pinned(it) }
+        val remaining = (6 - list.size).coerceAtLeast(0)
+        defaults.filter { homeItemPinKey(it) !in pinnedIds }.take(remaining).forEach {
+            list += ShortcutGridEntry.Default(it)
+        }
+        list
+    }
+    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+        entries.chunked(cols).forEach { rowEntries ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                rowEntries.forEach { entry ->
+                    val title: String
+                    val imageUrl: String
+                    val sourceLabel: String
+                    val onClick: () -> Unit
+                    val onPressHint: (() -> Unit)?
+                    when (entry) {
+                        is ShortcutGridEntry.Pinned -> {
+                            title = entry.pin.title
+                            imageUrl = entry.pin.artworkUrl
+                            sourceLabel = pinnedSourceLabel(entry.pin.type)
+                            onClick = { onPinnedShortcutClick(navController, entry.pin) }
+                            onPressHint = null
+                        }
+                        is ShortcutGridEntry.Default -> {
+                            title = entry.item.name
+                            imageUrl = entry.item.imageUrl
+                            sourceLabel = determineItemSource(entry.item)
+                            onClick = { onHomeItemClick(navController, entry.item) }
+                            onPressHint = { prefetchHomeItem(entry.item) }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .pressable(0.96f, onPressHint = onPressHint) { onClick() }
+                            .weight(1f)
+                            .height(58.dp)
+                            .liquidGlassChrome(shape = RoundedCornerShape(16.dp), enabled = glass)
+                            .then(
+                                if (!glass) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(GridBackground.toArgb()))
+                                else Modifier,
+                            )
+                            .padding(end = 8.dp),
+                    ) {
+                        GlideImage(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp, topEnd = 4.dp, bottomEnd = 4.dp)),
+                            contentScale = ContentScale.Crop,
+                            model = imageUrl,
+                            loading = placeholder(R.drawable.placeholder),
+                            failure = placeholder(R.drawable.placeholder),
+                            contentDescription = "",
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = title,
+                                color = AppText,
+                                fontSize = 12.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            SourceBadgePill(
+                                sourceName = sourceLabel,
+                                fontSize = 8.sp,
+                                paddingHorizontal = 4.dp,
+                                paddingVertical = 1.dp,
+                            )
+                        }
+                    }
+                }
+                repeat(cols - rowEntries.size) { Spacer(modifier = Modifier.weight(1f)) }
             }
         }
     }

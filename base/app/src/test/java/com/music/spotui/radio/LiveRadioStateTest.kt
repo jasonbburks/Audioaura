@@ -79,10 +79,14 @@ class LiveRadioStateTest {
     @Test
     fun stationSubtitleFormatsCountryGenreAndBitrateConcisely() {
         val full = station("1", "Disco Mix", country = "UAE", tags = listOf("disco", "funk"), bitrate = 128)
-        assertEquals("UAE · disco · 128 kbps", stationSubtitle(full))
+        assertEquals("UA · Disco · 128 kbps", stationSubtitle(full))
+
+        val withCode = station("4", "Smooth Jazz", country = "The United States Of America", tags = listOf("jazz", "smooth"), bitrate = 320)
+            .copy(countryCode = "us")
+        assertEquals("US · Jazz · 320 kbps", stationSubtitle(withCode))
 
         val minimal = station("2", "Local News", country = "USA", bitrate = 96)
-        assertEquals("USA · 96 kbps", stationSubtitle(minimal))
+        assertEquals("US · 96 kbps", stationSubtitle(minimal))
 
         val empty = station("3", "Unknown")
         assertEquals("", stationSubtitle(empty))

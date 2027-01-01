@@ -5,15 +5,27 @@ import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.AppMuted
 import com.music.spotui.ui.theme.AppAccent
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.myspoti.engine.R
@@ -92,6 +105,7 @@ fun DownloadQualityPicker(modifier: Modifier = Modifier, cardContainer: Boolean 
 
 private class Option<T>(val value: T, val label: Int, val detail: Int)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> QualityGroup(
     title: String,
@@ -103,45 +117,127 @@ private fun <T> QualityGroup(
     highlightSelectedDetail: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier.fillMaxWidth().selectableGroup()) {
-        Text(
-            text = title,
-            color = AppText,
-            fontSize = if (cardContainer) 18.sp else 17.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (cardContainer) 20.dp else 4.dp, bottom = 2.dp),
-        )
-        Text(
-            text = detail,
-            color = AppMuted,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
-        )
-        for (o in options) {
-            val on = o.value == selected
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(o.value) })
-                    .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
-            ) {
-                RadioButton(
-                    selected = on,
-                    onClick = null,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    colors = RadioButtonDefaults.colors(selectedColor = AppAccent, unselectedColor = AppMuted),
+    var sheetOpen by remember { mutableStateOf(false) }
+    val selectedOption = options.firstOrNull { it.value == selected } ?: options.first()
+    val selectedLabel = stringResource(selectedOption.label)
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .clickable { sheetOpen = true }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = title,
+                    color = AppText,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Column(Modifier.weight(1f).padding(end = 4.dp)) {
-                    Text(stringResource(o.label), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        stringResource(o.detail),
-                        color = if (highlightSelectedDetail && on) AppAccent else AppMuted,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                    )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = stringResource(selectedOption.detail),
+                    color = if (highlightSelectedDetail) AppAccent.copy(alpha = 0.9f) else AppMuted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = selectedLabel,
+                color = AppText.copy(alpha = 0.85f),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = AppMuted,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+    if (cardContainer) {
+        val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
+        val shape = RoundedCornerShape(16.dp)
+        Surface(
+            color = if (glass) Color.Transparent else com.music.spotui.ui.theme.AppSurfaceElevated,
+            shape = shape,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .liquidGlassChrome(shape = shape, enabled = glass),
+            content = rowContent,
+        )
+    } else {
+        Column(modifier.fillMaxWidth()) { rowContent() }
+    }
+
+    if (sheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { sheetOpen = false },
+            containerColor = tone(0xFF1F2229),
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .selectableGroup()
+                    .padding(bottom = 16.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = AppText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                )
+                Text(
+                    text = detail,
+                    color = AppMuted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                )
+                for (o in options) {
+                    val on = o.value == selected
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .selectable(
+                                selected = on,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    onSelect(o.value)
+                                    sheetOpen = false
+                                },
+                            )
+                            .padding(start = 8.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        RadioButton(
+                            selected = on,
+                            onClick = null,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            colors = RadioButtonDefaults.colors(selectedColor = AppAccent, unselectedColor = AppMuted),
+                        )
+                        Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                            Text(stringResource(o.label), color = AppText, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                stringResource(o.detail),
+                                color = if (highlightSelectedDetail && on) AppAccent else AppMuted,
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
                 }
             }
         }

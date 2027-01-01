@@ -16,9 +16,14 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import com.music.spotui.ui.theme.tone
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,24 +68,72 @@ internal fun SettingsAndroidAutoPage() {
         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
     )
 
+    @Suppress("OPT_IN_USAGE")
+    val options = listOf(
+        AndroidAutoPrefs.FourthTab.OFFLINE to R.string.aa_tab_offline,
+        AndroidAutoPrefs.FourthTab.RADIO to R.string.aa_tab_radio,
+        AndroidAutoPrefs.FourthTab.AUDIOBOOKS to R.string.aa_tab_audiobooks,
+        AndroidAutoPrefs.FourthTab.PODCASTS to R.string.aa_tab_podcasts,
+    )
+    var showFourthTabSheet by remember { mutableStateOf(false) }
+    val activeTabLabel = stringResource(
+        options.firstOrNull { it.first == currentTab }?.second ?: R.string.aa_tab_offline,
+    )
+
     Section(R.string.aa_settings_fourth_tab)
     SettingsCard {
-        val options = listOf(
-            AndroidAutoPrefs.FourthTab.OFFLINE to R.string.aa_tab_offline,
-            AndroidAutoPrefs.FourthTab.RADIO to R.string.aa_tab_radio,
-            AndroidAutoPrefs.FourthTab.AUDIOBOOKS to R.string.aa_tab_audiobooks,
-            AndroidAutoPrefs.FourthTab.PODCASTS to R.string.aa_tab_podcasts,
+        SettingsNavRow(
+            title = stringResource(R.string.aa_settings_fourth_tab),
+            detail = stringResource(R.string.aa_settings_fourth_tab_detail),
+            value = activeTabLabel,
+            onClick = { showFourthTabSheet = true },
         )
-        options.forEachIndexed { idx, (tab, titleRes) ->
-            OptionRow(
-                label = stringResource(titleRes),
-                detail = if (tab == AndroidAutoPrefs.FourthTab.OFFLINE) {
-                    stringResource(R.string.aa_settings_fourth_tab_detail)
-                } else "",
-                checked = currentTab == tab,
-                onChecked = { AndroidAutoPrefs.setFourthTab(ctx, tab) },
-            )
-            if (idx < options.lastIndex) SettingsCardDivider()
+    }
+
+    if (showFourthTabSheet) {
+        @OptIn(ExperimentalMaterial3Api::class)
+        ModalBottomSheet(
+            onDismissRequest = { showFourthTabSheet = false },
+            containerColor = tone(0xFF1F2229),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+                Text(
+                    text = stringResource(R.string.aa_settings_fourth_tab),
+                    color = AppText,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                )
+                options.forEach { (tab, titleRes) ->
+                    val selected = currentTab == tab
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                AndroidAutoPrefs.setFourthTab(ctx, tab)
+                                showFourthTabSheet = false
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        RadioButton(
+                            selected = selected,
+                            onClick = null,
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = AppAccent,
+                                unselectedColor = AppMuted,
+                            ),
+                        )
+                        Text(
+                            text = stringResource(titleRes),
+                            color = if (selected) AppText else AppText.copy(alpha = 0.85f),
+                            fontSize = 15.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            modifier = Modifier.padding(start = 12.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 

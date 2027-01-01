@@ -11,7 +11,13 @@ fun List<Image>.best(minPx: Int): Image? =
 
 data class ArtistRef(val uri: Uri, val name: String)
 
-data class AlbumRef(val uri: Uri, val name: String, val images: List<Image> = emptyList())
+data class AlbumRef(
+    val uri: Uri,
+    val name: String,
+    val images: List<Image> = emptyList(),
+    val type: String? = null,
+    val releaseDate: String? = null,
+)
 
 data class Track(
     val uri: Uri,

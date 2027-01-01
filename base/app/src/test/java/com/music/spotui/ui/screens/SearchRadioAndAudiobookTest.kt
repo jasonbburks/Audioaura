@@ -293,7 +293,7 @@ class SearchRadioAndAudiobookTest {
         rule.waitForIdle()
 
         rule.onNodeWithText("SomaFM Groove Salad").assertIsDisplayed()
-        rule.onNodeWithText("France · ambient · 128 kbps").assertIsDisplayed()
+        rule.onNodeWithText("FR · Ambient · 128 kbps").assertIsDisplayed()
     }
 
     @Test fun audiobooksAppearInMainSearchTopAndFilterAndNavigateToDetail() {

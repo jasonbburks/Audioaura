@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,12 +88,15 @@ internal fun CurrentLyricLine(
     val loadedLyrics = (lyricsState as? LyricsViewModel.State.Loaded)?.lyrics
     val wordMode = remember(loadedLyrics) { loadedLyrics?.lines?.any { !it.words.isNullOrEmpty() } == true }
     val clock = remember { mutableLongStateOf(currentPosition().coerceAtLeast(0L)) }
-    LaunchedEffect(playing, wordMode, loadedLyrics) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(playing, wordMode, loadedLyrics, lifecycle) {
         clock.longValue = currentPosition().coerceAtLeast(0L)
         if (!playing || !wordMode) return@LaunchedEffect
-        while (true) {
-            withFrameMillis {
-                clock.longValue = currentPosition().coerceAtLeast(0L)
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                withFrameMillis {
+                    clock.longValue = currentPosition().coerceAtLeast(0L)
+                }
             }
         }
     }

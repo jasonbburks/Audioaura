@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -51,10 +52,13 @@ import java.util.Locale
 @Composable
 fun StatsForNerdsSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val sections by produceState(emptyList<NerdSection>()) {
-        while (true) {
-            value = NerdStats.read(context)
-            delay(1_000L)
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val sections by produceState(emptyList<NerdSection>(), lifecycle) {
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                value = NerdStats.read(context)
+                delay(1_000L)
+            }
         }
     }
     LookSheet(onDismissRequest = onDismiss, containerColor = tone(0xFF282828)) {

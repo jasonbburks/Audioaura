@@ -160,7 +160,7 @@
     <string name="aa_filter_spotify">Spotify</string>
     <string name="aa_filter_youtube">YouTube</string>
     <string name="aa_stats_settings_title">Listening Stats &amp; Scrobbling</string>
-    <string name="aa_stats_settings_summary">Profile card, imports, backup, ListenBrainz &amp; Last.fm</string>
+    <string name="aa_stats_settings_summary">Profile card, imports, ListenBrainz &amp; Last.fm</string>
     <string name="aa_stats_section_profile">Profile &amp; Ledger</string>
     <string name="aa_stats_profile_card_title">Show Listening Stats on Profile</string>
     <string name="aa_stats_profile_card_detail">Display a compact weekly/all-time snapshot card on your own profile</string>
@@ -185,7 +185,7 @@
     <string name="aa_scrobble_include_offline_detail">Include downloaded and local music tracks</string>
     <string name="aa_scrobble_flush_title">Sync pending queue (%1$d)</string>
     <string name="aa_scrobble_flush_detail">Tap to retry sending queued scrobbles</string>
-    <string name="aa_stats_section_imports">History Imports &amp; Backup</string>
+    <string name="aa_stats_section_imports">History Imports &amp; Ledger</string>
     <string name="aa_stats_import_spotify">Import Spotify history (.json / .zip)</string>
     <string name="aa_stats_import_spotify_detail">Spotify Extended Streaming History or account export zip</string>
     <string name="aa_stats_import_youtube">Import YouTube Takeout (watch-history.json)</string>
