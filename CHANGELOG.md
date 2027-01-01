@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.33
+
+- **Podcast & Audiobook Player Jam / Source Buttons Fix**: Wired `onJam` and `onSource` (plus `AudioAuraJamSheet`, `SourceSwitcherSheet`, and `StatsForNerdsSheet`) into `PlayerConnectRow` on `PodcastPlayerScreen` so tapping **Jam** or the **Source / Devices** pill while playing podcasts or audiobooks opens the sheet instead of doing nothing. Removed the silent `= {}` defaults from `PlayerConnectRow` in `PlayerScreen` so future call sites cannot omit them.
+
 ## 1.5.32
 
 - **Audiobook "Currently Reading" Tag**: Added a built-in **Currently Reading** system tag between **Want to Read** and **Read** in Library → Audiobooks. Books that have been started (`positionMs > 0` and not finished) automatically move into **Currently Reading** (removing **Want to Read**), finishing a book moves it to **Read** (removing **Want to Read** and **Currently Reading**), unmarking a finished book clears both reading-status tags, and existing in-progress books backfill automatically on the background thread when opening the Audiobooks tab.

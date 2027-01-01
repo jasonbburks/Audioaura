@@ -2171,8 +2171,8 @@ fun PlayerConnectRow(
     artist: String,
     coverUri: String,
     onDevices: () -> Unit,
-    onSource: () -> Unit = {},
-    onJam: () -> Unit = {},
+    onSource: () -> Unit,
+    onJam: () -> Unit,
     onQueue: () -> Unit,
     /** False: the queue button is greyed out and does nothing (a Live Radio station has no queue). */
     queueEnabled: Boolean = true,

@@ -172,6 +172,9 @@ fun PodcastPlayerScreen(navController: NavController) {
     var showSpeed by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
     var showDevices by remember { mutableStateOf(false) }
+    var showSourceSheet by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var showJam by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var addToPlaylistSong by remember { mutableStateOf<SongsModel?>(null) }
@@ -228,6 +231,15 @@ fun PodcastPlayerScreen(navController: NavController) {
     if (showSpeed) PodcastSpeedSheet { showSpeed = false }
     if (showSleep) SleepTimerSheet { showSleep = false }
     if (showDevices) DevicesSheet { showDevices = false }
+    if (showStats) com.music.spotui.ui.components.StatsForNerdsSheet { showStats = false }
+    if (showSourceSheet) com.music.spotui.ui.components.SourceSwitcherSheet(
+        title = title,
+        artist = showName,
+        onOpenStats = { showStats = true },
+        onOpenDevices = { showDevices = true },
+        onDismiss = { showSourceSheet = false },
+    )
+    if (showJam) com.music.spotui.ui.components.AudioAuraJamSheet(onDismiss = { showJam = false })
     if (showQueue) QueueSheet(contextName = showName) { showQueue = false }
     if (showChaptersAndBookmarks && activeBookId.isNotBlank()) {
         AudiobookChaptersAndBookmarksSheet(
@@ -518,6 +530,8 @@ fun PodcastPlayerScreen(navController: NavController) {
             artist = showName,
             coverUri = cover,
             onDevices = { showDevices = true },
+            onSource = { showSourceSheet = true },
+            onJam = { showJam = true },
             onQueue = { showQueue = true },
         )
         Spacer(Modifier.height(16.dp))
