@@ -103,7 +103,7 @@ internal fun GlassSearchHeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp)
+                .height(50.dp)
                 .clip(fieldShape)
                 .background(surfaceBg)
                 .border(1.dp, borderColor, fieldShape)
@@ -115,31 +115,29 @@ internal fun GlassSearchHeaderBar(
                 tint = AppText.copy(alpha = 0.85f),
                 modifier = Modifier.size(19.dp),
             )
-            TextField(
+            androidx.compose.foundation.text.BasicTextField(
                 value = text,
                 onValueChange = onTextChange,
                 singleLine = true,
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
                 textStyle = TextStyle(fontSize = 15.5.sp, color = AppText, fontWeight = FontWeight.Medium),
-                colors = TextFieldDefaults.colors(
-                    unfocusedContainerColor = Color.Transparent,
-                    disabledContainerColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    focusedTextColor = AppText,
-                    unfocusedTextColor = AppText,
-                    cursorColor = Color.White,
-                ),
-                placeholder = {
-                    Text(
-                        text = stringResource(placeholderRes),
-                        color = AppMuted,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                decorationBox = { innerTextField ->
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                    ) {
+                        if (text.isEmpty()) {
+                            Text(
+                                text = stringResource(placeholderRes),
+                                color = AppMuted,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -152,7 +150,7 @@ internal fun GlassSearchHeaderBar(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(36.dp)
                     .clip(CircleShape)
                     .pressable(0.92f) { launchVoiceSearch(context) },
             ) {
@@ -169,7 +167,7 @@ internal fun GlassSearchHeaderBar(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(48.dp)
+                .size(50.dp)
                 .clip(filterShape)
                 .background(surfaceBg)
                 .border(

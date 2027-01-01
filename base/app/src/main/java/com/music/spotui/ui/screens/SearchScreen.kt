@@ -2777,7 +2777,10 @@ private fun SourceCard(
             .pressable(0.96f) { onClick() }
             .padding(horizontal = 12.dp, vertical = 12.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2793,13 +2796,12 @@ private fun SourceCard(
                 Text(
                     text = title,
                     color = AppText,
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                com.music.spotui.ui.components.SourceBadgePill(sourceType)
             }
-            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 color = AppMuted,
@@ -2807,6 +2809,7 @@ private fun SourceCard(
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
+            com.music.spotui.ui.components.SourceBadgePill(sourceType)
         }
     }
 }

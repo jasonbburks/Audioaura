@@ -695,12 +695,11 @@ private fun ContinueListeningHeroSection(navController: NavController) {
 
     val effectivePos = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(episode)
     val duration = episode.durationMs.toLong()
-    val progressFraction = if (duration > 0L) (effectivePos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0.35f
+    val progressFraction = if (duration > 0L) (effectivePos.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
     val progressPercent = (progressFraction * 100).toInt()
     val remainingMs = (duration - effectivePos).coerceAtLeast(0L)
     val remainingStr = if (remainingMs > 0L) formatHumanDuration(remainingMs) + " left" else ""
-    val chapterStr = if (episode.isChapter) "Ch. 4" else ""
-    val metaStr = listOf(chapterStr, remainingStr).filter { it.isNotBlank() }.joinToString(" • ")
+    val metaStr = remainingStr
 
     val glass = com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
     val isThisPlaying = (np.uri == episode.url || currentTrack?.url == episode.url) && playingState
@@ -835,8 +834,9 @@ private fun ContinueListeningHeroSection(navController: NavController) {
                     .background(Color.White.copy(alpha = 0.12f))
                     .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
+                val savedSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.get(episode.isChapter)
                 Text(
-                    text = "1.25x",
+                    text = stringResource(R.string.aa_np_speed_chip, com.music.spotui.ui.components.SpokenSpeedPrefs.format(savedSpeed)),
                     color = AppText,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
