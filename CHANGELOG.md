@@ -2,6 +2,10 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.34
+
+- **Built-In AudioAura Jam Cellular Relay**: Included `https://audioaura-jam-relay.onrender.com` as the default `JamRelayClient.DEFAULT_RELAY_URL` out of the box (still strictly off on Wi-Fi and auto-enabled off Wi-Fi / on cellular & Wireless Android Auto). Users can still override or clear it anytime from the Jam sheet's relay badge.
+
 ## 1.5.33
 
 - **Podcast & Audiobook Player Jam / Source Buttons Fix**: Wired `onJam` and `onSource` (plus `AudioAuraJamSheet`, `SourceSwitcherSheet`, and `StatsForNerdsSheet`) into `PlayerConnectRow` on `PodcastPlayerScreen` so tapping **Jam** or the **Source / Devices** pill while playing podcasts or audiobooks opens the sheet instead of doing nothing. Removed the silent `= {}` defaults from `PlayerConnectRow` in `PlayerScreen` so future call sites cannot omit them.

@@ -43,6 +43,7 @@ enum class JamRelayStatus {
  * is unreachable), [JamLanServer] still handles local Wi-Fi / hotspot guests seamlessly.
  */
 object JamRelayClient {
+    const val DEFAULT_RELAY_URL = "https://audioaura-jam-relay.onrender.com"
     private const val PREFS = "audioaura_jam_prefs"
     private const val KEY_RELAY_URL = "relay_url"
 
@@ -98,10 +99,13 @@ object JamRelayClient {
 
     fun savedRelayUrl(context: Context): String =
         runCatching {
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString(KEY_RELAY_URL, "")
-                .orEmpty()
-        }.getOrDefault("")
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.contains(KEY_RELAY_URL)) {
+                prefs.getString(KEY_RELAY_URL, "").orEmpty()
+            } else {
+                DEFAULT_RELAY_URL
+            }
+        }.getOrDefault(DEFAULT_RELAY_URL)
 
     fun saveRelayUrl(context: Context, rawUrl: String): String {
         val clean = normalizeBaseUrl(rawUrl)

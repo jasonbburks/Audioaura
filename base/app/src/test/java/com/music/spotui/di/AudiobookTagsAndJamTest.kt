@@ -285,6 +285,9 @@ class AudiobookTagsAndJamTest {
             "wss://audioaura-jam-relay.onrender.com/ws/host?code=ABC123&hostKey=secret123456",
             JamRelayClient.wsUrlFor("https://audioaura-jam-relay.onrender.com", "ABC123", "secret123456"),
         )
+        // Fresh installs default to the built-in AudioAura Render relay; explicit clear disables it.
+        ctx.getSharedPreferences("audioaura_jam_prefs", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        assertEquals(JamRelayClient.DEFAULT_RELAY_URL, JamRelayClient.savedRelayUrl(ctx))
         JamRelayClient.saveRelayUrl(ctx, "audioaura-jam-relay.onrender.com/")
         assertEquals("https://audioaura-jam-relay.onrender.com", JamRelayClient.savedRelayUrl(ctx))
         // Relay is used ONLY when configured AND NOT on Wi-Fi.
