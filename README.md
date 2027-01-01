@@ -1,5 +1,3 @@
-
-
 <p align="center">
   <img src="docs/brand/app-icons_versions/app_logo_github.png" width="124" height="124" alt="Audioaura logo" />
 </p>
@@ -7,7 +5,7 @@
 <h1 align="center">Audioaura</h1>
 
 <p align="center">
-  <strong>A modern, Classic-UI audio client for Spotify, YouTube Music, Live Radio, and Podcasts on Android, Android TV, and Wear OS.</strong>
+  <strong>A unified, dark liquid-glass audio client for Spotify, YouTube Music, SiriusXM, Live Radio, Podcasts, and Audiobooks on Android, Android Auto, Android TV, and Wear OS.</strong>
 </p>
 
 <p align="center">
@@ -24,21 +22,41 @@
 
 <p align="center">
   <img src="docs/brand/banner_github_potify.png" width="100%" alt="Audioaura Banner" />
-  <img src="docs/brand/banner_2.jpg" width="100%" alt="Audioaura Banner 2" />
-  <img src="docs/brand/banner_3.jpg" width="100%" alt="Audioaura Banner 3" />
 </p>
-
 
 ---
 
-## Features
+## Inside Audioaura
 
-- **Familiar Spotify Interface** — Home shelves, Search, Your Library, playlists, podcasts, and Connect playback.
-- **Lyrics & Visual Polish** — Word-synced lyrics (`Classic` & `Apple Music` animations), animated album covers, themes, and wallpapers.
-- **Two-Way Liked Music Sync** — Sync newly liked and removed tracks cleanly between Spotify and YouTube Music, including in the background.
-- **Custom Icons & Adaptive Widget** — Switch launcher icon styles in Appearance settings and resize the Now Playing home-screen widget across 4 layouts.
-- **Extensible & Offline-Ready** — Install user extensions for downloads, additional audio sources, and lyrics, or use **No account** mode for local files.
-- **Every Form Factor** — Built for phones, tablets, Android Auto, Android TV, and Wear OS.
+Audioaura brings every listening source into one fast, dark **liquid-glass** interface — with source badges, seamless switching, and zero clutter.
+
+| Area | What's Built In |
+| :--- | :--- |
+| **Home** | Custom 3-mode greeting (*Account username*, *Custom name/title*, or *Greeting only*), optional **Pin Shortcuts on Home** (reorderable + *Show only my pins*), *Continue Listening* progress card with playback speed pill, and personalized music/podcast shelves. |
+| **Search** | Multi-source search across **Spotify Music**, **YouTube Videos & Live**, **Live Radio**, **SiriusXM**, and **Audiobooks**, with quick genre filter chips and a live *Trending Now* rail. |
+| **Your Library** | Unified **All / Spotify / YouTube / Radio** filters, pinned *Liked Songs* and fast-loading *New episodes* (with instant removal when played or completed), local files, and **Libby-style Audiobook tags** (*Want to Read*, *Currently Reading*, *Read*, plus unlimited custom tags). |
+| **Live Radio & SiriusXM** | Separate horizontal carousels for **SiriusXM** and **Live Radio** (global Radio-Browser + custom MP3/AAC/HLS/OGG/Opus/FLAC streams). Automatic 4-tier station cover resolution plus live Icecast/ID3/Vorbis metadata and original-album artwork lookup (Spotify -> YouTube Music -> MusicBrainz/CAA). |
+| **Now Playing** | Cached blurred album-art backdrop with GPU-friendly compositing, **Classic** & **Apple Music** word-synced lyrics, Genius meanings/annotations & translation, **Source / Devices** switcher pill, **Shuffle+** (Fisher-Yates true random shuffle on long-press), compact mini-player, and optional **Auto-PiP** for video & audio. |
+| **Transitions & Playback** | Dual-deck Media3 **Smart Crossfade** (`Off`, `Gapless` default, or `1–12s` equal-power blend) with strict bypass for podcasts, audiobooks, radio, repeat-one, and manual skips — plus an optional **YouTube / Lossless stream for Spotify Automix** toggle. Independent persisted speeds for Songs, Podcasts, and Audiobooks, SponsorBlock, and Equalizer / Skip Silence. |
+| **AudioAura Jam** | Self-contained collaborative queue with room codes, scannable QR code, LAN web guest UI, automatic off-Wi-Fi cellular relay fallback, host lock/kick controls, and a 1-tap **Start Jam / End Jam** button on Now Playing, Podcasts/Audiobooks, Queue, Drawer, and **Android Auto**. |
+| **Android Auto** | 4-tab browse tree (*Home*, *Music*, *Talk & Books*, plus configurable **4th root tab**: *Offline*, *Live*, *Audiobooks*, or *Podcasts*), contiguous **SiriusXM** & **Live Radio** grids, customizable per-section sorting (*Symbols -> Letters -> Numbers* default + custom order), playback resumption, completion dots/progress bars, voice search, and `-15s/+15s` podcast controls. |
+| **Audiobook Catch-Up** | Automatic chapter progress tracking, reading-status tagging, inline bookmarks/sleep timer, and optional spoiler-free **AI Catch-Up Recaps** with TTS playback after inactivity. |
+| **Stats, Scrobbling & Backup** | Local-first **Listening Stats** ledger (Spotify & YouTube Takeout imports), opt-in **ListenBrainz** & **Last.fm** scrobbling with Android Keystore AES-256-GCM encryption, and unified **Full Backup & Restore (.json)** with optional rolling SAF auto-backup. |
+
+## Audioaura Adaptive Icon Pack
+
+Pick from **7 AudioAura-branded adaptive vinyl icons** inside **Settings -> Appearance -> Themes -> App icon** — complete with Android 13+ Material You `<monochrome>` support and live layered previews:
+
+<p align="center">
+  <img src="docs/brand/app_icons_showcase.png" width="100%" alt="Audioaura 7 Adaptive Launcher Icons: AudioAura, Liquid Glass, AMOLED Dark, Midnight Blue, Gold, Light Minimal, Monochrome Slate" />
+</p>
+
+## Additional Highlights
+
+- **Two-Way Liked Music Sync** — Keeps newly liked and removed tracks aligned between Spotify and YouTube Music.
+- **Extensible & Offline-Ready** — Install user extensions for additional audio sources, downloads, and lyrics, or run in **No account** mode for local music and audiobooks.
+- **Battery-First Engineering** — Wake-lock safety timeouts with `try/finally`, 5-minute idle-pause service stop, lifecycle-gated UI loops/backdrop blurs, paused radio metadata polling, and off-screen video surface detachment when PiP is off.
+- **Every Form Factor** — Phones, tablets, foldables, **Android Auto**, **Android TV**, and **Wear OS**, plus a resizable 4-layout Now Playing home-screen widget.
 
 ## Star History
 
@@ -53,14 +71,14 @@
 ## Download & Setup
 
 <!-- RELEASE_LINKS_START -->
-### Direct APK Downloads (Latest Release: `v1.5.35`)
+### Direct APK Downloads (Latest Release: `v1.5.36`)
 
 | Architecture | Description | Direct Download |
 | :--- | :--- | :--- |
-| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-1.5.35-arm64.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.35/Potify-1.5.35-arm64.apk) |
-| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-1.5.35-arm32.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.35/Potify-1.5.35-arm32.apk) |
-| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-1.5.35-universal.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.35/Potify-1.5.35-universal.apk) |
-| **Android TV** | TV build | [`Potify-1.5.35-TV.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.35/Potify-1.5.35-TV.apk) |
+| **ARMv8 (`arm64-v8a`)** | Modern 64-bit Android phones & tablets (recommended) | [`Potify-1.5.36-arm64.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.36/Potify-1.5.36-arm64.apk) |
+| **ARMv7 (`armeabi-v7a`)** | Older 32-bit Android devices | [`Potify-1.5.36-arm32.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.36/Potify-1.5.36-arm32.apk) |
+| **Universal** | Both ARMv8 + ARMv7 in one APK | [`Potify-1.5.36-universal.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.36/Potify-1.5.36-universal.apk) |
+| **Android TV** | TV build | [`Potify-1.5.36-TV.apk`](https://github.com/jasonbburks/Audioaura/releases/download/v1.5.36/Potify-1.5.36-TV.apk) |
 <!-- RELEASE_LINKS_END -->
 
 ### Latest Development Builds (`main`, unwrapped `.apk`)
@@ -88,6 +106,6 @@ cd base
 
 ## Disclaimer & Credits
 
-- Not affiliated with or endorsed by Spotify or YouTube. Blocking ads may violate service Terms of Use; use at your own risk.
+- Not affiliated with or endorsed by Spotify, YouTube, or SiriusXM. Blocking ads may violate service Terms of Use; use at your own risk.
 - Offline downloads are powered strictly by user-installed extensions, not Spotify DRM streams.
 - Based on [Revera](https://github.com/caruno-git/Revera), [Orpheon](https://github.com/kota-zo/Orpheon), and [Myspoti](https://github.com/kota-zo/myspoti) (GPL-3.0). See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and [`LICENSE`](LICENSE).

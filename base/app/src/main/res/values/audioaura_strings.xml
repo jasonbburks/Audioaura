@@ -263,10 +263,10 @@
     <string name="aa_yt_live_no_results">No live YouTube broadcasts found</string>
 
     <!-- App icon pack variants (#27) -->
-    <string name="app_icon_blue">Blue</string>
-    <string name="app_icon_orange">Orange</string>
-    <string name="app_icon_pink">Pink</string>
-    <string name="app_icon_purple">Purple</string>
+    <string name="app_icon_blue">Midnight Blue</string>
+    <string name="app_icon_orange">Gold</string>
+    <string name="app_icon_pink">Light Minimal</string>
+    <string name="app_icon_purple">Monochrome Slate</string>
 
     <!-- Genius BYO token (#23, optional, encrypted via Keystore) -->
     <string name="aa_genius_token_title">Genius API token (optional)</string>

@@ -83,9 +83,9 @@
     <string name="save_queue_track_count" tools:ignore="MissingTranslation">%1$d tracks will be saved</string>
     <string name="settings_app_icon_title" tools:ignore="MissingTranslation">App icon</string>
     <string name="settings_app_icon_detail" tools:ignore="MissingTranslation">Choose the launcher icon displayed on your home screen</string>
-    <string name="app_icon_default" tools:ignore="MissingTranslation">Default</string>
-    <string name="app_icon_og" tools:ignore="MissingTranslation">OG</string>
-    <string name="app_icon_minimalistic" tools:ignore="MissingTranslation">Minimalistic</string>
+    <string name="app_icon_default" tools:ignore="MissingTranslation">AudioAura</string>
+    <string name="app_icon_og" tools:ignore="MissingTranslation">Liquid Glass</string>
+    <string name="app_icon_minimalistic" tools:ignore="MissingTranslation">AMOLED Dark</string>
     <string name="restart_app_icon_title" tools:ignore="MissingTranslation">Restart app?</string>
     <string name="restart_app_icon_message" tools:ignore="MissingTranslation">Restart Audioaura now to update the app icon on your home screen launcher.</string>
     <string name="restart_app_action" tools:ignore="MissingTranslation">Restart app</string>

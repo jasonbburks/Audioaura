@@ -2,6 +2,11 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.36
+
+- **AudioAura Adaptive Launcher Icon Pack**: Removed all 8 leftover Potify 3-wave launcher/preview assets (`ic_icon_og.png`, `ic_icon_minimalistic.png`, `ic_icon_preview_*.png`, `ic_launcher_foreground_{blue,orange,pink,purple}.xml`) and replaced them with 7 cohesive AudioAura vinyl adaptive icons (**AudioAura**, **Liquid Glass**, **AMOLED Dark**, **Midnight Blue**, **Gold**, **Light Minimal**, and **Monochrome Slate**), each with Android 13+ `<monochrome>` layers, proper `66dp` safe-zone padding, preserved `<activity-alias>` entries so existing shortcuts never break, and live layered previews in **Settings -> Appearance -> Themes -> App icon**.
+- **Updated README**: Removed outdated Potify-branded banner screenshots (`banner_2.jpg` / `banner_3.jpg`), added the new 7-icon showcase banner, and rewrote the feature breakdown to accurately reflect the current Audioaura app.
+
 ## 1.5.35
 
 - **Live Radio Metadata & Artwork Pipeline**: Added `RadioMetadataParser` (Icecast `IcyInfo`, HLS ID3, Ogg `VorbisComment`, junk/URL/ad filtering, deduplication), `RadioArtworkResolver` (in-memory LRU cache + in-flight deduplication + Spotify → YouTube Music → MusicBrainz/CAA waterfall with original-album anti-compilation scoring), and `RadioStationCoverResolver` (persistent cache + artist-photo, favicon, homepage `og:image`/`apple-touch-icon`, and Wikipedia fallbacks).

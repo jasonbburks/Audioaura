@@ -17,19 +17,23 @@ object AppIconPref {
     private const val PREFS_NAME = "app_icon_pref"
     private const val KEY_SELECTED = "selected_icon"
 
+    /**
+     * Existing `<activity-alias>` suffixes and enum names are preserved so users keep their
+     * home screen shortcuts and saved selection across upgrades.
+     */
     enum class Variant(
         val aliasSuffix: String,
         val labelRes: Int,
-        val previewRes: Int,
-        val isVectorFg: Boolean = false,
+        val backgroundRes: Int,
+        val foregroundRes: Int,
     ) {
-        DEFAULT(".ui.LauncherGreen", R.string.app_icon_default, R.drawable.ic_launcher_foreground, isVectorFg = true),
-        OG(".ui.LauncherOg", R.string.app_icon_og, R.drawable.ic_icon_preview_og),
-        MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_icon_preview_minimalistic),
-        BLUE(".ui.LauncherBlue", R.string.app_icon_blue, R.drawable.ic_launcher_foreground_blue, isVectorFg = true),
-        ORANGE(".ui.LauncherOrange", R.string.app_icon_orange, R.drawable.ic_launcher_foreground_orange, isVectorFg = true),
-        PINK(".ui.LauncherPink", R.string.app_icon_pink, R.drawable.ic_launcher_foreground_pink, isVectorFg = true),
-        PURPLE(".ui.LauncherPurple", R.string.app_icon_purple, R.drawable.ic_launcher_foreground_purple, isVectorFg = true),
+        DEFAULT(".ui.LauncherGreen", R.string.app_icon_default, R.drawable.ic_launcher_background, R.drawable.ic_launcher_foreground),
+        OG(".ui.LauncherOg", R.string.app_icon_og, R.drawable.ic_launcher_bg_liquid_glass, R.drawable.ic_launcher_fg_liquid_glass),
+        MINIMALISTIC(".ui.LauncherMinimalistic", R.string.app_icon_minimalistic, R.drawable.ic_launcher_bg_amoled, R.drawable.ic_launcher_fg_amoled),
+        BLUE(".ui.LauncherBlue", R.string.app_icon_blue, R.drawable.ic_launcher_bg_midnight_blue, R.drawable.ic_launcher_fg_midnight_blue),
+        ORANGE(".ui.LauncherOrange", R.string.app_icon_orange, R.drawable.ic_launcher_bg_gold, R.drawable.ic_launcher_fg_gold),
+        PINK(".ui.LauncherPink", R.string.app_icon_pink, R.drawable.ic_launcher_bg_light_minimal, R.drawable.ic_launcher_fg_light_minimal),
+        PURPLE(".ui.LauncherPurple", R.string.app_icon_purple, R.drawable.ic_launcher_bg_slate, R.drawable.ic_launcher_fg_slate),
     }
 
     private fun component(context: Context, variant: Variant): ComponentName =

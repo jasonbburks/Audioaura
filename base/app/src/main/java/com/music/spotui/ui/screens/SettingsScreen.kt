@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -2280,6 +2281,7 @@ internal fun AppIconRow() {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .width(74.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (selected != variant) {
@@ -2295,7 +2297,6 @@ internal fun AppIconRow() {
                         modifier = Modifier
                             .size(62.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF1A1A1C))
                             .border(
                                 width = if (isSelected) 2.dp else 1.dp,
                                 color = if (isSelected) com.music.spotui.ui.theme.AppAccent else tone(0xFF3E3E3E),
@@ -2303,19 +2304,32 @@ internal fun AppIconRow() {
                             ),
                     ) {
                         androidx.compose.foundation.Image(
-                            painter = androidx.compose.ui.res.painterResource(variant.previewRes),
+                            painter = androidx.compose.ui.res.painterResource(variant.backgroundRes),
+                            contentDescription = null,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        androidx.compose.foundation.Image(
+                            painter = androidx.compose.ui.res.painterResource(variant.foregroundRes),
                             contentDescription = stringResource(variant.labelRes),
-                            contentScale = if (variant.isVectorFg) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(15.dp)),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = 1.44f
+                                    scaleY = 1.44f
+                                },
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         stringResource(variant.labelRes),
                         color = if (isSelected) com.music.spotui.ui.theme.AppAccent else AppMuted,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
+                        maxLines = 2,
                     )
                 }
             }

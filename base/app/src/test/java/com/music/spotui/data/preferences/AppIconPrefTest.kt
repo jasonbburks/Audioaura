@@ -59,6 +59,22 @@ class AppIconPrefTest {
     }
 
     @Test
+    fun exactlyOneAliasEnabledAcrossEveryVariant() {
+        val ctx: Context = RuntimeEnvironment.getApplication()
+        val pm = ctx.packageManager
+        for (chosen in AppIconPref.Variant.entries) {
+            AppIconPref.apply(ctx, chosen)
+            assertEquals(chosen, AppIconPref.current(ctx))
+            val enabled = AppIconPref.Variant.entries.filter { v ->
+                val state = pm.getComponentEnabledSetting(ComponentName(ctx.packageName, "app.myspoti.engine" + v.aliasSuffix))
+                state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                    (v == AppIconPref.Variant.DEFAULT && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+            }
+            assertEquals("Expected only $chosen enabled, got $enabled", listOf(chosen), enabled)
+        }
+    }
+
+    @Test
     fun removedSavedIconFallsBackToDefault() {
         val ctx: Context = RuntimeEnvironment.getApplication()
         ctx.getSharedPreferences("app_icon_pref", Context.MODE_PRIVATE)
