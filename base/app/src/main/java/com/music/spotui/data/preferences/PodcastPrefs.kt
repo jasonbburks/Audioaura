@@ -156,6 +156,9 @@ object PodcastPrefs {
             }
         }
         tick++
+        if (finished) {
+            runCatching { com.music.spotui.data.api.Api.removeNewEpisode(norm) }
+        }
     }
 
     fun recordEpisodeProgress(episode: SongsModel) {

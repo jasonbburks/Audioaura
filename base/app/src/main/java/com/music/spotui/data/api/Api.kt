@@ -36,6 +36,7 @@ import com.music.spotui.data.local.LocalMusic
 import com.music.spotui.di.Graph
 import com.music.spotui.di.SongPlayer
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -93,12 +94,44 @@ class Api constructor(
         const val SHOW_PREFIX = "show:"
         /** "New episodes" (unplayed episodes of the followed shows), first of the Podcasts chip's shows. */
         const val NEW_EPISODES_ID = "new-episodes"
-        /** Episodes asked for each followed show by the new episodes list, and the most it keeps. */
+        /** Episodes asked for each followed show by the fallback new episodes scan, and the most kept. */
         private const val NEW_PER_SHOW = 3
         private const val NEW_EPISODES_MAX = 60
-        /** The new episodes list is asked for again only after this long (the shows are many queries). */
+        private const val NEW_EPISODES_PARALLEL = 8
+        /** The new episodes list is asked for again only after this long. */
         private const val NEW_EPISODES_TTL_MS = 30 * 60_000L
         @Volatile var newEpisodes: Pair<Long, List<SongsModel>>? = null
+        val newEpisodesUpdates = kotlinx.coroutines.flow.MutableStateFlow<List<SongsModel>?>(null)
+        @Volatile internal var newEpisodesFlight: kotlinx.coroutines.Deferred<List<SongsModel>>? = null
+
+        /** Immediately removes a played/completed episode (matched by normalized bare ID) across Phone, cache, and AA. */
+        fun removeNewEpisode(episodeUri: String) {
+            val bare = episodeUri.trim().substringAfterLast(':')
+            if (bare.isBlank()) return
+            val cur = newEpisodes
+            if (cur != null) {
+                val updated = cur.second.filterNot { ep ->
+                    ep.url == episodeUri ||
+                        "spotify:${ep.url}" == episodeUri ||
+                        ep.url.substringAfterLast(':') == bare ||
+                        (ep.spotifyTrackId.isNotBlank() && ep.spotifyTrackId.substringAfterLast(':') == bare)
+                }
+                if (updated.size != cur.second.size) {
+                    newEpisodes = cur.first to updated
+                    newEpisodesUpdates.value = updated
+                    runCatching { ScreenCache.newEpisodes.write(updated) }
+                }
+            }
+            com.music.spotui.di.AutoBrowser.removeNewEpisode(episodeUri)
+            runCatching {
+                app.myspoti.host.android.PlaybackService.notifyChildrenChanged("newep")
+                app.myspoti.host.android.PlaybackService.notifyChildrenChanged("podcasts")
+                app.myspoti.host.android.PlaybackService.notifyChildrenChanged(com.music.spotui.di.AutoBrowser.BROWSE_ROOT_TALK_BOOKS)
+                app.myspoti.host.android.PlaybackService.notifyChildrenChanged(com.music.spotui.di.AutoBrowser.BROWSE_ROOT_HOME)
+            }
+        }
+        internal val newEpisodesMutex = kotlinx.coroutines.sync.Mutex()
+        internal val newEpisodesScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
         /** Pages of 50 asked for a show's episodes / chapters, at most (500 rows). */
         const val MAX_EPISODE_PAGES = 10
         /** The page's collection set behind its "Mark as finished" menu. */
@@ -120,7 +153,7 @@ class Api constructor(
         fun clear() {
             PlaylistFresh.drop(null)
             albums = null; artists = null; home = null; library = null
-            libraryRoot = null; folders.clear(); newEpisodes = null
+            libraryRoot = null; folders.clear(); newEpisodes = null; newEpisodesFlight?.cancel(); newEpisodesFlight = null
             facets.clear()
             LikedCache.tracks = null
             ArtistCache.map.clear()
@@ -464,13 +497,81 @@ class Api constructor(
     }
 
     /**
-     * The episodes not played yet of the shows the user follows, newest first: the show page's own
-     * episodes query, asked for the latest few of each show, four shows at a time. Kept for half
-     * an hour, so opening the screen again asks nothing.
+     * Streams cached New Episodes immediately (memory or disk) and refreshes in the background
+     * when missing or older than [NEW_EPISODES_TTL_MS].
+     */
+    fun getNewEpisodesFlow(): Flow<List<SongsModel>> = flow {
+        val mem = newEpisodes?.second?.takeIf { it.isNotEmpty() }
+        val disk = if (mem == null) withContext(Dispatchers.IO) { ScreenCache.newEpisodes.read() }?.takeIf { it.isNotEmpty() } else null
+        val cached = mem ?: disk
+        if (cached != null) {
+            if (mem == null) newEpisodes = 0L to cached
+            emit(cached)
+        }
+        val fresh = getNewEpisodes()
+        if (fresh.isNotEmpty() && fresh != cached) {
+            emit(fresh)
+        } else if (cached == null) {
+            emit(fresh)
+        }
+    }
+
+    /**
+     * The unplayed episodes of followed shows, newest first:
+     * 1. Returns in-memory cache immediately while fresh ([NEW_EPISODES_TTL_MS]).
+     * 2. Deduplicates concurrent callers (phone screen + Android Auto) via single-flight [newEpisodesFlight].
+     * 3. Uses Spotify's single-request `whatsNewFeed(PODCASTS)` first (1 GraphQL call instead of N+1).
+     * 4. Falls back to parallel per-show queries ([NEW_EPISODES_PARALLEL] at a time) only if `whatsNewFeed` fails or returns empty.
+     * 5. Persists results to [ScreenCache.newEpisodes] for instant restarts.
      */
     suspend fun getNewEpisodes(): List<SongsModel> {
-        if (!ready()) return emptyList()
-        newEpisodes?.let { (at, list) -> if (System.currentTimeMillis() - at < NEW_EPISODES_TTL_MS) return list }
+        val cachedMem = newEpisodes
+        if (cachedMem != null && cachedMem.first > 0L && System.currentTimeMillis() - cachedMem.first < NEW_EPISODES_TTL_MS) {
+            return cachedMem.second
+        }
+        if (!ready()) {
+            return cachedMem?.second ?: withContext(Dispatchers.IO) { ScreenCache.newEpisodes.read() }.orEmpty()
+        }
+        val flight = newEpisodesMutex.withLock {
+            val again = newEpisodes
+            if (again != null && again.first > 0L && System.currentTimeMillis() - again.first < NEW_EPISODES_TTL_MS) {
+                return@withLock null
+            }
+            newEpisodesFlight?.takeIf { it.isActive } ?: newEpisodesScope.async {
+                val list = resolveNewEpisodesFast(
+                    fetchWhatsNew = {
+                        api.home.whatsNewFeed(
+                            offset = 0,
+                            limit = NEW_EPISODES_MAX,
+                            content = app.myspoti.api.WhatsNewContent.PODCASTS,
+                        ).items.mapNotNull { it.episode }
+                            .map(::episodeSong)
+                            .filter {
+                                !it.played &&
+                                    it.releaseDate.isNotBlank() &&
+                                    com.music.spotui.data.local.SpokenWordClassifier.isPodcastEpisode(it)
+                            }
+                            .sortedByDescending { it.releaseDate }
+                            .take(NEW_EPISODES_MAX)
+                    },
+                    fetchFallback = { fetchNewEpisodesByShow() },
+                )
+                val filtered = list.filterNot { com.music.spotui.data.preferences.PodcastPrefs.isFinished(it) }
+                if (filtered.isNotEmpty()) {
+                    newEpisodes = System.currentTimeMillis() to filtered
+                    newEpisodesUpdates.value = filtered
+                    ScreenCache.newEpisodes.write(filtered)
+                }
+                filtered
+            }.also { d ->
+                newEpisodesFlight = d
+                d.invokeOnCompletion { if (newEpisodesFlight === d) newEpisodesFlight = null }
+            }
+        }
+        return flight?.await() ?: newEpisodes?.second.orEmpty()
+    }
+
+    private suspend fun fetchNewEpisodesByShow(): List<SongsModel> {
         val followed = getFollowedShows().filter {
             it.spotifyId.startsWith(SHOW_PREFIX) &&
                 com.music.spotui.data.local.SpokenWordClassifier.isPodcastShow(it.spotifyId, it.uri)
@@ -479,21 +580,25 @@ class Api constructor(
         val publisherByShowId = followed.associate { entry ->
             entry.spotifyId.removePrefix(SHOW_PREFIX) to entry.subtitle.substringAfter(" • ", "").trim()
         }
-        val gate = kotlinx.coroutines.sync.Semaphore(PLAYLIST_PARALLEL)
+        val gate = kotlinx.coroutines.sync.Semaphore(NEW_EPISODES_PARALLEL)
         val found = coroutineScope {
             shows.map { id ->
-                async(Dispatchers.IO) { gate.withPermit { runCatching { api.podcasts.episodes("spotify:show:$id", 0, NEW_PER_SHOW).items }.getOrDefault(emptyList()) } }
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        runCatching { api.podcasts.episodes("spotify:show:$id", 0, NEW_PER_SHOW).items }
+                            .getOrDefault(emptyList())
+                    }
+                }
             }.map { it.await() }.flatten()
         }
-        val list = found.map(::episodeSong)
+        return found.map(::episodeSong)
             .map { ep ->
                 val pub = publisherByShowId[ep.showId].orEmpty()
                 if (pub.isNotBlank() && ep.publisher.isBlank()) ep.copy(publisher = pub) else ep
             }
             .filter { !it.played && it.releaseDate.isNotBlank() && com.music.spotui.data.local.SpokenWordClassifier.isPodcastEpisode(it) }
-            .sortedByDescending { it.releaseDate }.take(NEW_EPISODES_MAX)
-        if (list.isNotEmpty()) newEpisodes = System.currentTimeMillis() to list
-        return list
+            .sortedByDescending { it.releaseDate }
+            .take(NEW_EPISODES_MAX)
     }
 
     /** [facet]: "" (all), "music-chip", "podcasts-chip", "audiobooks-chip", or a sub-chip Spotify sent (HomeSubChips). */
@@ -930,7 +1035,15 @@ class Api constructor(
      */
     suspend fun setEpisodePlayed(episodeUri: String, played: Boolean) {
         if (episodeUri.isBlank()) return
-        newEpisodes = null
+        if (played) {
+            removeNewEpisode(episodeUri)
+        } else {
+            val cur = newEpisodes
+            if (cur != null) {
+                // Keep cached episodes visible instantly while marking stale for background refresh.
+                newEpisodes = 0L to cur.second
+            }
+        }
         MyspotiRuntime.spotify.raw.service(
             "CollectionPlatformAPI",
             if (played) "add" else "remove",
@@ -1633,3 +1746,26 @@ private const val PLAYLIST_EMIT_MS = 350L
 private const val LIKED_FULL_MS = 24 * 3_600_000L
 /** Album pages kept on storage. */
 private const val ALBUM_PAGES_KEPT = 30
+
+/**
+ * Resolves unplayed New Episodes using Spotify's single-request `whatsNewFeed(PODCASTS)` first,
+ * falling back to the parallel per-show scan only when the fast feed fails or returns empty.
+ * Always rethrows [CancellationException].
+ */
+internal suspend fun <T> resolveNewEpisodesFast(
+    fetchWhatsNew: suspend () -> List<T>,
+    fetchFallback: suspend () -> List<T>,
+): List<T> {
+    val fast = try {
+        fetchWhatsNew()
+    } catch (c: CancellationException) {
+        throw c
+    } catch (e: Exception) {
+        runCatching {
+            Log.w("Api", "whatsNewFeed(PODCASTS) failed, falling back to per-show scan: ${e.message}")
+        }
+        emptyList()
+    }
+    if (fast.isNotEmpty()) return fast
+    return fetchFallback()
+}

@@ -127,6 +127,70 @@ fun SettingsScreen(
         }
     }
 
+    var autoBackupState by remember { mutableStateOf(com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)) }
+
+    val fullExportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching { com.music.spotui.data.local.AudioauraBackup.exportToUri(ctx, uri) }
+                    .onSuccess { s ->
+                        autoBackupState = com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Backed up ${s.listens} listens, ${s.savedStations} XM/YT stations, ${s.radioFavorites + s.customStreams} radio items, ${s.prefFiles} pref files",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    .onFailure {
+                        android.widget.Toast.makeText(ctx, it.message ?: "Backup failed", android.widget.Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+    }
+
+    val fullRestoreLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching { com.music.spotui.data.local.AudioauraBackup.restoreFromUri(ctx, uri) }
+                    .onSuccess { r ->
+                        android.widget.Toast.makeText(
+                            ctx,
+                            "Restored ${r.listensInserted} listens, ${r.savedStationsRestored} XM/YT stations, ${r.sessionsInserted} sessions, ${r.radioFavoritesAdded + r.customStreamsAdded} radio items",
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                    .onFailure {
+                        android.widget.Toast.makeText(ctx, it.message ?: "Restore failed", android.widget.Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+    }
+
+    val autoBackupFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            com.music.spotui.data.local.AudioauraBackup.setAutoBackupFolder(ctx, treeUri)
+            autoBackupState = com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)
+            scope.launch {
+                com.music.spotui.data.local.AudioauraBackup.runAutoBackupIfNeeded(ctx, force = true)
+                    .onSuccess { s ->
+                        autoBackupState = com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)
+                        if (s != null) {
+                            android.widget.Toast.makeText(ctx, "Auto-backup enabled & saved", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .onFailure {
+                        android.widget.Toast.makeText(ctx, it.message ?: "Auto-backup failed", android.widget.Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+    }
+
     if (passSend) com.music.spotui.pass.PassSendFlow { passSend = false }
     if (passReceive) com.music.spotui.pass.PassReceiveDialog { passReceive = false }
     if (showSourceSheet) com.music.spotui.ui.components.SourceFilterBottomSheet { showSourceSheet = false }
@@ -1484,14 +1548,70 @@ fun SettingsScreen(
             Section(R.string.settings_backup_title)
             SettingsCard {
                 SettingsNavRow(
+                    title = "Export full backup (.json)",
+                    detail = "Saves SiriusXM, YouTube stations, Radio, all listening history/stats, playlists, podcasts & settings",
+                    onClick = { fullExportLauncher.launch(com.music.spotui.data.local.AudioauraBackup.DEFAULT_FILE_NAME) },
+                )
+                SettingsCardDivider()
+                SettingsNavRow(
+                    title = "Restore full backup (.json)",
+                    detail = "Merges a full or legacy history backup (never deletes existing data; sign-ins stay separate)",
+                    onClick = { fullRestoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                )
+                SettingsCardDivider()
+                val lastLabel = if (autoBackupState.lastBackupMs > 0L) {
+                    val fmt = remember(autoBackupState.lastBackupMs) {
+                        java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date(autoBackupState.lastBackupMs))
+                    }
+                    "Last saved $fmt"
+                } else {
+                    "Saves rolling audioaura-auto-backup.json automatically"
+                }
+                SettingsNavRow(
+                    title = if (autoBackupState.treeUri.isNotBlank()) "Auto-backup folder: ${autoBackupState.folderLabel}" else "Choose auto-backup folder",
+                    detail = lastLabel,
+                    onClick = { autoBackupFolderLauncher.launch(null) },
+                )
+                if (autoBackupState.treeUri.isNotBlank()) {
+                    SettingsCardDivider()
+                    OptionRow(
+                        label = "Auto-backup on app launch",
+                        detail = "Updates audioaura-auto-backup.json at most every 30 min (pick a Drive/Syncthing folder for cloud sync)",
+                        checked = autoBackupState.enabled,
+                        onChecked = {
+                            com.music.spotui.data.local.AudioauraBackup.setAutoBackupEnabled(ctx, it)
+                            autoBackupState = com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)
+                        },
+                    )
+                    SettingsCardDivider()
+                    SettingsNavRow(
+                        title = "Back up now",
+                        detail = "Write latest snapshot to ${autoBackupState.folderLabel}",
+                        onClick = {
+                            scope.launch {
+                                com.music.spotui.data.local.AudioauraBackup.runAutoBackupIfNeeded(ctx, force = true)
+                                    .onSuccess {
+                                        autoBackupState = com.music.spotui.data.local.AudioauraBackup.autoBackupState(ctx)
+                                        android.widget.Toast.makeText(ctx, "Backup saved", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .onFailure {
+                                        android.widget.Toast.makeText(ctx, it.message ?: "Backup failed", android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        },
+                    )
+                }
+                SettingsCardDivider()
+                SettingsNavRow(
                     title = stringResource(R.string.settings_export_button),
-                    detail = "Export app preferences and configuration to JSON",
+                    detail = "Export app preferences only to JSON",
                     onClick = { exportLauncher.launch("potify_settings_backup.json") },
                 )
                 SettingsCardDivider()
                 SettingsNavRow(
                     title = stringResource(R.string.settings_import_button),
-                    detail = "Restore app preferences and configuration from JSON backup",
+                    detail = "Restore app preferences only from JSON",
                     onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                 )
             }

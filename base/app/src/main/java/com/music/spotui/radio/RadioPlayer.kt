@@ -359,6 +359,7 @@ object RadioPlayer {
 
     /** Starts [station]: LocalPlayer.play pauses Spotify / whatever else was playing on its own. */
     fun play(station: RadioStation) {
+        com.music.spotui.di.PlaybackGeneration.next()
         runOnMain {
             playOnMain(station)
         }

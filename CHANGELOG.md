@@ -2,6 +2,22 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.30
+
+- **Unified Backup & Restore (`AudioauraBackup`)**: Full v2 JSON backup and restore (backward-compatible with v1 listens-only backups) saving SiriusXM settings/recents/cached channels/saved stations, YouTube saved stations, Radio favorites/custom streams/cover prefs, all `ListenLedgerDb` tables with deduplication, `LocalPlaylists`, and allowlisted non-sensitive preferences, plus optional SAF rolling auto-backup folder wired into Settings and background startup.
+- **Fast Spotify New Episodes & Instant Removal**: Uses Spotify's single-request `whatsNewFeed(PODCASTS)` with parallel per-show fallback (8 concurrent), persistent `ScreenCache.newEpisodes` disk cache, single-flight deduplication, reactive `Api.newEpisodesUpdates` state, and instant bare-ID-normalized removal when episodes are marked played or finish playing across Phone UI, queue, and Android Auto (`notifyChildrenChanged`).
+- **Android Auto Polish, Top Tab Symbols & Podcast Fix**:
+  - Switched the 4 root tab icons (`Home`, `Music`, `Talk & Books`, `Live`) to crisp monochrome vector symbols (`aa_ic_home`, `aa_ic_library`, `aa_ic_podcasts`, `aa_ic_radio`).
+  - Enforced strict `isBrowsable`/`isPlayable` exclusivity (fixed `"newep"` folder node), added missing `lpl:` local playlist browsing/playback, and fixed podcast taps jumping back to episode #1 via bare-ID matching (`findEpisodeIndexById`), direct `spotify:episode:`/`spotify:chapter:` handling, and `nodeOf` support for shows/audiobooks.
+  - Added real `PodcastPrefs` completion dots & progress bars, explicit & download badges, persistent `onPlaybackResumption` metadata across process restarts, contiguous `"SiriusXM"` → `"Live Radio"` grid grouping, `AudioAuraAA` debug logging, and collapsible per-section **Android Auto Sorting** (with Symbols on top, Letters A–Z, Digits 0–9, and custom up/down reordering).
+- **Phone Radio Reactive Carousels**: Made Row 1 (**SiriusXM**) reactive to channel/saved-ID updates and ensured Row 2 (**Live Radio**) stays populated directly beneath it.
+- **Playback Stability, Source Switching, Smart Shuffle, Skip Silence & AutoMix**:
+  - Added shared `PlaybackPolicies.kt` (`PlaybackStabilityPolicy` per-type speed isolation & buffering hold, monotonic `PlaybackGeneration` cancellation token across `SongPlayer`/`LocalPlayer`/`RadioPlayer`, and 3-state `ShuffleModeCycle`).
+  - Fixed `SongPlayer.setSpeed()` overwriting `podcast_speed` from audiobooks/songs, guarded `LocalPlayer.tune()` against live-radio speed/skip-silence leaks, added `LocalPlayer.persistPlaybackSnapshot()` for buffering/restart recovery, synced `AutoMix.set()` directly to Audio Offload and player ticks, enforced music-only AutoMix, and re-applied speed/skip-silence after `STATE_READY` and `cancelMix`.
+- **Libby-Style Audiobook Library Tags**: Added `audiobook_tags` and `audiobook_tag_links` tables (`ListenLedgerDb` v5 safe migration) with built-in **Want to Read** and **Read** tags, custom tag CRUD, horizontal filter chip bar, **Manage Tags** dialog in Library → Audiobooks, and automatic **Read** tagging on completion.
+- **AudioAura Jam Sessions**: Upgraded `JamSessionManager` with collaborative queue state (room code, lock/unlock, kick guest, add/reorder/remove Spotify & YouTube tracks, clean end isolated from playback), embedded LAN HTTP/HTML `JamLanServer`, and Compose `JamSheet`.
+- **Tests**: Added/expanded unit tests (`PlaybackPoliciesTest`, `NewEpisodesFastLoadTest`, `AutoSortTest`, `AndroidAutoRadioGroupTest`, `AudiobookTagsAndJamTest`) with 41/41 passing across all affected suites.
+
 ## 1.5.29
 
 - **Liked Songs Always Visible in My Library**: Kept **Liked Songs** pinned at the top of both the default **Playlists** and **Songs** sub-tabs under Spotify without requiring a pin icon or relying on the server list returning it.

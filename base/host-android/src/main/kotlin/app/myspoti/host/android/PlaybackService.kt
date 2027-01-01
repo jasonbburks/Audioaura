@@ -336,11 +336,13 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val pkg = browser.packageName
+            AudioAuraAA.d("onGetLibraryRoot: pkg=$pkg, isRecent=${params?.isRecent}")
             if (!callerUidMatchesPackage(browser)) {
+                AudioAuraAA.w("onGetLibraryRoot: permission denied for $pkg")
                 return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
             }
             if (!mayBrowse(pkg)) {
-                android.util.Log.w("Audioaura", "media browser: empty root for $pkg")
+                AudioAuraAA.w("onGetLibraryRoot: empty root for $pkg")
                 return Futures.immediateFuture(LibraryResult.ofItem(folderItem(EMPTY_ROOT_ID, "Audioaura"), rootParams()))
             }
             if (params?.isRecent == true) {
@@ -358,20 +360,24 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            AudioAuraAA.d("onGetChildren: parentId=$parentId, page=$page, pageSize=$pageSize, pkg=${browser.packageName}")
             if (parentId == EMPTY_ROOT_ID || !callerMayBrowse(browser)) {
                 return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
             }
             if (parentId == RECENT_ROOT_ID) {
-                return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(recentItems()), params))
+                val recents = recentItems()
+                AudioAuraAA.d("onGetChildren: recent root returning ${recents.size} items")
+                return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.copyOf(recents), params))
             }
             val lib = library ?: return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
             return scope.future(Dispatchers.IO) {
                 val outcome = runCatching { lib.children(this@PlaybackService, parentId) }
                 val items = outcome.getOrNull()
                 if (items == null) {
-                    android.util.Log.w("Audioaura", "browse $parentId: ${outcome.exceptionOrNull()?.message}")
+                    AudioAuraAA.w("onGetChildren: browse $parentId failed: ${outcome.exceptionOrNull()?.message}")
                     return@future LibraryResult.ofItemList(ImmutableList.of(), params)
                 }
+                AudioAuraAA.d("onGetChildren: parentId=$parentId returned ${items.size} items")
                 LibraryResult.ofItemList(ImmutableList.copyOf(slice(items, page, pageSize)), params)
             }
         }
@@ -403,15 +409,17 @@ class PlaybackService : MediaLibraryService() {
             query: String,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> {
+            AudioAuraAA.d("onSearch: query='$query', pkg=${browser.packageName}")
             if (!callerMayBrowse(browser)) {
                 return Futures.immediateFuture(LibraryResult.ofVoid(params))
             }
             val lib = library ?: return Futures.immediateFuture(LibraryResult.ofVoid(params))
             return scope.future(Dispatchers.IO) {
                 val results = runCatching { lib.search(query) }
-                    .onFailure { android.util.Log.w("Audioaura", "search: ${it.message}") }
+                    .onFailure { AudioAuraAA.w("onSearch: failed query='$query': ${it.message}") }
                     .getOrDefault(emptyList())
                 searchCache.put(query, results)
+                AudioAuraAA.d("onSearch: query='$query' returned ${results.size} results")
                 withContext(Dispatchers.Main) {
                     session.notifySearchResultChanged(browser, query, results.size, params)
                 }
@@ -427,6 +435,7 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            AudioAuraAA.d("onGetSearchResult: query='$query', page=$page, pageSize=$pageSize")
             if (!callerMayBrowse(browser)) {
                 return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
             }
@@ -477,6 +486,7 @@ class PlaybackService : MediaLibraryService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> {
             val snapshot = mediaItems.toList()
+            AudioAuraAA.d("onAddMediaItems: itemsCount=${snapshot.size}, firstMediaId=${snapshot.firstOrNull()?.mediaId}")
             return scope.future(Dispatchers.Main) {
                 val resolvedItems = snapshot.map { resolveMediaItem(it) }.toMutableList()
                 dispatchMediaItemCommand(resolvedItems.firstOrNull())
@@ -493,6 +503,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val snapshot = mediaItems.toList()
             val safeIndex = startIndex.coerceAtLeast(0)
+            AudioAuraAA.d("onSetMediaItems: itemsCount=${snapshot.size}, startIndex=$safeIndex, startPos=$startPositionMs")
             return scope.future(Dispatchers.Main) {
                 val resolvedItems = snapshot.map { resolveMediaItem(it) }.toMutableList()
                 val target = resolvedItems.getOrNull(safeIndex) ?: resolvedItems.firstOrNull()
@@ -511,11 +522,13 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
             val items = recentItems()
-            val resumePos = if (current?.mediaType == AutoMediaType.LIVE_RADIO) {
-                C.TIME_UNSET
-            } else {
-                current?.positionMs ?: 0L
+            val liveInfo = current
+            val resumePos = when {
+                liveInfo?.mediaType == AutoMediaType.LIVE_RADIO -> C.TIME_UNSET
+                liveInfo != null -> liveInfo.positionMs.coerceAtLeast(0L)
+                else -> persistedResumePositionMs()
             }
+            AudioAuraAA.d("onPlaybackResumption: recentItemsCount=${items.size}, resumePos=$resumePos, pkg=${controller.packageName}")
             return Futures.immediateFuture(
                 MediaSession.MediaItemsWithStartPosition(items, 0, resumePos),
             )
@@ -816,8 +829,30 @@ class PlaybackService : MediaLibraryService() {
         if (info.coverUrl != lastCoverUrl || (cover == null && !info.coverUrl.isNullOrBlank() && coverJob?.isActive != true)) {
             loadCover(info.coverUrl)
         }
+        persistLastPlayed(info)
         applyLayoutFor(info)
         player.sync()
+    }
+
+    private var lastPersistedKey: String = ""
+    private var lastPersistedPosMs: Long = -1L
+
+    private fun persistLastPlayed(info: NowPlayingInfo) {
+        if (info.title.isBlank() || info.id == NowPlayingInfo.AD_ID) return
+        val key = "${info.id}|${info.title}|${info.mediaType.name}"
+        val posDelta = kotlin.math.abs(info.positionMs - lastPersistedPosMs)
+        if (key == lastPersistedKey && posDelta < 15_000L) return
+        lastPersistedKey = key
+        lastPersistedPosMs = info.positionMs
+        getSharedPreferences(CLOSE_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(K_LAST_ID, info.id.ifBlank { RESUME_ID })
+            .putString(K_LAST_TITLE, info.title)
+            .putString(K_LAST_ARTIST, info.artist)
+            .putString(K_LAST_ALBUM, info.album)
+            .putString(K_LAST_ART, info.coverUrl.orEmpty())
+            .putString(K_LAST_TYPE, info.mediaType.name)
+            .putLong(K_LAST_POS, if (info.mediaType == AutoMediaType.LIVE_RADIO) 0L else info.positionMs.coerceAtLeast(0L))
+            .apply()
     }
 
     private fun applyLayoutFor(info: NowPlayingInfo?) {
@@ -929,22 +964,52 @@ class PlaybackService : MediaLibraryService() {
         .build()
 
     private fun recentItems(): List<MediaItem> {
-        val info = current?.takeIf { it.title.isNotBlank() } ?: return emptyList()
-        val artUri = info.coverUrl?.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+        val info = current?.takeIf { it.title.isNotBlank() }
+        if (info != null) {
+            val artUri = info.coverUrl?.takeIf { it.startsWith("content://") }?.let(Uri::parse)
+            return listOf(
+                MediaItem.Builder()
+                    .setMediaId(RESUME_ID)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(info.title)
+                            .setArtist(info.artist)
+                            .setAlbumTitle(info.album)
+                            .setArtworkUri(artUri)
+                            .setIsBrowsable(false)
+                            .setIsPlayable(true)
+                            .build(),
+                    )
+                    .build(),
+            )
+        }
+        val p = getSharedPreferences(CLOSE_PREFS, Context.MODE_PRIVATE)
+        val savedTitle = p.getString(K_LAST_TITLE, null)?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val savedId = p.getString(K_LAST_ID, null)?.takeIf { it.isNotBlank() } ?: RESUME_ID
+        val savedArtist = p.getString(K_LAST_ARTIST, "").orEmpty()
+        val savedAlbum = p.getString(K_LAST_ALBUM, "").orEmpty()
+        val savedArt = p.getString(K_LAST_ART, null)?.takeIf { it.startsWith("content://") || it.startsWith("https://") || it.startsWith("android.resource://") }?.let(Uri::parse)
         return listOf(
             MediaItem.Builder()
-                .setMediaId(RESUME_ID)
+                .setMediaId(savedId)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
-                        .setTitle(info.title)
-                        .setArtist(info.artist)
-                        .setArtworkUri(artUri)
+                        .setTitle(savedTitle)
+                        .setArtist(savedArtist)
+                        .setAlbumTitle(savedAlbum)
+                        .setArtworkUri(savedArt)
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .build(),
                 )
                 .build(),
         )
+    }
+
+    private fun persistedResumePositionMs(): Long {
+        val p = getSharedPreferences(CLOSE_PREFS, Context.MODE_PRIVATE)
+        if (p.getString(K_LAST_TYPE, "") == AutoMediaType.LIVE_RADIO.name) return C.TIME_UNSET
+        return p.getLong(K_LAST_POS, 0L).coerceAtLeast(0L)
     }
 
     private fun slice(items: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {
@@ -1166,6 +1231,13 @@ class PlaybackService : MediaLibraryService() {
         private const val LIVE_MAX_OFFSET_MS = 25_000L
         private const val KEEP_PLAYING_KEY = "keep_playing_on_close"
         private const val SKIP_KEY = "headset_skips_on_episodes"
+        private const val K_LAST_ID = "aa_last_id"
+        private const val K_LAST_TITLE = "aa_last_title"
+        private const val K_LAST_ARTIST = "aa_last_artist"
+        private const val K_LAST_ALBUM = "aa_last_album"
+        private const val K_LAST_ART = "aa_last_art"
+        private const val K_LAST_TYPE = "aa_last_type"
+        private const val K_LAST_POS = "aa_last_pos"
 
         fun keepsPlayingOnClose(context: Context): Boolean =
             context.getSharedPreferences(CLOSE_PREFS, Context.MODE_PRIVATE).getBoolean(KEEP_PLAYING_KEY, false)
@@ -1324,6 +1396,17 @@ class PlaybackService : MediaLibraryService() {
         @Volatile private var activeQueueId = -1L
 
         fun currentInfo(): NowPlayingInfo? = current
+
+        fun notifyChildrenChanged(parentId: String, itemCount: Int = 0) {
+            val svc = instance ?: return
+            val safeCount = itemCount.coerceAtLeast(0)
+            svc.handler.post {
+                AudioAuraAA.d("notifyChildrenChanged: parentId=$parentId, itemCount=$safeCount")
+                if (svc::mediaSession.isInitialized) {
+                    svc.mediaSession.notifyChildrenChanged(parentId, safeCount, null)
+                }
+            }
+        }
 
         fun pausedOnPurpose() {
             val svc = instance ?: return

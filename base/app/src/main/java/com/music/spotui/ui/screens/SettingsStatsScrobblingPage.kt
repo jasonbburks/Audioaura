@@ -124,10 +124,10 @@ internal fun SettingsStatsScrobblingPage() {
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
-            val res = runCatching { ListenHistoryImportExport.importBackupUri(ctx, uri) }
+            val res = runCatching { com.music.spotui.data.local.AudioauraBackup.restoreFromUri(ctx, uri) }
             busy = false
             res.onSuccess {
-                statusText = ctx.getString(R.string.aa_stats_import_done, it.inserted, it.parsed, it.sourceLabel)
+                statusText = "Restored ${it.listensInserted} listens, ${it.savedStationsRestored} XM/YT stations, ${it.sessionsInserted} sessions, ${it.radioFavoritesAdded + it.customStreamsAdded} radio items"
                 refreshCount()
             }.onFailure {
                 statusText = it.message ?: ctx.getString(R.string.aa_stats_import_failed)
@@ -139,10 +139,10 @@ internal fun SettingsStatsScrobblingPage() {
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
-            val res = runCatching { ListenHistoryImportExport.exportBackupUri(ctx, uri) }
+            val res = runCatching { com.music.spotui.data.local.AudioauraBackup.exportToUri(ctx, uri) }
             busy = false
-            res.onSuccess { count ->
-                statusText = ctx.getString(R.string.aa_stats_export_done, count)
+            res.onSuccess { s ->
+                statusText = "Exported ${s.listens} listens, ${s.savedStations} XM/YT stations, ${s.sessions} sessions, ${s.radioFavorites + s.customStreams} radio items"
             }.onFailure {
                 statusText = it.message ?: ctx.getString(R.string.aa_stats_import_failed)
             }

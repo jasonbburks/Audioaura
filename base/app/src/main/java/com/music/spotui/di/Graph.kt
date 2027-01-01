@@ -5,6 +5,7 @@ import app.myspoti.api.account.AccountProviders
 import app.myspoti.host.android.MyspotiRuntime
 import com.music.spotui.data.api.Api
 import com.music.spotui.ui.repository.AppRepository
+import kotlinx.coroutines.launch
 
 /** Manual replacement for Spotui's Hilt graph: app-wide singletons. */
 object Graph {
@@ -73,6 +74,11 @@ object Graph {
         com.music.spotui.radio.SiriusXmProxyClient.init(application)
         // SponsorBlock for podcasts: idle until turned on in the settings.
         com.music.spotui.podcast.SponsorSkip.init()
+        // Optional rolling auto-backup to the user's chosen SAF folder (throttled to 30 min).
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(15_000L)
+            com.music.spotui.data.local.AudioauraBackup.runAutoBackupIfNeeded(application)
+        }
     }
 
     val api: Api by lazy { Api(app) }

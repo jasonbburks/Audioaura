@@ -1100,26 +1100,47 @@ object SongPlayer {
         if (trusted) state.shuffle.value = s.shuffle || dealt
         val reportedSpeed = s.speed.takeIf { it > 0.0 } ?: 1.0
         val epNow = uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
+        val isBookNow = epNow && com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = uri, spotifyId = s.contextUri.orEmpty())
+        val contentKind = when {
+            com.music.spotui.radio.RadioPlayer.current() != null && LocalPlayer.active.value -> PlaybackContentKind.LIVE_RADIO
+            isBookNow -> PlaybackContentKind.AUDIOBOOK
+            epNow -> PlaybackContentKind.PODCAST
+            else -> PlaybackContentKind.MUSIC
+        }
+        val expectedSpd = PlaybackStabilityPolicy.expectedSpeed(
+            kind = contentKind,
+            musicSpeed = com.music.spotui.data.preferences.EqualizerPref.speed,
+            podcastSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.podcastSpeed,
+            audiobookSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.audiobookSpeed,
+        ).toDouble()
         if (epNow && lastAppliedEpisodeSpeedUri != uri) {
             lastAppliedEpisodeSpeedUri = uri
-            val isBookNow = com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(uri = uri, spotifyId = s.contextUri.orEmpty())
-            val savedEpSpeed = com.music.spotui.ui.components.SpokenSpeedPrefs.get(isBookNow).toDouble()
-            if (kotlin.math.abs(savedEpSpeed - 1.0) >= 0.02 && kotlin.math.abs(reportedSpeed - savedEpSpeed) >= 0.02) {
-                _speed.value = savedEpSpeed
-                speedWanted = savedEpSpeed
+            if (kotlin.math.abs(expectedSpd - 1.0) >= 0.02 && kotlin.math.abs(reportedSpeed - expectedSpd) >= 0.02) {
+                _speed.value = expectedSpd
+                speedWanted = expectedSpd
                 speedWantedUntil = SystemClock.elapsedRealtime() + 4_000L
-                LocalPlayer.setEpisodeSpeed(savedEpSpeed.toFloat())
-                command { api.player.setSpeed(savedEpSpeed) }
+                LocalPlayer.setEpisodeSpeed(expectedSpd.toFloat())
+                command { api.player.setSpeed(expectedSpd) }
             } else {
-                _speed.value = reportedSpeed
+                _speed.value = expectedSpd
             }
         } else if (!epNow) {
             lastAppliedEpisodeSpeedUri = ""
-            _speed.value = 1.0
+            _speed.value = if (contentKind == PlaybackContentKind.LIVE_RADIO) 1.0 else expectedSpd
         } else {
             val speedHeld = SystemClock.elapsedRealtime() < speedWantedUntil
             if (speedHeld && kotlin.math.abs(reportedSpeed - speedWanted) < 0.02) speedWantedUntil = 0L
-            if (!speedHeld) _speed.value = reportedSpeed
+            val resolved = PlaybackStabilityPolicy.resolveDisplayedSpeed(
+                kind = contentKind,
+                reportedSpeed = reportedSpeed,
+                expectedSpeed = expectedSpd,
+                isBuffering = bufferingState.value,
+                speedHoldActive = speedHeld,
+            )
+            _speed.value = resolved
+            if (!bufferingState.value && kotlin.math.abs(resolved - reportedSpeed) >= 0.02 && kotlin.math.abs(resolved - 1.0) >= 0.02) {
+                command { api.player.setSpeed(resolved) }
+            }
         }
         // A song from an extension keeps its own repeat: the muted Spotify copy that counts it
         // reports repeat off and turned the button back off right after a tap (reported: loop
@@ -1734,6 +1755,7 @@ object SongPlayer {
         spotifyFirst: Boolean = false,
     ) {
         userActed()
+        PlaybackGeneration.next()
         MixedPlaylistQueue.clear()
         EpisodeListQueue.clear()
         if (order == null) AppShuffle.clear()
@@ -3305,20 +3327,37 @@ object SongPlayer {
         }.getOrDefault(1.0)
 
     fun setSpeed(speed: Double) {
+        val activeKind = when {
+            LocalPlayer.active.value && LocalPlayer.current()?.isRadio == true -> PlaybackContentKind.LIVE_RADIO
+            isAudiobook -> PlaybackContentKind.AUDIOBOOK
+            isEpisode -> PlaybackContentKind.PODCAST
+            else -> PlaybackContentKind.MUSIC
+        }
+        if (!PlaybackStabilityPolicy.shouldPersistSpeed(activeKind)) return
         val clamped = (kotlin.math.round(speed.coerceIn(0.5, 3.5) * 20.0) / 20.0)
         positionMs = getCurrentPosition()
         positionAt = SystemClock.elapsedRealtime()
         _speed.value = clamped
         speedWanted = clamped
         speedWantedUntil = SystemClock.elapsedRealtime() + 4_000L
-        runCatching {
-            Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
-                .edit().putFloat(PODCAST_SPEED_PREF, clamped.toFloat()).apply()
+        when (activeKind) {
+            PlaybackContentKind.PODCAST -> {
+                runCatching {
+                    Graph.app.getSharedPreferences("myspoti_prefs", Context.MODE_PRIVATE)
+                        .edit().putFloat(PODCAST_SPEED_PREF, clamped.toFloat()).apply()
+                }
+                com.music.spotui.ui.components.SpokenSpeedPrefs.persistOnly(Graph.app, false, clamped.toFloat())
+                LocalPlayer.setEpisodeSpeed(clamped.toFloat())
+            }
+            PlaybackContentKind.AUDIOBOOK -> {
+                com.music.spotui.ui.components.SpokenSpeedPrefs.persistOnly(Graph.app, true, clamped.toFloat())
+                LocalPlayer.setEpisodeSpeed(clamped.toFloat())
+            }
+            PlaybackContentKind.MUSIC -> {
+                com.music.spotui.data.preferences.EqualizerPref.setSpeed(Graph.app, clamped.toFloat())
+            }
+            PlaybackContentKind.LIVE_RADIO -> return
         }
-        if (isAudiobook || isEpisode) {
-            com.music.spotui.ui.components.SpokenSpeedPrefs.persistOnly(Graph.app, isAudiobook, clamped.toFloat())
-        }
-        LocalPlayer.setEpisodeSpeed(clamped.toFloat())
         if ((!LocalPlayer.active.value && !restoredLocal) || routing) {
             command { api.player.setSpeed(clamped) }
         }

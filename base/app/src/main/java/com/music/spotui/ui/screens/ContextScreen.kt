@@ -1162,19 +1162,35 @@ private fun ContextContent(navController: NavController, vm: ContextViewModel, p
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                 ) {
+                                    val canSmart = selectedGenre == null && (p.type == "playlist" || p.type == "liked")
+                                    val modeNow = when {
+                                        smart -> com.music.spotui.di.ShuffleModeState.SMART_SHUFFLE
+                                        shuffle -> com.music.spotui.di.ShuffleModeState.SHUFFLE
+                                        else -> com.music.spotui.di.ShuffleModeState.OFF
+                                    }
                                     when {
                                         // The list does not play yet: it starts shuffled, from a random song.
                                         (!isThisContext || (selectedGenre != null && playedGenre != selectedGenre)) && !smart && playTracks.isNotEmpty() -> {
                                             playerVm.updateShuffleState(true)
                                             playGenreSong(playTracks.random())
                                         }
-                                        smart -> { SmartShuffle.on.value = null; playerVm.updateShuffleState(false) }
-                                        shuffle && selectedGenre == null && (p.type == "playlist" || p.type == "liked") -> {
-                                            SmartShuffle.on.value = p.uri
-                                            android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
-                                            if (isThisContext) vm.playSmart(p, p.tracks.firstOrNull { it.id == currentSongId })
+                                        else -> when (com.music.spotui.di.ShuffleModeCycle.next(modeNow, canSmart)) {
+                                            com.music.spotui.di.ShuffleModeState.OFF -> {
+                                                SmartShuffle.on.value = null
+                                                SmartShuffle.recommended.value = emptySet()
+                                                playerVm.updateShuffleState(false)
+                                            }
+                                            com.music.spotui.di.ShuffleModeState.SHUFFLE -> {
+                                                SmartShuffle.on.value = null
+                                                SmartShuffle.recommended.value = emptySet()
+                                                playerVm.updateShuffleState(true)
+                                            }
+                                            com.music.spotui.di.ShuffleModeState.SMART_SHUFFLE -> {
+                                                SmartShuffle.on.value = p.uri
+                                                android.widget.Toast.makeText(context, context.getString(R.string.smart_shuffle_on), android.widget.Toast.LENGTH_SHORT).show()
+                                                if (isThisContext) vm.playSmart(p, p.tracks.firstOrNull { it.id == currentSongId })
+                                            }
                                         }
-                                        else -> playerVm.updateShuffleState(!shuffle)
                                     }
                                 }
                                 .wrapContentSize()

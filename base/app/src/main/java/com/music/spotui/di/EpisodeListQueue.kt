@@ -326,6 +326,11 @@ object EpisodeListQueue {
     private fun advanceAfterEnd(p: EpisodeQueuePlan, key: String) {
         if (lastAdvancedKey == key) return
         lastAdvancedKey = key
+        p.current()?.let { finishedEp ->
+            if (p.contextUri == NEW_EPISODES_CONTEXT_URI || finishedEp.isEpisode) {
+                com.music.spotui.data.preferences.PodcastPrefs.setEpisodeFinished(finishedEp.url, true)
+            }
+        }
         val next = p.stepForward(SongPlayer.repeatMode.value)
         if (next == null) {
             clear()

@@ -52,6 +52,9 @@ object AutoMix {
         on = value
         if (!value) cancelRequests()
         Graph.app.getSharedPreferences(PREFS, 0).edit().putBoolean(KEY, value).apply()
+        // Immediately update Audio Offload & AutoMix deck polling on the active player.
+        com.music.spotui.di.LocalPlayer.applyOffload()
+        com.music.spotui.di.LocalPlayer.autoMixChanged(value)
         // The Spotify songs' fade follows: a short one with AutoMix on (see TransitionPref).
         com.music.spotui.data.preferences.applyCrossfade(com.music.spotui.data.preferences.CrossfadePref.seconds)
         journal("AutoMix ${if (value) "on" else "off"}")

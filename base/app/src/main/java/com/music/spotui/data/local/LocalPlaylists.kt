@@ -215,6 +215,61 @@ object LocalPlaylists {
         adds.keys().forEach { id -> items(adds.optJSONArray(id)).takeIf { it.isNotEmpty() }?.let { additions[id] = it } }
     }
 
+    /** Thread-safe snapshot of local playlists, folders, and device additions for full backups. */
+    fun exportJson(): String {
+        ensureLoaded()
+        return synchronized(lock) { write() }
+    }
+
+    /** Merges local playlists/folders/additions from backup JSON without removing existing ones. */
+    fun mergeFromJson(text: String): Int {
+        if (text.isBlank()) return 0
+        ensureLoaded()
+        var added = 0
+        synchronized(lock) {
+            val o = runCatching { JSONObject(text) }.getOrNull() ?: return@synchronized
+            if (o.optInt("version") != VERSION) return@synchronized
+            val flds = o.optJSONArray("folders") ?: JSONArray()
+            var changed = false
+            for (i in 0 until flds.length()) {
+                val f = flds.optJSONObject(i) ?: continue
+                val id = f.optString("id").takeIf { it.isNotBlank() } ?: continue
+                if (!folders.containsKey(id)) {
+                    folders[id] = LocalPlaylistFolder(id, f.optString("name"), f.optLong("created"))
+                    changed = true
+                }
+            }
+            val lists = o.optJSONArray("playlists") ?: JSONArray()
+            for (i in 0 until lists.length()) {
+                val p = lists.optJSONObject(i) ?: continue
+                val id = p.optString("id").takeIf { it.isNotBlank() } ?: continue
+                if (!playlists.containsKey(id)) {
+                    val fid = p.optString("folderId").takeIf { it.isNotBlank() }
+                    playlists[id] = LocalPlaylist(id, p.optString("name"), items(p.optJSONArray("items")), p.optLong("created"), fid)
+                    added++
+                    changed = true
+                }
+            }
+            val adds = o.optJSONObject("additions") ?: JSONObject()
+            adds.keys().forEach { id ->
+                val incoming = items(adds.optJSONArray(id))
+                if (incoming.isNotEmpty()) {
+                    val existing = additions[id].orEmpty()
+                    val existingKeys = existing.mapTo(HashSet()) { it.key }
+                    val merged = existing + incoming.filter { it.key !in existingKeys }
+                    if (merged.size != existing.size) {
+                        additions[id] = merged
+                        changed = true
+                    }
+                }
+            }
+            if (changed && ::file.isInitialized) {
+                runCatching { file.writeText(write()) }
+            }
+        }
+        return added
+    }
+
     internal fun resetForTest() {
         playlists.clear()
         folders.clear()

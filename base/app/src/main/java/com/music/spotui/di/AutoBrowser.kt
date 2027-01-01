@@ -83,6 +83,18 @@ object AutoBrowser {
         newEpisodesCache = emptyList()
     }
 
+    fun removeNewEpisode(episodeUri: String) {
+        val bare = bareSpokenId(episodeUri)
+        if (bare.isBlank()) return
+        val cur = newEpisodesCache
+        if (cur.isEmpty()) return
+        newEpisodesCache = cur.filterNot { ep ->
+            ep.url == episodeUri ||
+                bareSpokenId(ep.url) == bare ||
+                (ep.spotifyTrackId.isNotBlank() && bareSpokenId(ep.spotifyTrackId) == bare)
+        }
+    }
+
     suspend fun children(context: Context, parentId: String): List<MediaItem> {
         when {
             parentId == ROOT -> return rootTabs(context)
@@ -112,11 +124,16 @@ object AutoBrowser {
             parentId == "home" -> homeTab(context)
             parentId == "playlists" -> playlistsAlphabetical()
             parentId == "albums" -> albumsList()
-            parentId == "artists" -> Graph.api.getFollowedArtists().filter { it.id.isNotBlank() }.take(MAX_ITEMS).map { a ->
-                browsable("ar:${a.id}|${a.name}", a.name, art(a.coverUri, "artists", a.name), grid = false)
+            parentId == "artists" -> {
+                val items = Graph.api.getFollowedArtists().filter { it.id.isNotBlank() }.take(MAX_ITEMS).map { a ->
+                    browsable("ar:${a.id}|${a.name}", a.name, art(a.coverUri, "artists", a.name), grid = false)
+                }
+                AndroidAutoPrefs.recordSeenItems(AutoSortSection.ARTISTS, items.map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() })
+                AutoSort.sortItems(items, AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.ARTISTS), AndroidAutoPrefs.customOrder(AutoSortSection.ARTISTS))
             }
             parentId == "podcasts" -> podcastsTab(context)
             parentId == "newep" -> newEpisodesItems(context, grid = false)
+            parentId.startsWith("lpl:") -> localPlaylistTracks(context, parentId.removePrefix("lpl:"))
             parentId.startsWith("sh:") -> showEpisodes(parentId.removePrefix("sh:"))
             parentId.startsWith("ab:") -> bookChapters(parentId.removePrefix("ab:"))
             parentId == "liked" || parentId.startsWith("pl:") || parentId.startsWith("al:") -> tracksOf(context, contextPage(parentId))
@@ -137,10 +154,10 @@ object AutoBrowser {
     // ── Strictly 4 Root Tabs: Home | Music | Talk & Books | Live ──
 
     private fun rootTabs(context: Context): List<MediaItem> = listOf(
-        tab(context, BROWSE_ROOT_HOME, context.getString(R.string.aa_home), ArtworkProvider.uriForFallback("home", "Home"), grid = true),
-        tab(context, BROWSE_ROOT_MUSIC, "Music", ArtworkProvider.uriForFallback("music", "Music"), grid = true),
-        tab(context, BROWSE_ROOT_TALK_BOOKS, "Talk & Books", ArtworkProvider.uriForFallback("podcasts", "Talk & Books"), grid = true),
-        tab(context, BROWSE_ROOT_LIVE, "Live", ArtworkProvider.uriForFallback("siriusxm", "Live"), grid = true),
+        tab(context, BROWSE_ROOT_HOME, context.getString(R.string.aa_home), resource(context, "aa_ic_home"), grid = true),
+        tab(context, BROWSE_ROOT_MUSIC, "Music", resource(context, "aa_ic_library"), grid = true),
+        tab(context, BROWSE_ROOT_TALK_BOOKS, "Talk & Books", resource(context, "aa_ic_podcasts"), grid = true),
+        tab(context, BROWSE_ROOT_LIVE, "Live", resource(context, "aa_ic_radio"), grid = true),
     )
 
     private fun tab(context: Context, id: String, title: String, icon: Uri, grid: Boolean): MediaItem {
@@ -176,7 +193,7 @@ object AutoBrowser {
             grid = true,
             group = quickGroup,
         )
-        // Slot 2: New Podcast Episodes (with subtle NEW badge)
+        // Slot 2: New Podcast Episodes folder (strictly browsable=true, playable=false)
         out += browsable(
             "newep",
             context.getString(R.string.new_episodes_title),
@@ -292,33 +309,49 @@ object AutoBrowser {
 
     private suspend fun liveRootTab(context: Context): List<MediaItem> {
         val out = ArrayList<MediaItem>()
+        val radioSort = AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.RADIO)
+        val radioCustom = AndroidAutoPrefs.customOrder(AutoSortSection.RADIO)
+
+        // ── Block 1: SiriusXM items in one contiguous section ──
         val sxmGroup = "SiriusXM"
-        val sxmFavs = com.music.spotui.radio.SiriusXmProxyClient.allSavedStations()
-            .sortedWith(compareBy<com.music.spotui.radio.SiriusXmProxyClient.SiriusXmStation> { if (it.channelNumber > 0) 0 else 1 }.thenBy { it.channelNumber }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
-            .map { com.music.spotui.radio.SiriusXmProxyClient.toRadioStation(it) }
-        sxmFavs.forEach { out += radioStationItem(context, it, group = sxmGroup, grid = true) }
+        val client = com.music.spotui.radio.SiriusXmProxyClient
+        val sxmFavs = client.allSavedStations()
+            .ifEmpty { client.channels }
+            .map { client.toRadioStation(it) }
+        val sxmItems = AutoSort.sortItems(
+            sxmFavs.map { radioStationItem(context, it, group = sxmGroup, grid = true) },
+            radioSort,
+            radioCustom,
+        )
+        out += sxmItems
         out += browsable("sxm_all", "All Channels", ArtworkProvider.uriForFallback("siriusxm", "All"), subtitle = "By Channel #", grid = true, group = sxmGroup)
         out += browsable("sxm_cat:MUSIC", "Music", ArtworkProvider.uriForFallback("siriusxm", "Music"), grid = true, group = sxmGroup)
         out += browsable("sxm_cat:NEWS_TALK", "News & Talk", ArtworkProvider.uriForFallback("siriusxm", "News"), grid = true, group = sxmGroup)
         out += browsable("sxm_cat:SPORTS", "Sports", ArtworkProvider.uriForFallback("siriusxm", "Sports"), grid = true, group = sxmGroup)
 
-        val ytGroup = "YouTube Stations"
-        val ytStations = (RadioFavoritesStore.list() + RadioCustomStreams.list())
-            .distinctBy { it.stationUuid }
-            .filter { it.isYouTubeLive || it.source == com.music.spotui.radio.RadioSource.YOUTUBE }
-        ytStations.forEach { out += radioStationItem(context, it, group = ytGroup, grid = true) }
-
+        // ── Block 2: Live Radio items in one contiguous section ──
         val radioGroup = context.getString(R.string.aa_group_live_radio)
         val savedRadio = (RadioFavoritesStore.traditionalList() + RadioCustomStreams.traditionalList())
             .distinctBy { it.stationUuid }
-        savedRadio.forEach { out += radioStationItem(context, it, group = radioGroup, grid = true) }
-        if (OfflineStore.isOnline(context)) {
-            val topRadio = runCatching {
+        val topRadio = if (OfflineStore.isOnline(context)) {
+            runCatching {
                 com.music.spotui.radio.RadioBrowserApi.search(limit = 20, order = "votes").stations
             }.getOrDefault(emptyList())
                 .filter { st -> savedRadio.none { it.stationUuid == st.stationUuid } }
-            topRadio.take(12).forEach { out += radioStationItem(context, it, group = radioGroup, grid = true) }
+                .take(12)
+        } else {
+            emptyList()
         }
+        val liveRadioItems = AutoSort.sortItems(
+            (savedRadio + topRadio).map { radioStationItem(context, it, group = radioGroup, grid = true) },
+            radioSort,
+            radioCustom,
+        )
+        out += liveRadioItems
+        AndroidAutoPrefs.recordSeenItems(
+            AutoSortSection.RADIO,
+            (sxmItems + liveRadioItems).map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() },
+        )
         return out
     }
 
@@ -354,8 +387,8 @@ object AutoBrowser {
             .setMediaId("new_episodes_play_all")
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle("Play")
-                    .setSubtitle("Auto-play all new episodes")
+                    .setTitle("Play All New Episodes")
+                    .setSubtitle("Auto-play all new episodes in order")
                     .setArtworkUri(ArtworkProvider.uriForFallback("newep", "PLAY"))
                     .setIsBrowsable(false)
                     .setIsPlayable(true)
@@ -371,6 +404,9 @@ object AutoBrowser {
         val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
         else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
         val sub = listOf("NEW", ep.singer).filter { it.isNotBlank() }.joinToString(" · ")
+        val extras = hints(style, group).apply {
+            applySpokenExtras(ep, this)
+        }
         val md = MediaMetadata.Builder()
             .setTitle(ep.title)
             .setArtist(ep.singer)
@@ -378,7 +414,7 @@ object AutoBrowser {
             .setArtworkUri(art(ep.coverUri, "newep", ep.title))
             .setIsBrowsable(false)
             .setIsPlayable(true)
-            .setExtras(hints(style, group))
+            .setExtras(extras)
             .build()
         return MediaItem.Builder().setMediaId("newep_play|$index|${ep.url}").setMediaMetadata(md).build()
     }
@@ -397,32 +433,26 @@ object AutoBrowser {
                 isPlaylist = true,
             )
         }
-        val combined = (remoteEntries + localEntries).sortedBy { it.name.lowercase() }
-        return combined.take(MAX_ITEMS).map { e ->
+        val combined = (remoteEntries + localEntries)
+        val items = combined.take(MAX_ITEMS).map { e ->
             val mediaId = if (e.spotifyId.startsWith("local:")) "lpl:${e.spotifyId.removePrefix("local:")}" else "pl:${e.spotifyId}"
             browsable(mediaId, e.name, art(e.coverUri, "playlists", e.name), subtitle = e.subtitle, grid = true)
         }
+        AndroidAutoPrefs.recordSeenItems(AutoSortSection.PLAYLISTS, items.map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() })
+        return AutoSort.sortItems(items, AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.PLAYLISTS), AndroidAutoPrefs.customOrder(AutoSortSection.PLAYLISTS))
     }
 
     private suspend fun albumsList(): List<MediaItem> {
         val entries = (firstResult { Graph.api.getLibrary() } ?: emptyList())
             .filter { !it.isPlaylist && it.spotifyId != com.music.spotui.data.api.Api.HomeCache.LIKED_SONGS_ID }
-            .sortedBy { it.name.lowercase() }
-        return entries.take(MAX_ITEMS).map { e ->
+        val items = entries.take(MAX_ITEMS).map { e ->
             browsable("al:${e.spotifyId}", e.name, art(e.coverUri, "albums", e.name), subtitle = e.subtitle.ifBlank { e.artists }, grid = true)
         }
+        AndroidAutoPrefs.recordSeenItems(AutoSortSection.ALBUMS, items.map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() })
+        return AutoSort.sortItems(items, AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.ALBUMS), AndroidAutoPrefs.customOrder(AutoSortSection.ALBUMS))
     }
 
-    private suspend fun radioTab(context: Context): List<MediaItem> {
-        val out = ArrayList<MediaItem>()
-        val customs = RadioCustomStreams.traditionalList()
-        val favs = RadioFavoritesStore.traditionalList()
-        val customGroup = context.getString(R.string.aa_radio_custom_section)
-        val favGroup = context.getString(R.string.aa_group_live_radio)
-        customs.forEach { out += radioStationItem(context, it, group = customGroup, grid = true) }
-        favs.forEach { out += radioStationItem(context, it, group = favGroup, grid = true) }
-        return out
-    }
+    private suspend fun radioTab(context: Context): List<MediaItem> = liveRootTab(context)
 
     private suspend fun audiobooksTab(context: Context): List<MediaItem> {
         val out = ArrayList<MediaItem>()
@@ -436,7 +466,8 @@ object AutoBrowser {
                 out += browsable("ab:$rawId", e.name, art(e.coverUri, "audiobooks", e.name), subtitle = e.subtitle, grid = true, group = localGroup)
             }
         }
-        return out
+        AndroidAutoPrefs.recordSeenItems(AutoSortSection.AUDIOBOOKS, out.map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() })
+        return AutoSort.sortItems(out, AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.AUDIOBOOKS), AndroidAutoPrefs.customOrder(AutoSortSection.AUDIOBOOKS))
     }
 
     private suspend fun offlineTab(context: Context): List<MediaItem> {
@@ -490,16 +521,34 @@ object AutoBrowser {
         } else {
             out += browsable("newep", newEpsGroup, ArtworkProvider.uriForFallback("newep", "NEW"), subtitle = "NEW", grid = true, group = newEpsGroup)
         }
-        // SECOND Section: Subscribed Shows (Grid)
+        // SECOND Section: Subscribed Shows (Grid, sorted via AutoSort)
         val entries = Graph.api.followedShows().getOrElse { throw AudioNotReady("podcasts: ${it.message}") }
         val shows = "Subscribed Shows"
         val showPrefix = com.music.spotui.data.api.Api.SHOW_PREFIX
-        entries.take(MAX_ITEMS).forEach { e ->
+        val showItems = entries.take(MAX_ITEMS).mapNotNull { e ->
             if (e.spotifyId.startsWith(showPrefix) && !com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(e)) {
-                out += browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri, "podcasts", e.name), subtitle = e.subtitle, grid = true, group = shows)
-            }
+                browsable("sh:" + e.spotifyId.removePrefix(showPrefix), e.name, art(e.coverUri, "podcasts", e.name), subtitle = e.subtitle, grid = true, group = shows)
+            } else null
         }
+        AndroidAutoPrefs.recordSeenItems(AutoSortSection.PODCASTS, showItems.map { it.mediaId to it.mediaMetadata.title?.toString().orEmpty() })
+        out += AutoSort.sortItems(showItems, AndroidAutoPrefs.effectiveSortOrder(AutoSortSection.PODCASTS), AndroidAutoPrefs.customOrder(AutoSortSection.PODCASTS))
         return out
+    }
+
+    private fun localPlaylistTracks(context: Context, playlistId: String): List<MediaItem> {
+        val pl = com.music.spotui.data.local.LocalPlaylists.playlists[playlistId] ?: return emptyList()
+        return pl.items.take(MAX_ITEMS).mapIndexed { idx, item ->
+            val md = MediaMetadata.Builder()
+                .setTitle(item.title)
+                .setArtist(item.artist)
+                .setAlbumTitle(pl.name)
+                .setArtworkUri(artLocalOrFallback(item.artUri.toUri(), "local", item.title))
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, null))
+                .build()
+            MediaItem.Builder().setMediaId("lplplay|$playlistId|$idx").setMediaMetadata(md).build()
+        }
     }
 
     private suspend fun showEpisodes(showId: String): List<MediaItem> {
@@ -794,20 +843,59 @@ object AutoBrowser {
 
     // ── Playing ──
 
+    internal fun bareSpokenId(raw: String): String =
+        raw.trim().substringAfterLast(':')
+
+    internal fun findEpisodeIndexById(episodes: List<SongsModel>, targetUriOrId: String, fallbackIndex: Int = -1): Int {
+        val targetBare = bareSpokenId(targetUriOrId)
+        if (targetBare.isNotBlank()) {
+            val match = episodes.indexOfFirst { ep ->
+                ep.url == targetUriOrId ||
+                    ep.spotifyTrackId == targetUriOrId ||
+                    bareSpokenId(ep.url) == targetBare ||
+                    (ep.spotifyTrackId.isNotBlank() && bareSpokenId(ep.spotifyTrackId) == targetBare)
+            }
+            if (match >= 0) return match
+        }
+        return if (fallbackIndex in episodes.indices) fallbackIndex else -1
+    }
+
     fun play(mediaId: String) {
+        app.myspoti.host.android.AudioAuraAA.d("AutoBrowser.play: mediaId='$mediaId'")
+        // Handle bare Spotify episode/chapter URIs directly (no '|' delimiter).
+        if (mediaId.startsWith("spotify:episode:") || mediaId.startsWith("spotify:chapter:") ||
+            mediaId.startsWith("episode:") || mediaId.startsWith("chapter:")
+        ) {
+            scope.launch {
+                val eps = newEpisodesCache.ifEmpty {
+                    runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { if (it.isNotEmpty()) newEpisodesCache = it }
+                }
+                val startIdx = findEpisodeIndexById(eps, mediaId)
+                val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
+                onMain {
+                    if (startIdx >= 0) {
+                        EpisodeListQueue.start(eps, startIdx, ctxTitle, EpisodeListQueue.NEW_EPISODES_CONTEXT_URI)
+                    } else {
+                        SongPlayer.playSong(mediaId, alone = true)
+                    }
+                    com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
+                }
+            }
+            return
+        }
         val parts = mediaId.split("|", limit = 3)
         when (parts[0]) {
             "rad" -> parts.getOrNull(1)?.let { uuid ->
                 findRadioStation(uuid)?.let { st -> onMain { RadioPlayer.play(st) } }
             }
-            "new_episodes_play_all" -> {
+            "newep", "new_episodes_play_all" -> {
                 scope.launch {
                     val eps = newEpisodesCache.ifEmpty {
-                        runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { newEpisodesCache = it }
+                        runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { if (it.isNotEmpty()) newEpisodesCache = it }
                     }
-                    android.util.Log.d("AutoPodcast", "AutoPodcast play_all: queueSize=${eps.size}, startIndex=0")
+                    app.myspoti.host.android.AudioAuraAA.d("AutoPodcast play_all: queueSize=${eps.size}, startIndex=0")
                     if (eps.isEmpty()) {
-                        android.util.Log.e("AutoPodcast", "AutoPodcast error: empty new episodes list for play_all")
+                        app.myspoti.host.android.AudioAuraAA.e("AutoPodcast error: empty new episodes list for play_all")
                         return@launch
                     }
                     val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
@@ -823,29 +911,38 @@ object AutoBrowser {
                 }
             }
             "newep_play", "new_episode", "spotify" -> {
-                val idx = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                val fallbackUrl = if (parts.size >= 3) parts[2] else mediaId
+                val idx = parts.getOrNull(1)?.toIntOrNull() ?: -1
+                val fallbackUrl = if (parts.size >= 3) parts[2] else ""
                 scope.launch {
-                    val eps = newEpisodesCache.ifEmpty {
-                        runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { newEpisodesCache = it }
+                    var eps = newEpisodesCache.ifEmpty {
+                        runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty().also { if (it.isNotEmpty()) newEpisodesCache = it }
                     }
-                    val startIdx = if (fallbackUrl.isNotBlank()) {
-                        eps.indexOfFirst {
-                            it.url == fallbackUrl ||
-                                it.spotifyTrackId == fallbackUrl ||
-                                "spotify:episode:${it.spotifyTrackId}" == fallbackUrl ||
-                                "newep_play|${eps.indexOf(it)}|${it.url}" == mediaId
-                        }.takeIf { it >= 0 } ?: idx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
-                    } else {
-                        idx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
+                    var startIdx = findEpisodeIndexById(eps, fallbackUrl, fallbackIndex = -1)
+                    if (startIdx < 0 && fallbackUrl.isNotBlank()) {
+                        // Refresh once in case the list changed since the head unit cached the browse result.
+                        val fresh = runCatching { Graph.api.getNewEpisodes() }.getOrNull().orEmpty()
+                        if (fresh.isNotEmpty()) {
+                            newEpisodesCache = fresh
+                            eps = fresh
+                            startIdx = findEpisodeIndexById(eps, fallbackUrl, fallbackIndex = -1)
+                        }
                     }
+                    if (startIdx < 0 && fallbackUrl.isNotBlank()) {
+                        // Never silently jump back to index 0 — play the exact episode the user tapped.
+                        app.myspoti.host.android.AudioAuraAA.w("AutoPodcast direct fallback: mediaId='$mediaId', url='$fallbackUrl' not in cache (${eps.size})")
+                        onMain {
+                            SongPlayer.playSong(fallbackUrl, alone = true)
+                            com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
+                        }
+                        return@launch
+                    }
+                    if (startIdx < 0) startIdx = idx.coerceIn(0, (eps.size - 1).coerceAtLeast(0))
                     val selected = eps.getOrNull(startIdx)
-                    android.util.Log.d(
-                        "AutoPodcast",
+                    app.myspoti.host.android.AudioAuraAA.d(
                         "AutoPodcast tapped: mediaId='$mediaId', queueSize=${eps.size}, startIndex=$startIdx, selectedTitle='${selected?.title}', url='${selected?.url}'",
                     )
                     if (eps.isEmpty()) {
-                        android.util.Log.e("AutoPodcast", "AutoPodcast error: failed to resolve episodes for mediaId='$mediaId'")
+                        app.myspoti.host.android.AudioAuraAA.e("AutoPodcast error: failed to resolve episodes for mediaId='$mediaId'")
                         return@launch
                     }
                     val ctxTitle = Graph.app.getString(R.string.new_episodes_title)
@@ -857,6 +954,23 @@ object AutoBrowser {
                             contextUri = EpisodeListQueue.NEW_EPISODES_CONTEXT_URI,
                         )
                         com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
+                    }
+                }
+            }
+            "lplplay" -> if (parts.size >= 3) {
+                val plId = parts[1]
+                val idx = parts[2].toIntOrNull() ?: 0
+                val pl = com.music.spotui.data.local.LocalPlaylists.playlists[plId] ?: return
+                val tracks = pl.items.map { it.toTrack() }
+                if (tracks.isNotEmpty()) {
+                    onMain {
+                        LocalPlayer.play(
+                            tracks,
+                            idx.coerceIn(0, tracks.lastIndex),
+                            shuffle = Graph.currentSongState.shuffle.value,
+                            context = pl.name,
+                            contextUri = "local:playlist:$plId",
+                        )
                     }
                 }
             }
@@ -938,6 +1052,25 @@ object AutoBrowser {
                 }
                 return
             }
+        }
+        if (page != null && page.type == SHOW) {
+            val selectedIndex = findEpisodeIndexById(page.tracks, key, fallbackIndex = -1)
+            onMain {
+                if (selectedIndex >= 0) {
+                    EpisodeListQueue.start(
+                        episodes = page.tracks,
+                        startIndex = selectedIndex,
+                        contextName = page.name,
+                        contextUri = page.uri,
+                    )
+                } else {
+                    // Never silently coerce a miss to index 0 (the first podcast episode).
+                    app.myspoti.host.android.AudioAuraAA.w("AutoPodcast SHOW miss: key='$key' not in '${page.uri}' (${page.tracks.size})")
+                    SongPlayer.playSong(key, contextUri = page.uri, alone = true)
+                }
+                com.music.spotui.ui.components.SpokenSpeedPrefs.applyPodcastSpeedToPlayer()
+            }
+            return
         }
         if (page != null) {
             Graph.currentSongState.updateQueue(page.tracks)
@@ -1021,6 +1154,8 @@ object AutoBrowser {
         contextUri == LIKED_URI -> "liked"
         contextUri.startsWith("spotify:playlist:") -> "pl:" + contextUri.removePrefix("spotify:playlist:")
         contextUri.startsWith("spotify:album:") -> "al:" + contextUri.removePrefix("spotify:album:")
+        contextUri.startsWith("spotify:show:") -> "sh:" + contextUri.removePrefix("spotify:show:")
+        contextUri.startsWith("spotify:audiobook:") -> "ab:" + contextUri.removePrefix("spotify:audiobook:")
         else -> null
     }
 
@@ -1048,7 +1183,15 @@ object AutoBrowser {
         if (group != null) putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group)
     }
 
-    private fun browsable(id: String, title: String, icon: Uri?, subtitle: String = "", grid: Boolean = true, group: String? = null): MediaItem {
+    private fun browsable(
+        id: String,
+        title: String,
+        icon: Uri?,
+        subtitle: String = "",
+        grid: Boolean = true,
+        group: String? = null,
+        playable: Boolean = false,
+    ): MediaItem {
         val style = if (grid) MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_GRID_ITEM
         else MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM
         val md = MediaMetadata.Builder()
@@ -1056,20 +1199,53 @@ object AutoBrowser {
             .setSubtitle(subtitle)
             .setArtworkUri(icon)
             .setIsBrowsable(true)
-            .setIsPlayable(false)
+            .setIsPlayable(playable)
             .setExtras(hints(style, group))
             .build()
         return MediaItem.Builder().setMediaId(id).setMediaMetadata(md).build()
     }
 
+    private fun applySpokenExtras(s: SongsModel, extras: Bundle) {
+        val finished = com.music.spotui.data.preferences.PodcastPrefs.isFinished(s)
+        val posMs = com.music.spotui.data.preferences.PodcastPrefs.effectivePositionMs(s)
+        val durMs = s.durationMs.toLong()
+        when {
+            finished -> {
+                extras.putInt(MediaConstants.EXTRAS_KEY_COMPLETION_STATUS, MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_FULLY_PLAYED)
+                extras.putDouble(MediaConstants.EXTRAS_KEY_COMPLETION_PERCENTAGE, 1.0)
+            }
+            posMs > 0L -> {
+                val pct = if (durMs > 0L) (posMs.toDouble() / durMs.toDouble()).coerceIn(0.01, 0.99) else 0.1
+                extras.putInt(MediaConstants.EXTRAS_KEY_COMPLETION_STATUS, MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_PARTIALLY_PLAYED)
+                extras.putDouble(MediaConstants.EXTRAS_KEY_COMPLETION_PERCENTAGE, pct)
+            }
+            else -> {
+                extras.putInt(MediaConstants.EXTRAS_KEY_COMPLETION_STATUS, MediaConstants.EXTRAS_VALUE_COMPLETION_STATUS_NOT_PLAYED)
+                extras.putDouble(MediaConstants.EXTRAS_KEY_COMPLETION_PERCENTAGE, 0.0)
+            }
+        }
+    }
+
     private fun playable(contextUri: String, s: SongsModel, group: String? = null): MediaItem {
+        val extras = hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, group).apply {
+            if (s.explicit) {
+                putLong(MediaConstants.EXTRAS_KEY_IS_EXPLICIT, MediaConstants.EXTRAS_VALUE_ATTRIBUTE_PRESENT)
+            }
+            val trackId = s.spotifyTrackId.ifBlank { s.url.substringAfterLast(':') }
+            if (trackId.isNotBlank() && OfflineStore.isDownloaded(trackId)) {
+                putLong(MediaConstants.EXTRAS_KEY_DOWNLOAD_STATUS, MediaConstants.EXTRAS_VALUE_STATUS_DOWNLOADED)
+            }
+            if (s.isEpisode || s.isChapter || contextUri.startsWith("spotify:show:") || contextUri.startsWith("spotify:audiobook:")) {
+                applySpokenExtras(s, this)
+            }
+        }
         val md = MediaMetadata.Builder()
             .setTitle(s.title)
             .setArtist(s.singer)
             .setArtworkUri(art(s.coverUri))
             .setIsBrowsable(false)
             .setIsPlayable(true)
-            .setExtras(hints(MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM, group))
+            .setExtras(extras)
             .build()
         return MediaItem.Builder().setMediaId("t|$contextUri|${s.url}").setMediaMetadata(md).build()
     }

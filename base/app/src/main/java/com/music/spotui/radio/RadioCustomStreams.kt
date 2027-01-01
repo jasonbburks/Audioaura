@@ -234,4 +234,71 @@ object RadioCustomStreams {
         }
         parsed.sortedBy { it.sortOrder }.forEach { streams.add(it) }
     }
+
+    /** Merges custom radio and YouTube Live streams from backup JSON without removing existing ones. */
+    fun mergeFromJson(text: String): Int {
+        if (text.isBlank()) return 0
+        var added = 0
+        synchronized(lock) {
+            val o = runCatching { JSONObject(text) }.getOrNull() ?: return@synchronized
+            if (o.optInt("version") != VERSION) return@synchronized
+            val arr = o.optJSONArray("streams") ?: JSONArray()
+            val existingIds = streams.mapTo(HashSet()) { it.stationUuid }
+            for (i in 0 until arr.length()) {
+                val parsed = runCatching {
+                    val obj = arr.getJSONObject(i)
+                    val uuid = obj.getString("uuid")
+                    val rawUrl = obj.getString("url")
+                    val rawSource = runCatching { RadioSource.valueOf(obj.optString("source").uppercase()) }.getOrNull()
+                    val ytId = obj.optString("videoId").ifBlank {
+                        if (rawSource == RadioSource.YOUTUBE || uuid.startsWith(YouTubeLiveStations.ID_PREFIX) || rawUrl.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX)) {
+                            YouTubeLiveStations.videoIdFromStreamUri(rawUrl)
+                                ?: uuid.removePrefix(YouTubeLiveStations.ID_PREFIX).takeIf { uuid.startsWith(YouTubeLiveStations.ID_PREFIX) }
+                                ?: ""
+                        } else ""
+                    }
+                    val isYt = rawSource == RadioSource.YOUTUBE || (ytId.isNotBlank() && (uuid.startsWith(YouTubeLiveStations.ID_PREFIX) || rawUrl.startsWith(YouTubeLiveStations.STREAM_URI_PREFIX)))
+                    if (!isYt && !RadioBrowserApi.playable(rawUrl)) return@runCatching null
+                    if (isYt && ytId.isBlank()) return@runCatching null
+                    val url = if (isYt) YouTubeLiveStations.canonicalUri(ytId) else rawUrl
+                    val tagsJson = obj.optJSONArray("tags")
+                    val favicon = if (isYt) YouTubeLiveStations.thumbnailUrlFor(ytId, obj.optString("favicon")) else obj.optString("favicon")
+                    RadioStation(
+                        stationUuid = if (isYt) YouTubeLiveStations.stationUuidFor(ytId) else uuid,
+                        name = obj.optString("name").ifBlank { if (isYt) "YouTube Live" else url },
+                        streamUrl = url,
+                        homepage = if (isYt) YouTubeLiveStations.canonicalWatchUrl(ytId) else obj.optString("homepage"),
+                        favicon = favicon,
+                        tags = (0 until (tagsJson?.length() ?: 0)).map { tagsJson!!.getString(it) },
+                        country = obj.optString("country"),
+                        countryCode = obj.optString("countrycode"),
+                        language = "",
+                        codec = obj.optString("codec").ifBlank { if (isYt) "HLS" else "" },
+                        bitrateKbps = 0,
+                        votes = 0,
+                        clickCount = 0,
+                        lastCheckOk = true,
+                        hls = obj.optBoolean("hls") || isYt || RadioBrowserApi.looksHls(url),
+                        source = if (isYt) RadioSource.YOUTUBE else (rawSource ?: RadioSource.CUSTOM),
+                        youtubeVideoId = if (isYt) ytId else "",
+                        channelName = obj.optString("channelName"),
+                        sortOrder = obj.optInt("sortOrder", streams.size),
+                    )
+                }.getOrNull() ?: continue
+                if (parsed.stationUuid !in existingIds) {
+                    streams.add(parsed)
+                    existingIds += parsed.stationUuid
+                    added++
+                }
+            }
+            if (added > 0) {
+                reindexSortOrderLocked()
+                persistLocked()
+            }
+        }
+        return added
+    }
+
+    /** Thread-safe snapshot of the current custom streams JSON for full backups. */
+    fun exportJson(): String = synchronized(lock) { write() }
 }

@@ -209,4 +209,35 @@ object RadioFavoritesStore {
         order.clear()
         order.addAll(rest + named)
     }
+
+    /** Merges favorites from a backup JSON payload without removing existing stations; returns count added. */
+    fun mergeFromJson(text: String): Int {
+        if (text.isBlank()) return 0
+        var added = 0
+        update {
+            val o = runCatching { JSONObject(text) }.getOrNull() ?: return@update
+            if (o.optInt("version") != VERSION) return@update
+            val arr = o.optJSONArray("favorites") ?: JSONArray()
+            val addedList = ArrayList<RadioFavorite>()
+            for (i in 0 until arr.length()) {
+                val fav = runCatching { favoriteOf(arr.getJSONObject(i)) }.getOrNull()
+                    ?.takeIf {
+                        if (it.station.isYouTubeLive) it.station.youtubeVideoId.isNotBlank()
+                        else RadioBrowserApi.playable(it.station.streamUrl)
+                    } ?: continue
+                if (!favorites.containsKey(fav.station.stationUuid)) {
+                    favorites[fav.station.stationUuid] = fav
+                    addedList += fav
+                    added++
+                }
+            }
+            for (fav in addedList.sortedByDescending { it.addedAt }) {
+                if (fav.station.stationUuid !in order) order.add(fav.station.stationUuid)
+            }
+        }
+        return added
+    }
+
+    /** Thread-safe snapshot of the current favorites store JSON for full backups. */
+    fun exportJson(): String = synchronized(lock) { write() }
 }

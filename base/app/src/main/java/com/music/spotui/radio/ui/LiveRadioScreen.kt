@@ -116,6 +116,17 @@ fun LiveRadioScreen(navController: NavController) {
     val state = rememberLiveRadioState()
     val favorites = RadioFavoritesStore.traditionalList()
     val customStreams = RadioCustomStreams.traditionalList()
+    val sxmChannels = com.music.spotui.radio.SiriusXmProxyClient.channels
+    val sxmSavedIds = com.music.spotui.radio.SiriusXmProxyClient.savedChannelIds
+    val sxmStations = remember(sxmChannels, sxmSavedIds) {
+        val sxmSaved = com.music.spotui.radio.SiriusXmProxyClient.allSavedStations()
+        val list = if (sxmSaved.isNotEmpty()) sxmSaved else sxmChannels.take(30)
+        list.map { com.music.spotui.radio.SiriusXmProxyClient.toRadioStation(it) }
+    }
+    val liveRadioRow = remember(favorites, customStreams, state.results) {
+        (favorites + customStreams).distinctBy { it.stationUuid }
+            .ifEmpty { state.results.orEmpty().filterNot { it.isSiriusXm }.take(20) }
+    }
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -302,8 +313,50 @@ fun LiveRadioScreen(navController: NavController) {
                     }
                 }
 
-                // ── Favorites Horizontal Carousel ──
-                if (favorites.isNotEmpty() && state.browsing) {
+                // ── Row 1: SiriusXM Carousel ──
+                if (sxmStations.isNotEmpty() && state.browsing) {
+                    item(key = "sxm-carousel-header") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                        ) {
+                            Text(
+                                text = "SiriusXM",
+                                color = AppText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${sxmStations.size}",
+                                color = AppMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    item(key = "sxm-carousel") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            lazyItems(sxmStations, key = { "sxm-card-${it.stationUuid}" }) { station ->
+                                FavoriteGlassCard(
+                                    station = station,
+                                    glass = glass,
+                                    isCustom = false,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                    }
+                }
+
+                // ── Row 2: Live Radio Carousel ──
+                if (liveRadioRow.isNotEmpty() && state.browsing) {
                     item(key = "fav-carousel-header") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -312,14 +365,14 @@ fun LiveRadioScreen(navController: NavController) {
                                 .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.live_radio_favorites),
+                                text = stringResource(R.string.live_radio_title),
                                 color = AppText,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f),
                             )
                             Text(
-                                text = "${favorites.size}",
+                                text = "${liveRadioRow.size}",
                                 color = AppMuted,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -332,7 +385,7 @@ fun LiveRadioScreen(navController: NavController) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            lazyItems(favorites, key = { "fav-card-${it.stationUuid}" }) { station ->
+                            lazyItems(liveRadioRow, key = { "live-radio-card-${it.stationUuid}" }) { station ->
                                 FavoriteGlassCard(
                                     station = station,
                                     glass = glass,

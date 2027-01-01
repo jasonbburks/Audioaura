@@ -1465,21 +1465,50 @@ internal fun MultiPageLibraryBody(
                             )
                         }
                         item(key = "detail:audiobooks:items") {
-                            if (audiobooksLocalAll.isEmpty() && showsLoad is Response.Loading) {
-                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = LibraryHubColors.Audiobooks)
+                            var selectedTagId by remember { mutableStateOf<String?>(null) }
+                            var manageTagsBook by remember { mutableStateOf<Pair<String, String>?>(null) }
+                            var showTagManager by remember { mutableStateOf(false) }
+                            val tagVersion = com.music.spotui.audiobook.AudiobookTagsStore.version
+                            val taggedFiltered = remember(audiobooksLocalAll, selectedTagId, tagVersion) {
+                                if (selectedTagId == null) audiobooksLocalAll
+                                else audiobooksLocalAll.filter { item ->
+                                    val key = item.entry.uri.ifBlank { item.entry.spotifyId }
+                                    com.music.spotui.audiobook.AudiobookTagsStore.bookMatchesTag(key, selectedTagId)
                                 }
-                            } else if (audiobooksLocalAll.isEmpty()) {
-                                HubEmptyHint(text = stringResource(R.string.library_audiobooks_empty))
-                            } else {
-                                HubItemsSection(
-                                    items = audiobooksLocalAll,
-                                    viewMode = viewMode,
-                                    onOpenEntry = onOpenEntry,
-                                    onEntryMenu = onEntryMenu,
-                                    onOpenArtist = onOpenArtist,
-                                    onPlayStation = onPlayStation,
-                                    onStationMenu = onStationMenu,
+                            }
+                            Column {
+                                com.music.spotui.audiobook.AudiobookTagFilterRow(
+                                    selectedTagId = selectedTagId,
+                                    onSelectTag = { selectedTagId = it },
+                                    onNewTagClick = { showTagManager = true },
+                                )
+                                if (taggedFiltered.isEmpty() && showsLoad is Response.Loading) {
+                                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator(color = LibraryHubColors.Audiobooks)
+                                    }
+                                } else if (taggedFiltered.isEmpty()) {
+                                    HubEmptyHint(text = if (selectedTagId != null) "No audiobooks with this tag yet." else stringResource(R.string.library_audiobooks_empty))
+                                } else {
+                                    HubItemsSection(
+                                        items = taggedFiltered,
+                                        viewMode = viewMode,
+                                        onOpenEntry = onOpenEntry,
+                                        onEntryMenu = { entry ->
+                                            val id = entry.uri.ifBlank { entry.spotifyId }
+                                            manageTagsBook = id to entry.name
+                                            onEntryMenu(entry)
+                                        },
+                                        onOpenArtist = onOpenArtist,
+                                        onPlayStation = onPlayStation,
+                                        onStationMenu = onStationMenu,
+                                    )
+                                }
+                            }
+                            if (showTagManager) {
+                                com.music.spotui.audiobook.ManageAudiobookTagsDialog(
+                                    bookId = manageTagsBook?.first,
+                                    bookTitle = manageTagsBook?.second.orEmpty(),
+                                    onDismiss = { showTagManager = false; manageTagsBook = null },
                                 )
                             }
                         }

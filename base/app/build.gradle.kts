@@ -61,7 +61,7 @@ android {
         minSdk = 29
         targetSdk = 36
         // CI release builds pass the tag's version (-PappVersionName / -PappVersionCode).
-        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 105028
+        versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 105030
         versionName = version
         buildConfigField("String", "UPDATE_REPO", "\"${if (automixLab) "" else (findProperty("updateRepo") as String?) ?: System.getenv("MYSPOTI_UPDATE_REPO") ?: ""}\"")
         buildConfigField("String", "PROJECT_URL", "\"$projectUrl\"")

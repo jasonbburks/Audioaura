@@ -43,6 +43,7 @@ object ScreenCache {
     fun homeFacet(facet: String) = Entry("home_facet_${facet.replace(Regex("[^a-zA-Z0-9_-]"), "_")}", HomeFeedModel.serializer())
     val libraryRoot = Entry("library_root", ListSerializer(LibraryEntry.serializer()))
     val liked = Entry("liked", ListSerializer(SongsModel.serializer()))
+    val newEpisodes = Entry("new_episodes", ListSerializer(SongsModel.serializer()))
     val browseCategories = Entry("browse_categories", ListSerializer(CachedBrowseCategory.serializer()))
 
     /**

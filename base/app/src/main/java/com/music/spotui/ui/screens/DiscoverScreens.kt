@@ -5,6 +5,7 @@ import com.music.spotui.ui.components.wideClickable
 import com.music.spotui.ui.theme.tone
 import com.music.spotui.ui.theme.AppText
 import com.music.spotui.ui.theme.AppMuted
+import androidx.compose.runtime.collectAsState
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -281,9 +282,16 @@ fun NewEpisodesScreen(
 ) {
     val context = LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val episodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(episodesOverride, episodesOverride) {
-        if (episodesOverride == null) value = Graph.api.getNewEpisodes()
+    val liveUpdates by com.music.spotui.data.api.Api.newEpisodesUpdates.collectAsState()
+    val fetchedEpisodes by produceState<List<com.music.spotui.data.entity.SongsModel>?>(
+        episodesOverride ?: com.music.spotui.data.api.Api.newEpisodes?.second?.takeIf { it.isNotEmpty() },
+        episodesOverride,
+    ) {
+        if (episodesOverride == null) {
+            Graph.api.getNewEpisodesFlow().collect { value = it }
+        }
     }
+    val episodes = if (episodesOverride != null) episodesOverride else (liveUpdates ?: fetchedEpisodes)
     val newEpisodesTitle = stringResource(R.string.new_episodes_title)
     val newEpisodesSubtitle = stringResource(R.string.new_episodes_subtitle)
     var showMenu by remember { mutableStateOf(false) }

@@ -96,6 +96,9 @@ object LocalAudiobookProgress {
             playbackSpeed = playbackSpeed.coerceIn(0.25f, 4.0f),
         )
         update { progress[bookId] = entry }
+        if (finished) {
+            runCatching { com.music.spotui.audiobook.AudiobookTagsStore.markRead(bookId) }
+        }
     }
 
     fun saveSpeed(bookId: String, speed: Float) {

@@ -307,10 +307,16 @@ object LocalPlayer {
 
     private fun tune(p: ExoPlayer) {
         val pref = com.music.spotui.data.preferences.EqualizerPref
-        val spd = rate()
-        if (p.playbackParameters.speed != spd) p.playbackParameters = androidx.media3.common.PlaybackParameters(spd)
-        val wantSkipSilence = pref.skipSilence && !holdSkipSilenceNearEnd
-        if (p.skipSilenceEnabled != wantSkipSilence) p.skipSilenceEnabled = wantSkipSilence
+        val cur = current()
+        val isLive = cur?.isRadio == true
+        val spd = if (isLive) 1.0f else rate()
+        runCatching {
+            if (p.playbackParameters.speed != spd) p.playbackParameters = androidx.media3.common.PlaybackParameters(spd)
+        }
+        val wantSkipSilence = !isLive && pref.skipSilence && !holdSkipSilenceNearEnd && mix == null
+        runCatching {
+            if (p.skipSilenceEnabled != wantSkipSilence) p.skipSilenceEnabled = wantSkipSilence
+        }
         offload(p, wantSkipSilence)
     }
 
@@ -472,6 +478,7 @@ object LocalPlayer {
             if (state == Player.STATE_READY) {
                 audiobookSeekSettled = true
                 handler.removeCallbacks(radioBufferWatchdog)
+                if (mix == null) tune(p)
                 checkLength(p)
                 val readyTrack = current()
                 if (readyTrack?.isRadio == true) {
@@ -496,6 +503,9 @@ object LocalPlayer {
                 radioWatchdogGen = playbackGeneration()
                 handler.removeCallbacks(radioBufferWatchdog)
                 handler.postDelayed(radioBufferWatchdog, RADIO_BUFFER_TIMEOUT_MS)
+            } else if (state == Player.STATE_BUFFERING) {
+                // Snapshot exact track & position on buffering so recovery never resets to 0:00.
+                persistPlaybackSnapshot(force = true)
             } else if (state == Player.STATE_IDLE || state == Player.STATE_ENDED) {
                 handler.removeCallbacks(radioBufferWatchdog)
             }
@@ -921,8 +931,10 @@ object LocalPlayer {
         bookChapters: List<com.music.spotui.data.audiobooks.OpenAudiobookChapter> = emptyList(),
     ) = runOnMain {
         if (list.isEmpty()) return@runOnMain
+        PlaybackGeneration.next()
         bumpPlaybackGeneration()
         saveAudiobookProgress(force = true)
+        persistPlaybackSnapshot(force = true)
         handler.removeCallbacks(audiobookTick)
         MixedPlaylistQueue.clear()
         EpisodeListQueue.clear()
@@ -1238,7 +1250,9 @@ object LocalPlayer {
 
     private fun spoken(a: LocalTrack?, b: LocalTrack?): Boolean =
         alwaysBypassMix(a) || alwaysBypassMix(b) ||
-            (!com.music.spotui.automix.AutoMix.mixPodcasts && (a?.speech == true || b?.speech == true))
+            a?.speech == true || b?.speech == true ||
+            (a != null && com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = a.uri.toString(), speechFlag = a.speech)) ||
+            (b != null && com.music.spotui.data.local.SpokenWordClassifier.isPodcast(uri = b.uri.toString(), speechFlag = b.speech))
 
     /** Pure helper: crossfade strictly bypasses podcasts, audiobooks, and live radio. */
     internal fun shouldBypassCrossfade(track: LocalTrack?): Boolean = track != null && (
@@ -1845,6 +1859,8 @@ object LocalPlayer {
         if (run.go) run.a?.let { segueStages[it]?.release() }
         run.eq?.release()
         run.deck.release()
+        // Re-apply speed & skip-silence so they are never left stuck off after a cancelled mix.
+        exo?.let(::tune)
         com.music.spotui.automix.AutoMix.journal("deck dropped: $why")
     }
 
@@ -3284,5 +3300,34 @@ object LocalPlayer {
             durationMs = dur,
             finished = finished,
         )
+    }
+
+    // ── Local Queue & Position Snapshot (crash / restart recovery) ──
+
+    private const val SNAPSHOT_PREFS = "local_playback_snapshot"
+    private var lastSnapshotSaveAtMs = 0L
+
+    private fun persistPlaybackSnapshot(force: Boolean) {
+        val t = current() ?: return
+        if (t.isRadio) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastSnapshotSaveAtMs < 5_000L) return
+        lastSnapshotSaveAtMs = now
+        val p = exo ?: return
+        val idx = p.currentMediaItemIndex.coerceAtLeast(0)
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val queueJson = org.json.JSONArray().apply {
+            tracks.take(200).forEach { put(it.uri.toString()) }
+        }.toString()
+        runCatching {
+            Graph.app.getSharedPreferences(SNAPSHOT_PREFS, android.content.Context.MODE_PRIVATE).edit()
+                .putString("media_id", t.uri.toString())
+                .putString("context_uri", listUri)
+                .putString("queue_uris", queueJson)
+                .putInt("queue_index", idx)
+                .putLong("position_ms", pos)
+                .putLong("saved_at_ms", System.currentTimeMillis())
+                .apply()
+        }
     }
 }

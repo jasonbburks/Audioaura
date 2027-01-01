@@ -18,12 +18,24 @@ import java.util.Locale
  */
 object ListenLedgerDb {
     private const val DB_NAME = "audioaura_listen_ledger.db"
-    private const val DB_VERSION = 4
+    private const val DB_VERSION = 5
     private const val TABLE = "listens"
     private const val TABLE_SAVED_STATIONS = "saved_stations"
     private const val TABLE_SXM_CHANNELS = "sxm_channels"
     private const val TABLE_LISTENING_SESSIONS = "listening_sessions"
     private const val TABLE_PLAYED_TRACKS = "played_tracks"
+    private const val TABLE_BOOK_TAGS = "audiobook_tags"
+    private const val TABLE_BOOK_TAG_LINKS = "audiobook_tag_links"
+
+    const val TAG_WANT_TO_READ_ID = "sys_want_to_read"
+    const val TAG_READ_ID = "sys_read"
+
+    data class AudiobookTag(
+        val id: String,
+        val name: String,
+        val isSystem: Boolean = false,
+        val createdAtMs: Long = System.currentTimeMillis(),
+    )
 
     /** Unified source enum for session time tracking and track play logging. */
     enum class TrackingSource(val displayName: String) {
@@ -378,6 +390,36 @@ object ListenLedgerDb {
         return runCatching {
             db.insert(TABLE_PLAYED_TRACKS, null, values)
         }.getOrDefault(-1L)
+    }
+
+    /** Deduplicated session restore: skips rows with matching `(source, context_id, started_at_ms)`. */
+    fun insertListeningSessionIfMissing(session: ListeningSession): Boolean {
+        val h = helper ?: return false
+        if (session.contextId.isBlank() || session.contextName.isBlank()) return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        val exists = runCatching {
+            db.rawQuery(
+                "SELECT 1 FROM $TABLE_LISTENING_SESSIONS WHERE source = ? AND context_id = ? AND started_at_ms = ? LIMIT 1",
+                arrayOf(session.source.name, session.contextId, session.startedAtMs.toString()),
+            ).use { it.moveToFirst() }
+        }.getOrDefault(false)
+        if (exists) return false
+        return upsertListeningSession(session.copy(id = 0L)) > 0L
+    }
+
+    /** Deduplicated track-play restore: skips rows with matching `(source, context_name, title, artist, played_at_ms)`. */
+    fun insertPlayedTrackIfMissing(track: PlayedTrack): Boolean {
+        val h = helper ?: return false
+        if (track.title.isBlank()) return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        val exists = runCatching {
+            db.rawQuery(
+                "SELECT 1 FROM $TABLE_PLAYED_TRACKS WHERE source = ? AND context_name = ? AND title = ? AND artist = ? AND played_at_ms = ? LIMIT 1",
+                arrayOf(track.source.name, track.contextName, track.title.trim(), track.artist.trim(), track.playedAtMs.toString()),
+            ).use { it.moveToFirst() }
+        }.getOrDefault(false)
+        if (exists) return false
+        return insertPlayedTrack(track.copy(id = 0L)) > 0L
     }
 
     private fun sinceMsFor(range: StatsTimeRange, nowMs: Long): Long =
@@ -768,6 +810,7 @@ object ListenLedgerDb {
             createSiriusXmChannelsTable(db)
             createListeningSessionsTable(db)
             createPlayedTracksTable(db)
+            createAudiobookTagTables(db)
         }
 
         private fun createSavedStationsTable(db: SQLiteDatabase) {
@@ -848,6 +891,53 @@ object ListenLedgerDb {
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_played_tracks_source_time ON $TABLE_PLAYED_TRACKS (source, played_at_ms DESC)")
         }
 
+        private fun createAudiobookTagTables(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_BOOK_TAGS (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    is_system INTEGER NOT NULL DEFAULT 0,
+                    created_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS $TABLE_BOOK_TAG_LINKS (
+                    book_id TEXT NOT NULL,
+                    tag_id TEXT NOT NULL,
+                    assigned_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (book_id, tag_id)
+                )
+                """.trimIndent(),
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_book_tag_links_tag ON $TABLE_BOOK_TAG_LINKS (tag_id)")
+            val now = System.currentTimeMillis()
+            db.insertWithOnConflict(
+                TABLE_BOOK_TAGS,
+                null,
+                ContentValues().apply {
+                    put("id", TAG_WANT_TO_READ_ID)
+                    put("name", "Want to Read")
+                    put("is_system", 1)
+                    put("created_at_ms", now)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+            db.insertWithOnConflict(
+                TABLE_BOOK_TAGS,
+                null,
+                ContentValues().apply {
+                    put("id", TAG_READ_ID)
+                    put("name", "Read")
+                    put("is_system", 1)
+                    put("created_at_ms", now + 1)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
+
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
                 createSavedStationsTable(db)
@@ -859,6 +949,175 @@ object ListenLedgerDb {
                 createListeningSessionsTable(db)
                 createPlayedTracksTable(db)
             }
+            if (oldVersion < 5) {
+                createAudiobookTagTables(db)
+            }
         }
+    }
+
+    // ── Libby-style Audiobook Tags CRUD ──
+
+    fun ensureSystemAudiobookTags() {
+        val h = helper ?: return
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        runCatching {
+            db.insertWithOnConflict(TABLE_BOOK_TAGS, null, ContentValues().apply {
+                put("id", TAG_WANT_TO_READ_ID); put("name", "Want to Read"); put("is_system", 1); put("created_at_ms", now)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+            db.insertWithOnConflict(TABLE_BOOK_TAGS, null, ContentValues().apply {
+                put("id", TAG_READ_ID); put("name", "Read"); put("is_system", 1); put("created_at_ms", now + 1)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    fun listAudiobookTags(): List<AudiobookTag> {
+        val h = helper ?: return emptyList()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyList()
+        val out = ArrayList<AudiobookTag>()
+        runCatching {
+            db.rawQuery(
+                "SELECT id, name, is_system, created_at_ms FROM $TABLE_BOOK_TAGS ORDER BY is_system DESC, LOWER(name) ASC",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out += AudiobookTag(
+                        id = c.getString(0),
+                        name = c.getString(1),
+                        isSystem = c.getInt(2) != 0,
+                        createdAtMs = c.getLong(3),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun createAudiobookTag(name: String): AudiobookTag? {
+        val clean = name.trim().take(40)
+        if (clean.isBlank()) return null
+        val h = helper ?: return null
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return null
+        val id = "tag_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val now = System.currentTimeMillis()
+        val row = db.insertWithOnConflict(
+            TABLE_BOOK_TAGS,
+            null,
+            ContentValues().apply {
+                put("id", id)
+                put("name", clean)
+                put("is_system", 0)
+                put("created_at_ms", now)
+            },
+            SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        return if (row != -1L) AudiobookTag(id, clean, false, now)
+        else listAudiobookTags().firstOrNull { it.name.equals(clean, ignoreCase = true) }
+    }
+
+    fun renameAudiobookTag(tagId: String, newName: String): Boolean {
+        val clean = newName.trim().take(40)
+        if (clean.isBlank() || tagId == TAG_WANT_TO_READ_ID || tagId == TAG_READ_ID) return false
+        val h = helper ?: return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        return runCatching {
+            val updated = db.update(
+                TABLE_BOOK_TAGS,
+                ContentValues().apply { put("name", clean) },
+                "id = ? AND is_system = 0",
+                arrayOf(tagId),
+            )
+            updated > 0
+        }.getOrDefault(false)
+    }
+
+    fun deleteAudiobookTag(tagId: String): Boolean {
+        if (tagId == TAG_WANT_TO_READ_ID || tagId == TAG_READ_ID) return false
+        val h = helper ?: return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        db.beginTransaction()
+        return try {
+            db.delete(TABLE_BOOK_TAG_LINKS, "tag_id = ?", arrayOf(tagId))
+            val removed = db.delete(TABLE_BOOK_TAGS, "id = ? AND is_system = 0", arrayOf(tagId))
+            db.setTransactionSuccessful()
+            removed > 0
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun assignAudiobookTag(bookId: String, tagId: String): Boolean {
+        if (bookId.isBlank() || tagId.isBlank()) return false
+        val h = helper ?: return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        return runCatching {
+            db.insertWithOnConflict(
+                TABLE_BOOK_TAG_LINKS,
+                null,
+                ContentValues().apply {
+                    put("book_id", bookId)
+                    put("tag_id", tagId)
+                    put("assigned_at_ms", System.currentTimeMillis())
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            ) != -1L
+        }.getOrDefault(false)
+    }
+
+    fun removeAudiobookTag(bookId: String, tagId: String): Boolean {
+        if (bookId.isBlank() || tagId.isBlank()) return false
+        val h = helper ?: return false
+        val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
+        return runCatching {
+            db.delete(TABLE_BOOK_TAG_LINKS, "book_id = ? AND tag_id = ?", arrayOf(bookId, tagId)) > 0
+        }.getOrDefault(false)
+    }
+
+    fun tagIdsForBook(bookId: String): Set<String> {
+        if (bookId.isBlank()) return emptySet()
+        val h = helper ?: return emptySet()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptySet()
+        val out = LinkedHashSet<String>()
+        runCatching {
+            db.rawQuery("SELECT tag_id FROM $TABLE_BOOK_TAG_LINKS WHERE book_id = ?", arrayOf(bookId)).use { c ->
+                while (c.moveToNext()) out += c.getString(0)
+            }
+        }
+        return out
+    }
+
+    fun bookIdsForTag(tagId: String): Set<String> {
+        if (tagId.isBlank()) return emptySet()
+        val h = helper ?: return emptySet()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptySet()
+        val out = LinkedHashSet<String>()
+        runCatching {
+            db.rawQuery("SELECT book_id FROM $TABLE_BOOK_TAG_LINKS WHERE tag_id = ?", arrayOf(tagId)).use { c ->
+                while (c.moveToNext()) out += c.getString(0)
+            }
+        }
+        return out
+    }
+
+    fun allAudiobookTagLinks(): Map<String, Set<String>> {
+        val h = helper ?: return emptyMap()
+        val db = runCatching { h.readableDatabase }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, MutableSet<String>>()
+        runCatching {
+            db.rawQuery("SELECT book_id, tag_id FROM $TABLE_BOOK_TAG_LINKS", null).use { c ->
+                while (c.moveToNext()) {
+                    out.getOrPut(c.getString(0)) { LinkedHashSet() }.add(c.getString(1))
+                }
+            }
+        }
+        return out
+    }
+
+    /** Marks [bookId] as **Read** and removes **Want to Read**. */
+    fun markAudiobookRead(bookId: String) {
+        if (bookId.isBlank()) return
+        ensureSystemAudiobookTags()
+        assignAudiobookTag(bookId, TAG_READ_ID)
+        removeAudiobookTag(bookId, TAG_WANT_TO_READ_ID)
     }
 }
