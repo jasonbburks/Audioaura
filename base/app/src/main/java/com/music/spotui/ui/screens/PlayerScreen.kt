@@ -7,6 +7,7 @@ import com.music.spotui.ui.components.mixSqueeze
 import com.music.spotui.ui.components.mixWave
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -283,10 +284,10 @@ fun PlayerScreen(navController: NavController) {
     // As many ticks as the knob has pixels to move: ~5 a second on a 3-minute song, up to 15 on
     // a short one. Each tick redraws the whole window, so 15 on every song was ~3x the work for
     // steps nobody can see.
-    val barFps = run {
-        val d = com.music.spotui.video.MusicVideoController.duration()
-        val widthPx = context.resources.displayMetrics.widthPixels
-        if (d > 0) (widthPx * 1000L / d).toInt().coerceIn(4, 15) else 15
+    val screenWidthPx = remember(context) { context.resources.displayMetrics.widthPixels }
+    val trackDurationMs = com.music.spotui.video.MusicVideoController.duration()
+    val barFps = remember(trackDurationMs, screenWidthPx) {
+        if (trackDurationMs > 0) (screenWidthPx * 1000L / trackDurationMs).toInt().coerceIn(4, 15) else 15
     }
     val frame = com.music.spotui.ui.components.rememberFrameClock(songPlayingState && !audioBuffering, fps = barFps)
 
@@ -512,21 +513,25 @@ fun PlayerScreen(navController: NavController) {
         modifier = Modifier
             .graphicsLayer { translationY = pullToClose.offset }
             .fillMaxSize()
-            // Drawn, not composed: the colour moves every frame of a crossfade (and of a change),
-            // and only this draw follows it.
-            .drawBehind {
-                // The tint follows the cover in BOTH modes: AMOLED used to be pure black, and the
-                // colour was asked for anyway (that replaces the halo idea). The screen keeps its
-                // gradient, the toggle still governs the rest of the app.
-                // Official look: the cover's colour at the top, fading to near-black by the
-                // bottom (still faintly tinted halfway), so white text stays readable.
-                val top = blend?.let { androidx.compose.ui.graphics.lerp(outgoingBackdrop, backdropColor, it.progress()) } ?: backdropColor
-                drawRect(Brush.verticalGradient(
-                    0f to top,
-                    0.55f to androidx.compose.ui.graphics.lerp(top, PLAYER_BASE, 0.40f),
-                    0.80f to androidx.compose.ui.graphics.lerp(top, PLAYER_BASE, 0.78f),
-                    1f to PLAYER_BASE,
-                ))
+            // Drawn, not composed: caches gradient brush when top colour is unchanged.
+            .drawWithCache {
+                var lastTop = Color.Unspecified
+                var cachedBrush: Brush? = null
+                onDrawBehind {
+                    val top = blend?.let { androidx.compose.ui.graphics.lerp(outgoingBackdrop, backdropColor, it.progress()) } ?: backdropColor
+                    val brush = if (top == lastTop && cachedBrush != null) {
+                        cachedBrush!!
+                    } else {
+                        lastTop = top
+                        Brush.verticalGradient(
+                            0f to top,
+                            0.55f to androidx.compose.ui.graphics.lerp(top, PLAYER_BASE, 0.40f),
+                            0.80f to androidx.compose.ui.graphics.lerp(top, PLAYER_BASE, 0.78f),
+                            1f to PLAYER_BASE,
+                        ).also { cachedBrush = it }
+                    }
+                    drawRect(brush)
+                }
             }
     ) {
         // The window's height (the inner constraints below shadow `maxHeight`) and the status

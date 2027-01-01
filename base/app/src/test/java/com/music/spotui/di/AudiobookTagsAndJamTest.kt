@@ -45,12 +45,21 @@ class AudiobookTagsAndJamTest {
         ListenLedgerDb.resetForTest()
         ListenLedgerDb.init(ctx)
 
+        AudiobookTagsStore.resetSyncFlagForTest()
         val initialTags = AudiobookTagsStore.tags()
-        assertTrue(initialTags.any { it.id == ListenLedgerDb.TAG_WANT_TO_READ_ID && it.isSystem })
-        assertTrue(initialTags.any { it.id == ListenLedgerDb.TAG_READ_ID && it.isSystem })
+        assertEquals(
+            listOf(
+                ListenLedgerDb.TAG_WANT_TO_READ_ID,
+                ListenLedgerDb.TAG_CURRENTLY_READING_ID,
+                ListenLedgerDb.TAG_READ_ID,
+            ),
+            initialTags.filter { it.isSystem }.map { it.id },
+        )
         // System tags cannot be deleted or renamed.
         assertFalse(AudiobookTagsStore.deleteTag(ListenLedgerDb.TAG_READ_ID))
+        assertFalse(AudiobookTagsStore.deleteTag(ListenLedgerDb.TAG_CURRENTLY_READING_ID))
         assertFalse(AudiobookTagsStore.renameTag(ListenLedgerDb.TAG_WANT_TO_READ_ID, "Nope"))
+        assertFalse(AudiobookTagsStore.renameTag(ListenLedgerDb.TAG_CURRENTLY_READING_ID, "Nope"))
 
         val custom = AudiobookTagsStore.createTag("Road Trip")
         assertNotNull(custom)
@@ -60,14 +69,46 @@ class AudiobookTagsAndJamTest {
         assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_WANT_TO_READ_ID))
         assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, custom.id))
 
+        // Starting a book auto-tags Currently Reading and removes Want to Read while keeping custom tags.
+        AudiobookTagsStore.markCurrentlyReading(bookId)
+        assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_WANT_TO_READ_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_READ_ID))
+        assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, custom.id))
+
         assertTrue(AudiobookTagsStore.renameTag(custom.id, "Sci-Fi"))
         assertTrue(AudiobookTagsStore.tags().any { it.id == custom.id && it.name == "Sci-Fi" })
 
-        // Completing a book auto-tags Read and removes Want to Read while keeping custom tags.
+        // Completing a book auto-tags Read and removes Want to Read & Currently Reading while keeping custom tags.
         AudiobookTagsStore.markRead(bookId)
         assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_READ_ID))
         assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_WANT_TO_READ_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
         assertTrue(AudiobookTagsStore.bookMatchesTag(bookId, custom.id))
+
+        // Backfilling from progress adds Currently Reading for started-unfinished books, not unstarted or Read ones.
+        val startedBook = "local-audiobook:inprog1"
+        val unstartedBook = "local-audiobook:unstarted1"
+        val doneBook = "local-audiobook:done1"
+        AudiobookTagsStore.toggleTag(doneBook, ListenLedgerDb.TAG_READ_ID, true)
+        val changed = AudiobookTagsStore.syncFromProgress(
+            listOf(
+                com.music.spotui.data.local.LocalBookProgress(startedBook, "u1", "Ch 1", 45_000L, 600_000L, 1L, finished = false),
+                com.music.spotui.data.local.LocalBookProgress(unstartedBook, "u2", "Ch 1", 0L, 600_000L, 1L, finished = false),
+                com.music.spotui.data.local.LocalBookProgress(doneBook, "u3", "Ch 9", 10_000L, 600_000L, 1L, finished = false),
+            ),
+            force = true,
+        )
+        assertTrue(changed)
+        assertTrue(AudiobookTagsStore.bookMatchesTag(startedBook, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(unstartedBook, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
+        assertTrue(AudiobookTagsStore.bookMatchesTag(doneBook, ListenLedgerDb.TAG_READ_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(doneBook, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
+
+        // Resetting/unmarking a finished book clears Read and Currently Reading.
+        AudiobookTagsStore.markUnfinished(bookId)
+        assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_READ_ID))
+        assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, ListenLedgerDb.TAG_CURRENTLY_READING_ID))
 
         assertTrue(AudiobookTagsStore.deleteTag(custom.id))
         assertFalse(AudiobookTagsStore.bookMatchesTag(bookId, custom.id))

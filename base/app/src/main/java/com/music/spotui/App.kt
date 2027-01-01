@@ -148,7 +148,9 @@ fun App() {
           com.music.spotui.ui.components.WallpaperLayer()
           // Universal behind-screen artwork (all sources) behind the Liquid Glass UI, falling back
           // to the ambient mesh backdrop when artwork backdrop is turned off or no art is active.
-          if (!com.music.spotui.data.preferences.WallpaperPref.active &&
+          // Skip rendering the heavy blurred backdrop behind the opaque full-screen Now Playing overlay.
+          if (!com.music.spotui.ui.navigation.PlayerSheet.open.value &&
+              !com.music.spotui.data.preferences.WallpaperPref.active &&
               com.music.spotui.data.preferences.AudioauraThemePref.isLiquidGlassActive
           ) {
               com.music.spotui.ui.components.NowPlayingBackdrop(

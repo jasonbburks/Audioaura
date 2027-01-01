@@ -47,9 +47,10 @@ import com.music.spotui.ui.theme.AppText
 
 /**
  * Reactive store for Libby-style Audiobook Tags backed by [ListenLedgerDb].
- * System tags: **Want to Read** and **Read** (non-deletable), plus unlimited custom tags.
+ * System tags: **Want to Read**, **Currently Reading**, and **Read** (non-deletable), plus unlimited custom tags.
  */
 object AudiobookTagsStore {
+    @Volatile private var syncedOnceThisSession = false
     var version by mutableIntStateOf(0)
         private set
 
@@ -103,12 +104,72 @@ object AudiobookTagsStore {
         version++
     }
 
-    /** Automatically assigns **Read** and removes **Want to Read** when an audiobook finishes. */
+    /** Automatically assigns **Currently Reading** and removes **Want to Read** / **Read** when started. */
+    fun markCurrentlyReading(bookId: String) {
+        val norm = normalizeBookId(bookId)
+        if (norm.isBlank()) return
+        if (ListenLedgerDb.markAudiobookCurrentlyReading(norm)) {
+            version++
+        }
+    }
+
+    /** Automatically assigns **Read** and removes **Want to Read** / **Currently Reading** when finished. */
     fun markRead(bookId: String) {
         val norm = normalizeBookId(bookId)
         if (norm.isBlank()) return
-        ListenLedgerDb.markAudiobookRead(norm)
+        if (ListenLedgerDb.markAudiobookRead(norm)) {
+            version++
+        }
+    }
+
+    /** Clears **Read** and **Currently Reading** when a book is reset/unmarked as finished at 0:00. */
+    fun markUnfinished(bookId: String) {
+        val norm = normalizeBookId(bookId)
+        if (norm.isBlank()) return
+        if (ListenLedgerDb.clearAudiobookReadingStatus(norm)) {
+            version++
+        }
+    }
+
+    /**
+     * Backfills started-but-unfinished audiobooks into **Currently Reading** (and completed ones
+     * into **Read**) from [progressEntries]. Safe to call on a background thread.
+     *
+     * Runs automatically once per session unless [force] is true, so manual tag removals aren't
+     * overwritten while the user is browsing the same session.
+     */
+    fun syncFromProgress(
+        progressEntries: Collection<com.music.spotui.data.local.LocalBookProgress>,
+        force: Boolean = false,
+    ): Boolean {
+        if (syncedOnceThisSession && !force) return false
+        syncedOnceThisSession = true
+        if (progressEntries.isEmpty()) return false
+        ListenLedgerDb.ensureSystemAudiobookTags()
+        var changed = false
+        for (entry in progressEntries) {
+            val norm = normalizeBookId(entry.bookId)
+            if (norm.isBlank()) continue
+            val current = ListenLedgerDb.tagIdsForBook(norm)
+            if (entry.finished) {
+                if (ListenLedgerDb.TAG_READ_ID !in current) {
+                    if (ListenLedgerDb.markAudiobookRead(norm)) changed = true
+                }
+            } else if (entry.positionMs > 0L) {
+                if (ListenLedgerDb.TAG_READ_ID !in current && ListenLedgerDb.TAG_CURRENTLY_READING_ID !in current) {
+                    if (ListenLedgerDb.markAudiobookCurrentlyReading(norm)) changed = true
+                }
+            }
+        }
+        return changed
+    }
+
+    fun notifyChanged() {
         version++
+    }
+
+    fun resetSyncFlagForTest() {
+        syncedOnceThisSession = false
     }
 }
 

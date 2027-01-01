@@ -591,7 +591,9 @@ fun NowPlayingInfoCards(
 ) {
     if (title.isBlank()) return
     val ctx = LocalContext.current
-    val cachedGenius = remember(ctx, title, artist) { GeniusMeaning.cachedResult(ctx, title, artist) }
+    val cachedGenius by produceState<GeniusMeaning.MeaningResult?>(null, ctx, title, artist) {
+        value = withContext(Dispatchers.IO) { GeniusMeaning.cachedResult(ctx, title, artist) }
+    }
     val meaning = remember(trackId, cachedGenius) { GeniusMeaning.currentFor(trackId) ?: cachedGenius?.meaning }
     val geniusFreshness = remember(trackId, title, artist, meaning) {
         if (meaning != null) GeniusMeaning.freshnessFor(title, artist) ?: GeniusMeaning.Freshness.CACHED else null
@@ -602,10 +604,13 @@ fun NowPlayingInfoCards(
     val wikiSongUrl = songWiki?.pageUrl?.takeIf { it.isNotBlank() }
     var wikiRetryTick by remember(artist) { mutableStateOf(0) }
     val artistWiki by produceState<WikipediaArtistClient.WikiSummary?>(
-        initialValue = WikipediaArtistClient.cached(ctx, artist),
+        initialValue = null,
         artist,
         wikiRetryTick,
     ) {
+        if (wikiRetryTick == 0) {
+            withContext(Dispatchers.IO) { WikipediaArtistClient.cached(ctx, artist) }?.let { value = it }
+        }
         value = WikipediaArtistClient.fetchArtist(ctx, artist, forceLive = wikiRetryTick > 0)
     }
     var bioExpanded by remember(artist) { mutableStateOf(false) }

@@ -83,6 +83,7 @@ object LocalAudiobookProgress {
         playbackSpeed: Float = getSpeed(bookId),
     ) {
         if (bookId.isBlank()) return
+        val prev = progress[bookId]
         val clampedPos = positionMs.coerceAtLeast(0L)
         val clampedDur = durationMs.coerceAtLeast(0L)
         val entry = LocalBookProgress(
@@ -98,6 +99,8 @@ object LocalAudiobookProgress {
         update { progress[bookId] = entry }
         if (finished) {
             runCatching { com.music.spotui.audiobook.AudiobookTagsStore.markRead(bookId) }
+        } else if (clampedPos > 0L && (prev == null || prev.positionMs <= 0L || prev.finished)) {
+            runCatching { com.music.spotui.audiobook.AudiobookTagsStore.markCurrentlyReading(bookId) }
         }
     }
 
@@ -175,6 +178,11 @@ object LocalAudiobookProgress {
             )
         }
         update { progress[bookId] = entry }
+        if (finished) {
+            runCatching { com.music.spotui.audiobook.AudiobookTagsStore.markRead(bookId) }
+        } else {
+            runCatching { com.music.spotui.audiobook.AudiobookTagsStore.markUnfinished(bookId) }
+        }
     }
 
     fun reset(bookId: String) {

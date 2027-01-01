@@ -28,6 +28,7 @@ object ListenLedgerDb {
     private const val TABLE_BOOK_TAG_LINKS = "audiobook_tag_links"
 
     const val TAG_WANT_TO_READ_ID = "sys_want_to_read"
+    const val TAG_CURRENTLY_READING_ID = "sys_currently_reading"
     const val TAG_READ_ID = "sys_read"
 
     data class AudiobookTag(
@@ -929,10 +930,21 @@ object ListenLedgerDb {
                 TABLE_BOOK_TAGS,
                 null,
                 ContentValues().apply {
+                    put("id", TAG_CURRENTLY_READING_ID)
+                    put("name", "Currently Reading")
+                    put("is_system", 1)
+                    put("created_at_ms", now + 1)
+                },
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+            db.insertWithOnConflict(
+                TABLE_BOOK_TAGS,
+                null,
+                ContentValues().apply {
                     put("id", TAG_READ_ID)
                     put("name", "Read")
                     put("is_system", 1)
-                    put("created_at_ms", now + 1)
+                    put("created_at_ms", now + 2)
                 },
                 SQLiteDatabase.CONFLICT_IGNORE,
             )
@@ -966,7 +978,10 @@ object ListenLedgerDb {
                 put("id", TAG_WANT_TO_READ_ID); put("name", "Want to Read"); put("is_system", 1); put("created_at_ms", now)
             }, SQLiteDatabase.CONFLICT_IGNORE)
             db.insertWithOnConflict(TABLE_BOOK_TAGS, null, ContentValues().apply {
-                put("id", TAG_READ_ID); put("name", "Read"); put("is_system", 1); put("created_at_ms", now + 1)
+                put("id", TAG_CURRENTLY_READING_ID); put("name", "Currently Reading"); put("is_system", 1); put("created_at_ms", now + 1)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+            db.insertWithOnConflict(TABLE_BOOK_TAGS, null, ContentValues().apply {
+                put("id", TAG_READ_ID); put("name", "Read"); put("is_system", 1); put("created_at_ms", now + 2)
             }, SQLiteDatabase.CONFLICT_IGNORE)
         }
     }
@@ -977,7 +992,17 @@ object ListenLedgerDb {
         val out = ArrayList<AudiobookTag>()
         runCatching {
             db.rawQuery(
-                "SELECT id, name, is_system, created_at_ms FROM $TABLE_BOOK_TAGS ORDER BY is_system DESC, LOWER(name) ASC",
+                """
+                SELECT id, name, is_system, created_at_ms FROM $TABLE_BOOK_TAGS
+                ORDER BY is_system DESC,
+                         CASE id
+                             WHEN '$TAG_WANT_TO_READ_ID' THEN 0
+                             WHEN '$TAG_CURRENTLY_READING_ID' THEN 1
+                             WHEN '$TAG_READ_ID' THEN 2
+                             ELSE 3
+                         END ASC,
+                         LOWER(name) ASC
+                """.trimIndent(),
                 null,
             ).use { c ->
                 while (c.moveToNext()) {
@@ -1017,7 +1042,7 @@ object ListenLedgerDb {
 
     fun renameAudiobookTag(tagId: String, newName: String): Boolean {
         val clean = newName.trim().take(40)
-        if (clean.isBlank() || tagId == TAG_WANT_TO_READ_ID || tagId == TAG_READ_ID) return false
+        if (clean.isBlank() || tagId == TAG_WANT_TO_READ_ID || tagId == TAG_CURRENTLY_READING_ID || tagId == TAG_READ_ID) return false
         val h = helper ?: return false
         val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
         return runCatching {
@@ -1032,7 +1057,7 @@ object ListenLedgerDb {
     }
 
     fun deleteAudiobookTag(tagId: String): Boolean {
-        if (tagId == TAG_WANT_TO_READ_ID || tagId == TAG_READ_ID) return false
+        if (tagId == TAG_WANT_TO_READ_ID || tagId == TAG_CURRENTLY_READING_ID || tagId == TAG_READ_ID) return false
         val h = helper ?: return false
         val db = runCatching { h.writableDatabase }.getOrNull() ?: return false
         db.beginTransaction()
@@ -1113,11 +1138,39 @@ object ListenLedgerDb {
         return out
     }
 
-    /** Marks [bookId] as **Read** and removes **Want to Read**. */
-    fun markAudiobookRead(bookId: String) {
-        if (bookId.isBlank()) return
+    /** Marks [bookId] as **Currently Reading** and removes **Want to Read** / **Read**. */
+    fun markAudiobookCurrentlyReading(bookId: String): Boolean {
+        if (bookId.isBlank()) return false
         ensureSystemAudiobookTags()
+        val current = tagIdsForBook(bookId)
+        if (TAG_CURRENTLY_READING_ID in current && TAG_WANT_TO_READ_ID !in current && TAG_READ_ID !in current) {
+            return false
+        }
+        assignAudiobookTag(bookId, TAG_CURRENTLY_READING_ID)
+        removeAudiobookTag(bookId, TAG_WANT_TO_READ_ID)
+        removeAudiobookTag(bookId, TAG_READ_ID)
+        return true
+    }
+
+    /** Marks [bookId] as **Read** and removes **Want to Read** / **Currently Reading**. */
+    fun markAudiobookRead(bookId: String): Boolean {
+        if (bookId.isBlank()) return false
+        ensureSystemAudiobookTags()
+        val current = tagIdsForBook(bookId)
+        if (TAG_READ_ID in current && TAG_WANT_TO_READ_ID !in current && TAG_CURRENTLY_READING_ID !in current) {
+            return false
+        }
         assignAudiobookTag(bookId, TAG_READ_ID)
         removeAudiobookTag(bookId, TAG_WANT_TO_READ_ID)
+        removeAudiobookTag(bookId, TAG_CURRENTLY_READING_ID)
+        return true
+    }
+
+    /** Removes **Read** and **Currently Reading** when a book is reset to unstarted / unfinished. */
+    fun clearAudiobookReadingStatus(bookId: String): Boolean {
+        if (bookId.isBlank()) return false
+        val r1 = removeAudiobookTag(bookId, TAG_READ_ID)
+        val r2 = removeAudiobookTag(bookId, TAG_CURRENTLY_READING_ID)
+        return r1 || r2
     }
 }

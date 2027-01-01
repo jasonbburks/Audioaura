@@ -1473,6 +1473,13 @@ internal fun MultiPageLibraryBody(
                             var manageTagsBook by remember { mutableStateOf<Pair<String, String>?>(null) }
                             var showTagManager by remember { mutableStateOf(false) }
                             val tagVersion = com.music.spotui.audiobook.AudiobookTagsStore.version
+                            LaunchedEffect(Unit) {
+                                val snapshot = com.music.spotui.data.local.LocalAudiobookProgress.progress.values.toList()
+                                val changed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.music.spotui.audiobook.AudiobookTagsStore.syncFromProgress(snapshot)
+                                }
+                                if (changed) com.music.spotui.audiobook.AudiobookTagsStore.notifyChanged()
+                            }
                             val taggedFiltered = remember(audiobooksLocalAll, selectedTagId, tagVersion) {
                                 if (selectedTagId == null) audiobooksLocalAll
                                 else audiobooksLocalAll.filter { item ->

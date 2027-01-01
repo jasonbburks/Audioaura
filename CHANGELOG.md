@@ -2,6 +2,15 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.32
+
+- **Audiobook "Currently Reading" Tag**: Added a built-in **Currently Reading** system tag between **Want to Read** and **Read** in Library → Audiobooks. Books that have been started (`positionMs > 0` and not finished) automatically move into **Currently Reading** (removing **Want to Read**), finishing a book moves it to **Read** (removing **Want to Read** and **Currently Reading**), unmarking a finished book clears both reading-status tags, and existing in-progress books backfill automatically on the background thread when opening the Audiobooks tab.
+- **Now Playing Performance Fixes**:
+  - Skipped rendering the duplicate `blurDp = 22.dp` `NowPlayingBackdrop` in `App.kt` while the full-screen player is open.
+  - Downsampled blurred backdrops to `256×256` and capped unblurred backdrops at `720×720` in `NowPlayingBackdrop`, isolated them in `.graphicsLayer()`, and cached the legibility scrim `Brush` with `drawWithCache`.
+  - Cached the backdrop vertical gradient `Brush`, `screenWidthPx`, and `barFps` in `PlayerScreen`.
+  - Moved synchronous `GeniusMeaning.cachedResult` and `WikipediaArtistClient.cached` disk lookups off the main thread onto `Dispatchers.IO` via `produceState` in `NowPlayingAudioauraExtras`.
+
 ## 1.5.31
 
 - **YouTube Music Search Fix (`InnerTubeManager`)**: Added Ktor `ContentNegotiation` + `kotlinx.serialization` JSON support so `ytm general` and `ytm playlists` search calls serialize `SearchBody` cleanly instead of failing with HTTP preparation errors.
