@@ -325,4 +325,23 @@ class LibraryHubStateTest {
         assertEquals(listOf("liked-songs", "new-episodes", "pl2", "pl1"), unpinned.map { it.spotifyId })
         assertTrue(unpinned.none { it.pinned })
     }
+
+    @Test
+    fun radioNearMeFilterTogglesWithoutPollutingTagFilters() {
+        val hub = LibraryHubState()
+        assertFalse(hub.hasActiveRadioTagFilter)
+
+        hub.toggleRadioCategory(RadioFilterCategory.NEAR_ME)
+        assertEquals(RadioFilterCategory.NEAR_ME, hub.expandedRadioCategory)
+        assertTrue(hub.hasActiveRadioTagFilter)
+
+        hub.selectRadioTag(RadioFilterCategory.NEAR_ME, "ignored")
+        assertEquals("", hub.selectedRadioGenre)
+        assertEquals("", hub.selectedRadioCountry)
+        assertEquals("", hub.selectedRadioLanguage)
+
+        hub.toggleRadioCategory(RadioFilterCategory.NEAR_ME)
+        assertNull(hub.expandedRadioCategory)
+        assertFalse(hub.hasActiveRadioTagFilter)
+    }
 }

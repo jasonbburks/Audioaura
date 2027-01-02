@@ -19,8 +19,8 @@ enum class SpotifySubTab { PLAYLISTS, ARTISTS, ALBUMS, SONGS, PODCASTS, DOWNLOAD
 /** Sub-tabs inside the YouTube Library hub & drill-down page. */
 enum class YouTubeSubTab { STATIONS, PLAYLISTS, ALBUMS, ARTISTS, SONGS, SUBS, DOWNLOADS }
 
-/** Expandable 4-column tag-grid categories inside Live Radio. */
-enum class RadioFilterCategory { GENRE, COUNTRY, LANGUAGE }
+/** Expandable 4-column tag-grid categories and Near Me tab inside Live Radio. */
+enum class RadioFilterCategory { NEAR_ME, GENRE, COUNTRY, LANGUAGE }
 
 /** Sub-filters inside the Audiobooks / Local Files drill-down page. */
 enum class AudiobooksSubTab { ALL, LOCAL, SPOTIFY, IN_PROGRESS, FINISHED }
@@ -64,7 +64,8 @@ class LibraryHubState(
         get() = activeSource != LibrarySourceTab.ALL
 
     val hasActiveRadioTagFilter: Boolean
-        get() = selectedRadioGenre.isNotBlank() ||
+        get() = expandedRadioCategory == RadioFilterCategory.NEAR_ME ||
+            selectedRadioGenre.isNotBlank() ||
             selectedRadioCountry.isNotBlank() ||
             selectedRadioLanguage.isNotBlank()
 
@@ -105,6 +106,7 @@ class LibraryHubState(
     fun selectRadioTag(category: RadioFilterCategory, tag: String) {
         val clean = tag.trim()
         when (category) {
+            RadioFilterCategory.NEAR_ME -> Unit
             RadioFilterCategory.GENRE ->
                 selectedRadioGenre = if (selectedRadioGenre.equals(clean, ignoreCase = true)) "" else clean
             RadioFilterCategory.COUNTRY ->

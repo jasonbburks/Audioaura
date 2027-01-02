@@ -86,9 +86,10 @@ fun RadioStationCover(
         RadioCoverPrefs.localImageOverride(station.stationUuid)
     }
 
+    // Memory-only read on the main thread (never calls SharedPreferences synchronously during composition).
     val cached = remember(station.stationUuid, station.favicon, station.homepage, version) {
         if (!localOverride.isNullOrBlank()) null
-        else com.music.spotui.radio.RadioStationCoverResolver.getCached(context, station.stationUuid)
+        else com.music.spotui.radio.RadioStationCoverResolver.getCachedInMemory(station.stationUuid)
     }
 
     var resolved by remember(station.stationUuid, station.favicon, station.homepage, localOverride, version) {
@@ -107,7 +108,14 @@ fun RadioStationCover(
         }
         overrideBitmap = null
         if (resolved == null) {
-            resolved = com.music.spotui.radio.RadioStationCoverResolver.resolve(context, station)
+            val diskCached = withContext(Dispatchers.IO) {
+                com.music.spotui.radio.RadioStationCoverResolver.getCached(context, station.stationUuid)
+            }
+            if (diskCached != null) {
+                resolved = diskCached
+            } else {
+                resolved = com.music.spotui.radio.RadioStationCoverResolver.resolve(context, station)
+            }
         }
     }
 

@@ -1277,8 +1277,9 @@ object SongPlayer {
             (mv.wantVideo || mv.hasPlayerScreen) && song.spotifyTrackId.isNotBlank()
         )
             com.music.spotui.video.MusicVideoController.prepare(song.spotifyTrackId, song.title, song.singer, durationMs)
-        // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network or for podcasts/audiobooks.
-        val isSpokenCurrent = isEpisode || isAudiobook || isSpeech ||
+        // Lyrics are warmed in the background too (the next song's are there when it starts), but not on a metered network or for podcasts/audiobooks/live radio.
+        val isRadioCurrent = LocalPlayer.active.value && (LocalPlayer.current()?.isRadio == true || com.music.spotui.radio.RadioPlayer.startedStation() != null)
+        val isSpokenCurrent = isEpisode || isAudiobook || isSpeech || isRadioCurrent ||
             uri.startsWith("spotify:episode:") || uri.startsWith("spotify:chapter:")
         if (!isSpokenCurrent && !isBuffering && playing && pendingSkips == 0 && lookups && (mv.inForeground || !com.music.spotui.data.DataSaver.metered)) {
             val nextTrack = _nowPlaying.value.next?.takeUnless {
@@ -2815,7 +2816,8 @@ object SongPlayer {
         }
         pushNotification(song.copy(coverUri = cover), liked)
         if (changed) refreshCurrentLiked()
-        val isSpokenRouted = song.isEpisode || song.isChapter || isEpisode || isAudiobook || isSpeech ||
+        val isRadioRouted = LocalPlayer.active.value && (LocalPlayer.current()?.isRadio == true || com.music.spotui.radio.RadioPlayer.startedStation() != null)
+        val isSpokenRouted = song.isEpisode || song.isChapter || isEpisode || isAudiobook || isSpeech || isRadioRouted ||
             com.music.spotui.data.local.SpokenWordClassifier.isPodcast(song) ||
             com.music.spotui.data.local.SpokenWordClassifier.isAudiobook(song)
         if (!isSpokenRouted && com.music.spotui.video.MusicVideoController.inForeground && app.myspoti.power.EnergySettings.state.value.policy.allowBackgroundLookups)

@@ -51,6 +51,12 @@ data class RadioStation(
     val channelNumber: Int = 0,
     /** Current show or track metadata reported by the proxy/station (empty when unavailable). */
     val nowPlayingText: String = "",
+    /** Station latitude reported by radio-browser.info (null when unknown). */
+    val geoLat: Double? = null,
+    /** Station longitude reported by radio-browser.info (null when unknown). */
+    val geoLong: Double? = null,
+    /** Computed distance from the user in kilometers when returned by [RadioBrowserApi.nearbyStations]. */
+    val distanceKm: Double? = null,
 ) {
     /** True when this station represents a 24/7 YouTube Live broadcast rather than a static audio stream URL. */
     val isYouTubeLive: Boolean
@@ -166,6 +172,46 @@ object RadioBrowserApi {
         }
         results(getArray("/json/stations/search?$params"), limit)
             .let { res -> res.copy(stations = res.stations.filter(::isTraditionalRadio)) }
+    }
+
+    /**
+     * Stations closest to ([lat], [lon]) using radio-browser.info's geo search
+     * (https://www.radio-browser.info/near). Widens once from [radiusKm] (default 100 km)
+     * to 250 km when fewer than 8 stations match, annotates [RadioStation.distanceKm], and
+     * sorts strictly closest-first.
+     */
+    suspend fun nearbyStations(
+        lat: Double,
+        lon: Double,
+        radiusKm: Int = 100,
+        limit: Int = 40,
+    ): RadioResults = withContext(Dispatchers.IO) {
+        if (!RadioLocationHelper.isValidCoord(lat, lon)) {
+            return@withContext RadioResults(emptyList(), 0)
+        }
+        val queryRadius = suspend { rKm: Int ->
+            val meters = (rKm.coerceIn(10, 500) * 1000)
+            val params = "geo_lat=$lat&geo_long=$lon&geo_distance=$meters&hidebroken=true&lastcheckok=1&limit=${limit * 2}"
+            results(getArray("/json/stations/search?$params"), limit * 2)
+        }
+        var res = queryRadius(radiusKm)
+        if (res.stations.size < 8 && radiusKm < 250) {
+            res = queryRadius(250)
+        }
+        val withDist = res.stations
+            .filter(::isTraditionalRadio)
+            .map { st ->
+                val d = if (RadioLocationHelper.isValidCoord(st.geoLat, st.geoLong)) {
+                    RadioLocationHelper.haversineKm(lat, lon, st.geoLat!!, st.geoLong!!)
+                } else {
+                    null
+                }
+                st.copy(distanceKm = d)
+            }
+            .sortedWith(compareBy<RadioStation> { it.distanceKm ?: Double.MAX_VALUE }.thenByDescending { it.clickCount + it.votes })
+            .distinctBy { it.stationUuid }
+            .take(limit)
+        RadioResults(withDist, res.unplayable)
     }
 
     /**
@@ -334,6 +380,8 @@ object RadioBrowserApi {
             clickCount = o.int("clickcount") ?: 0,
             lastCheckOk = o.bool("lastcheckok") ?: true,
             hls = o.bool("hls") == true || looksHls(streamUrl),
+            geoLat = o.dbl("geo_lat")?.takeIf { it != 0.0 || (o.dbl("geo_long") ?: 0.0) != 0.0 },
+            geoLong = o.dbl("geo_long")?.takeIf { it != 0.0 || (o.dbl("geo_lat") ?: 0.0) != 0.0 },
         )
     }
 
@@ -375,5 +423,8 @@ object RadioBrowserApi {
     }
     private fun JsonObject.bool(name: String): Boolean? = (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.let {
         it.booleanOrNull ?: it.contentOrNull?.let { s -> s == "true" || s == "1" }
+    }
+    private fun JsonObject.dbl(name: String): Double? = (this[name] as? kotlinx.serialization.json.JsonPrimitive)?.let {
+        it.contentOrNull?.toDoubleOrNull()?.takeIf { d -> !d.isNaN() && d.isFinite() }
     }
 }

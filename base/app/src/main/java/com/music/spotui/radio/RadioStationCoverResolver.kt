@@ -148,13 +148,21 @@ object RadioStationCoverResolver {
         }
     }
 
+    /** Pure in-memory lookup (zero disk I/O, safe on the Compose main thread). */
+    fun getCachedInMemory(stationUuid: String, nowMs: Long = System.currentTimeMillis()): ResolvedStationCover? {
+        if (stationUuid.isBlank()) return null
+        val entry = memCache[stationUuid] ?: return null
+        if (isExpired(entry, nowMs)) {
+            memCache.remove(stationUuid)
+            return null
+        }
+        return entry
+    }
+
     /** Reads a fresh (non-expired) cached resolution synchronously; null if absent or expired. */
     fun getCached(context: Context?, stationUuid: String, nowMs: Long = System.currentTimeMillis()): ResolvedStationCover? {
         if (stationUuid.isBlank()) return null
-        memCache[stationUuid]?.let { entry ->
-            if (!isExpired(entry, nowMs)) return entry
-            memCache.remove(stationUuid)
-        }
+        getCachedInMemory(stationUuid, nowMs)?.let { return it }
         val ctx = context ?: return null
         val raw = runCatching {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(stationUuid, null)

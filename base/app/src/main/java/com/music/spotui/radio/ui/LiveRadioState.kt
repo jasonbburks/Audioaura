@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import com.music.spotui.radio.RadioBrowserApi
 import com.music.spotui.radio.RadioCustomStreams
 import com.music.spotui.radio.RadioFavoritesStore
+import com.music.spotui.radio.RadioGeoPoint
+import com.music.spotui.radio.RadioLocationHelper
 import com.music.spotui.radio.RadioStation
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -20,6 +22,7 @@ import java.util.Locale
 internal enum class LiveRadioCategory(val label: String, val tag: String = "") {
     ALL("All"),
     FAVORITES("Favorites"),
+    NEAR_ME("Near Me"),
     LOCAL("Local"),
     CLASSIC_ROCK("Classic Rock", tag = "classic rock"),
     CLASSICAL("Classical", tag = "classical"),
@@ -70,6 +73,11 @@ internal class LiveRadioState(
     /** Counts the pulls down: each one is a new key for the asks, so the suggestions are drawn again. */
     var drawn by mutableIntStateOf(0)
         private set
+    /** True when the user opened Near Me without granting location or before a fix could be obtained. */
+    var needsLocationPermission by mutableStateOf(false)
+    var locationUnavailable by mutableStateOf(false)
+    var lastLocation by mutableStateOf<RadioGeoPoint?>(null)
+        private set
 
     /** [results] is a random draw (not a search's answer): it can stay on screen while the next draw is asked for. */
     private var showsRandom = false
@@ -110,9 +118,11 @@ internal class LiveRadioState(
     }
 
     /** Filters/sorts local-backed categories in place or queries radio-browser.info. */
-    suspend fun load() {
+    suspend fun load(context: android.content.Context? = null) {
         val q = query.trim()
         error = false
+        needsLocationPermission = false
+        locationUnavailable = false
 
         // Pure client-side categories (Favorites & Custom) respond instantly with zero network wait.
         if (q.isBlank()) {
@@ -129,6 +139,40 @@ internal class LiveRadioState(
                     showsRandom = false
                     loading = false
                     refreshing = false
+                    return
+                }
+                LiveRadioCategory.NEAR_ME -> {
+                    val ctx = context ?: runCatching { com.music.spotui.di.Graph.app }.getOrNull()
+                    if (ctx == null || !RadioLocationHelper.hasPermission(ctx)) {
+                        needsLocationPermission = true
+                        results = emptyList()
+                        showsRandom = false
+                        loading = false
+                        refreshing = false
+                        return
+                    }
+                    loading = true
+                    val loc = RadioLocationHelper.resolveLocation(ctx)
+                    if (loc == null) {
+                        locationUnavailable = true
+                        results = emptyList()
+                        showsRandom = false
+                        loading = false
+                        refreshing = false
+                        return
+                    }
+                    lastLocation = loc
+                    results = try {
+                        RadioBrowserApi.nearbyStations(lat = loc.lat, lon = loc.lon)
+                            .stations.filter(RadioBrowserApi::isTraditionalRadio)
+                    } catch (_: Throwable) {
+                        error = true
+                        emptyList()
+                    } finally {
+                        loading = false
+                        refreshing = false
+                    }
+                    showsRandom = false
                     return
                 }
                 else -> Unit
@@ -223,9 +267,10 @@ internal class LiveRadioState(
 /** The screen's [LiveRadioState], kept across a rotation, with its asks to the directory running. */
 @Composable
 internal fun rememberLiveRadioState(): LiveRadioState {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val state = rememberSaveable(saver = LiveRadioState.Saver) { LiveRadioState() }
     LaunchedEffect(Unit) { state.loadGenres() }
-    LaunchedEffect(state.query, state.genre, state.category, state.drawn) { state.load() }
+    LaunchedEffect(state.query, state.genre, state.category, state.drawn) { state.load(ctx) }
     return state
 }
 
@@ -247,12 +292,14 @@ fun stationSubtitle(station: RadioStation): String =
             station.tags.firstOrNull()?.takeIf { it.isNotBlank() && it != station.channelName },
         ).joinToString(" · ")
     } else {
+        val distLabel = station.distanceKm?.let { RadioLocationHelper.formatDistance(it) }
         val cc = station.countryCode.trim().uppercase(Locale.ROOT)
             .takeIf { it.isNotBlank() }
             ?: station.country.trim().takeIf { it.isNotBlank() }
         val primaryTag = station.tags.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
             ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
         listOfNotNull(
+            distLabel,
             cc,
             primaryTag,
             station.bitrateKbps.takeIf { it > 0 }?.let { "$it kbps" },

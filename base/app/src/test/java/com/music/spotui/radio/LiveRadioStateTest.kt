@@ -90,6 +90,26 @@ class LiveRadioStateTest {
 
         val empty = station("3", "Unknown")
         assertEquals("", stationSubtitle(empty))
+
+        val withDistance = station("5", "WSIX-FM", country = "USA", tags = listOf("country"), bitrate = 128)
+            .copy(countryCode = "US", distanceKm = 10.0)
+        val expectedPrefix = RadioLocationHelper.formatDistance(10.0)
+        assertEquals("$expectedPrefix · US · Country · 128 kbps", stationSubtitle(withDistance))
+    }
+
+    @Test
+    fun nearMeCategoryTogglesCleanlyAndClearsQuery() {
+        val state = LiveRadioState(query = "rock")
+        state.selectCategory(LiveRadioCategory.NEAR_ME)
+
+        assertEquals(LiveRadioCategory.NEAR_ME, state.category)
+        assertEquals("", state.genre)
+        assertEquals("", state.query)
+        assertFalse(state.browsing)
+
+        state.selectCategory(LiveRadioCategory.NEAR_ME)
+        assertEquals(LiveRadioCategory.ALL, state.category)
+        assertTrue(state.browsing)
     }
 
     @Test

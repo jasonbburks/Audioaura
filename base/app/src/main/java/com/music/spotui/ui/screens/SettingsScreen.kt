@@ -2252,19 +2252,21 @@ private fun LyricsAnimationRow() {
 }
 
 @Composable
-internal fun AppIconRow() {
+internal fun AppIconRow(showTitle: Boolean = true) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var selected by remember { mutableStateOf(com.music.spotui.data.preferences.AppIconPref.current(ctx)) }
     var restartPrompt by remember { mutableStateOf<com.music.spotui.data.preferences.AppIconPref.Variant?>(null) }
 
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-        Text(
-            stringResource(R.string.settings_app_icon_title),
-            color = AppText,
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        if (showTitle) {
+            Text(
+                stringResource(R.string.settings_app_icon_title),
+                color = AppText,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
         Text(
             stringResource(R.string.settings_app_icon_detail),
             color = AppMuted,

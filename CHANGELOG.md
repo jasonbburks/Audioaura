@@ -2,6 +2,14 @@
 
 Each release on GitHub shows its section below. The app shows it too when it offers the update. Every detail: [docs/CHANGELOG-full.md](docs/CHANGELOG-full.md).
 
+## 1.5.37
+
+- **Live Radio ICY Metadata & Smoothness Fix**: Fixed `radioStatsFactory` in `LocalPlayer` to explicitly forward `DataSource.getResponseHeaders()` (Kotlin `by` delegation skipped the Java `default` method, causing Media3 `IcyHeaders` to be empty and leaving raw `StreamTitle` bytes in the audio stream). Eliminates missing song/artist/album metadata and `+200ms` tick-tock/hiccup discontinuities. Guarded `LyricsApi.prefetch(...)` in `SongPlayer` against live radio streams.
+- **Near Me Live Radio (Opt-In)**: Added zero-Play-Services `RadioLocationHelper` + `RadioBrowserApi.nearbyStations(...)` (using Radio-Browser's geo-distance search with auto-widening from `100 km` to `250 km` and closest-first sorting). Added the **Near Me** pill with optional foreground location opt-in, distance subtitles (`mi`/`km`), and empty/unavailable/retry states in both **Live Radio** and **Your Library → Live Radio** (`All` hub and drill-down).
+- **Radio Cover Main-Thread Fix**: Added lock-free `RadioStationCoverResolver.getCachedInMemory(...)` and moved disk cache reads in `RadioStationCover` onto `Dispatchers.IO`, removing multi-second UI stalls while scrolling station lists.
+- **Themes Screen Fix**: Removed the duplicate `"App icon"` heading on **Settings → Appearance → Themes** (`showTitle = false`).
+- **Tests**: Added `RadioLocationHelperTest` plus `Near Me` coverage in `LiveRadioStateTest` and `LibraryHubStateTest` (97/97 targeted tests passing and wirelessly verified on `SM_F721U` + DHU).
+
 ## 1.5.36
 
 - **AudioAura Adaptive Launcher Icon Pack**: Removed all 8 leftover Potify 3-wave launcher/preview assets (`ic_icon_og.png`, `ic_icon_minimalistic.png`, `ic_icon_preview_*.png`, `ic_launcher_foreground_{blue,orange,pink,purple}.xml`) and replaced them with 7 cohesive AudioAura vinyl adaptive icons (**AudioAura**, **Liquid Glass**, **AMOLED Dark**, **Midnight Blue**, **Gold**, **Light Minimal**, and **Monochrome Slate**), each with Android 13+ `<monochrome>` layers, proper `66dp` safe-zone padding, preserved `<activity-alias>` entries so existing shortcuts never break, and live layered previews in **Settings -> Appearance -> Themes -> App icon**.

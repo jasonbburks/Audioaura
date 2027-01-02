@@ -151,6 +151,15 @@ fun LiveRadioScreen(navController: NavController) {
         AddCustomStreamDialog(allowYouTubeLive = false) { showAddStream = false }
     }
 
+    val locationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants.values.any { it }
+        if (granted) {
+            state.refresh()
+        }
+    }
+
     // Recompute Favorites & Custom lists live when toggled while viewing those categories.
     val rawDisplayed = when {
         state.query.isBlank() && state.category == LiveRadioCategory.FAVORITES -> favorites
@@ -307,7 +316,20 @@ fun LiveRadioScreen(navController: NavController) {
                                 label = cat.label,
                                 selected = selected,
                                 glass = glass,
-                                onClick = { state.selectCategory(cat) },
+                                onClick = {
+                                    state.selectCategory(cat)
+                                    if (cat == LiveRadioCategory.NEAR_ME &&
+                                        state.category == LiveRadioCategory.NEAR_ME &&
+                                        !com.music.spotui.radio.RadioLocationHelper.hasPermission(context)
+                                    ) {
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            ),
+                                        )
+                                    }
+                                },
                             )
                         }
                     }
@@ -519,6 +541,83 @@ fun LiveRadioScreen(navController: NavController) {
                             }
                         }
                     }
+                    state.category == LiveRadioCategory.NEAR_ME && state.needsLocationPermission -> {
+                        item(key = "radio-near-permission") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .liquidGlassChrome(
+                                        shape = RoundedCornerShape(16.dp),
+                                        baseTint = Color(0xFF141820),
+                                        minAlpha = 0.65f,
+                                        enabled = glass,
+                                    )
+                                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_radio_filled),
+                                    contentDescription = null,
+                                    tint = RadioCyan,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Find radio stations near you",
+                                    color = AppText,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Optional location access finds the closest verified stations from radio-browser.info/near.",
+                                    color = AppMuted,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(RadioCyan.copy(alpha = 0.22f))
+                                        .border(1.dp, RadioCyan, RoundedCornerShape(50))
+                                        .clickable {
+                                            locationPermissionLauncher.launch(
+                                                arrayOf(
+                                                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                                ),
+                                            )
+                                        }
+                                        .padding(horizontal = 18.dp, vertical = 9.dp),
+                                ) {
+                                    Text(
+                                        text = "Enable Location",
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    state.category == LiveRadioCategory.NEAR_ME && state.locationUnavailable -> {
+                        item(key = "radio-near-unavailable") {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp),
+                            ) {
+                                Text(
+                                    text = "Couldn't get your current location. Try again or browse Local by country.",
+                                    color = AppMuted,
+                                    fontSize = 13.5.sp,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
                     displayed.isEmpty() && !state.error -> {
                         item(key = "radio-empty") {
                             Column(
@@ -536,6 +635,7 @@ fun LiveRadioScreen(navController: NavController) {
                                     text = when (state.category) {
                                         LiveRadioCategory.FAVORITES -> "No favorite stations yet"
                                         LiveRadioCategory.CUSTOM -> "No custom streams added yet"
+                                        LiveRadioCategory.NEAR_ME -> "No nearby stations found"
                                         else -> stringResource(R.string.live_radio_no_results)
                                     },
                                     color = AppMuted,

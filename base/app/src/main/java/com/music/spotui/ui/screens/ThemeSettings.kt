@@ -209,7 +209,7 @@ internal fun ThemesPage() {
 
     Section(R.string.settings_app_icon_title)
     SettingsCard {
-        AppIconRow()
+        AppIconRow(showTitle = false)
     }
 
     Spacer(Modifier.height(8.dp))

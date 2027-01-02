@@ -165,8 +165,14 @@ object LocalPlayer {
         }
         val radioStatsFactory = androidx.media3.datasource.DataSource.Factory {
             val delegate = radioResolvingFactory.createDataSource()
-            object : androidx.media3.datasource.DataSource by delegate {
+            // Do NOT use Kotlin `DataSource by delegate`: getResponseHeaders() is a Java default
+            // interface method, so Kotlin delegation silently drops it and returns emptyMap() —
+            // causing Media3 IcyHeaders.parse() to return null and suppressing all ICY StreamTitle metadata.
+            object : androidx.media3.datasource.DataSource {
                 private var openedUri: android.net.Uri? = null
+                override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
+                    delegate.addTransferListener(transferListener)
+                }
                 override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
                     val len = delegate.open(dataSpec)
                     openedUri = dataSpec.uri
@@ -178,6 +184,8 @@ object LocalPlayer {
                     openedUri?.let { com.music.spotui.radio.RadioStreamInfo.read(it, n) }
                     return n
                 }
+                override fun getUri(): android.net.Uri? = delegate.uri
+                override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
                 override fun close() {
                     openedUri = null
                     delegate.close()

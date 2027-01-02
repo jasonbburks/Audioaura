@@ -188,6 +188,18 @@ internal fun MultiPageLibraryBody(
     var radioDirectoryLoadingMore by remember { mutableStateOf(false) }
     var radioDirectoryHasMore by remember { mutableStateOf(false) }
     var radioDirectoryOffset by remember { mutableIntStateOf(0) }
+    var radioNearNeedsPermission by remember { mutableStateOf(false) }
+    var radioNearLocationUnavailable by remember { mutableStateOf(false) }
+    var radioNearRefreshTick by remember { mutableIntStateOf(0) }
+    val nearPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.any { it }) {
+            radioNearNeedsPermission = false
+            radioNearLocationUnavailable = false
+            radioNearRefreshTick++
+        }
+    }
     val pagingScope = rememberCoroutineScope()
     val vmIsLoadingMore by libraryViewModel.isLoadingMore.collectAsState()
     val vmHasMore by libraryViewModel.hasMore.collectAsState()
@@ -209,17 +221,51 @@ internal fun MultiPageLibraryBody(
         }
     }
 
-    // Fetch matching radio-browser.info stations when drilling into a tag or searching on Radio page.
+    // Fetch matching radio-browser.info stations when drilling into Near Me, a tag, or searching on Radio page.
     LaunchedEffect(
         hub.activeSource,
+        hub.expandedRadioCategory,
         hub.selectedRadioGenre,
         hub.selectedRadioCountry,
         hub.selectedRadioLanguage,
         searchQuery,
+        radioNearRefreshTick,
     ) {
         val radioFocused = hub.activeSource == LibrarySourceTab.RADIO
-        val hasTags = hub.hasActiveRadioTagFilter
+        val isNearMe = hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME
         val activeQuery = if (radioFocused) searchQuery.trim() else ""
+        if (isNearMe && activeQuery.isBlank()) {
+            radioDirectoryLoadingMore = false
+            radioDirectoryHasMore = false
+            radioDirectoryOffset = 0
+            if (!com.music.spotui.radio.RadioLocationHelper.hasPermission(context)) {
+                radioNearNeedsPermission = true
+                radioNearLocationUnavailable = false
+                radioDirectoryResults = emptyList()
+                radioDirectoryLoading = false
+                return@LaunchedEffect
+            }
+            radioNearNeedsPermission = false
+            radioNearLocationUnavailable = false
+            radioDirectoryLoading = true
+            val loc = com.music.spotui.radio.RadioLocationHelper.resolveLocation(context)
+            val fetched = if (loc != null) {
+                runCatching { RadioBrowserApi.nearbyStations(lat = loc.lat, lon = loc.lon, limit = 24).stations }
+                    .getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            radioNearLocationUnavailable = loc == null
+            radioDirectoryResults = fetched
+            radioDirectoryOffset = fetched.size
+            radioDirectoryLoading = false
+            return@LaunchedEffect
+        }
+        radioNearNeedsPermission = false
+        radioNearLocationUnavailable = false
+        val hasTags = hub.selectedRadioGenre.isNotBlank() ||
+            hub.selectedRadioCountry.isNotBlank() ||
+            hub.selectedRadioLanguage.isNotBlank()
         if (!hasTags && activeQuery.isBlank()) {
             radioDirectoryResults = emptyList()
             radioDirectoryLoading = false
@@ -769,12 +815,18 @@ internal fun MultiPageLibraryBody(
                 country = hub.selectedRadioCountry,
                 language = hub.selectedRadioLanguage,
             )
-            val combined = if (hub.hasActiveRadioTagFilter || (hub.activeSource == LibrarySourceTab.RADIO && searchQuery.isNotBlank())) {
+            val combined = if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && searchQuery.isBlank()) {
+                radioDirectoryResults.filter(LibraryHubFilters::isTraditionalRadio)
+            } else if (hub.hasActiveRadioTagFilter || (hub.activeSource == LibrarySourceTab.RADIO && searchQuery.isNotBlank())) {
                 (filteredLocal + radioDirectoryResults.filter(LibraryHubFilters::isTraditionalRadio)).distinctBy { it.stationUuid }
             } else {
                 filteredLocal
             }
-            LibraryHubFilters.sortRadioStations(combined, radioSort)
+            if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && searchQuery.isBlank()) {
+                combined
+            } else {
+                LibraryHubFilters.sortRadioStations(combined, radioSort)
+            }
         }
     }
     val radioItems = remember(radioStationsShown) {
@@ -864,6 +916,7 @@ internal fun MultiPageLibraryBody(
         YouTubeSubTab.DOWNLOADS to stringResource(R.string.aa_lib_sub_downloads),
     )
     val radioFilterItems = listOf(
+        RadioFilterCategory.NEAR_ME to "Near Me",
         RadioFilterCategory.GENRE to (
             if (hub.selectedRadioGenre.isNotBlank()) hub.selectedRadioGenre
             else stringResource(if (hub.activeSource == LibrarySourceTab.RADIO) R.string.aa_lib_radio_genre_topic else R.string.aa_lib_radio_genre)
@@ -1008,7 +1061,20 @@ internal fun MultiPageLibraryBody(
                                 items = radioFilterItems,
                                 selected = hub.expandedRadioCategory,
                                 accent = LibraryHubColors.Radio,
-                                onSelect = { hub.toggleRadioCategory(it) },
+                                onSelect = { cat ->
+                                    hub.toggleRadioCategory(cat)
+                                    if (cat == RadioFilterCategory.NEAR_ME &&
+                                        hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME &&
+                                        !com.music.spotui.radio.RadioLocationHelper.hasPermission(context)
+                                    ) {
+                                        nearPermissionLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            ),
+                                        )
+                                    }
+                                },
                             )
                             RadioTagGrid(
                                 visible = hub.expandedRadioCategory == RadioFilterCategory.GENRE,
@@ -1034,14 +1100,39 @@ internal fun MultiPageLibraryBody(
                                 onSelectTag = { hub.selectRadioTag(RadioFilterCategory.LANGUAGE, it) },
                                 onClear = { hub.selectedRadioLanguage = "" },
                             )
-                            val radioMore = radioDirectoryHasMore && hub.hasActiveRadioTagFilter
-                            if (radioDirectoryLoading && radioItems.isEmpty()) {
+                            val radioMore = radioDirectoryHasMore && hub.hasActiveRadioTagFilter && hub.expandedRadioCategory != RadioFilterCategory.NEAR_ME
+                            if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && radioNearNeedsPermission) {
+                                HubEmptyActionRow(
+                                    text = "Allow optional location access to find the closest radio stations near you.",
+                                    ctaLabel = "Enable Location",
+                                    accent = LibraryHubColors.Radio,
+                                    onCta = {
+                                        nearPermissionLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            ),
+                                        )
+                                    },
+                                )
+                            } else if (radioDirectoryLoading && radioItems.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = LibraryHubColors.Radio, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
                                 }
+                            } else if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && radioNearLocationUnavailable && radioItems.isEmpty()) {
+                                HubEmptyActionRow(
+                                    text = "Couldn't get your current location. Check that Location is turned on and try again.",
+                                    ctaLabel = "Retry",
+                                    accent = LibraryHubColors.Radio,
+                                    onCta = { radioNearRefreshTick++ },
+                                )
                             } else if (radioItems.isEmpty()) {
                                 HubEmptyActionRow(
-                                    text = stringResource(R.string.aa_lib_radio_empty),
+                                    text = if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME) {
+                                        "No nearby live radio stations found."
+                                    } else {
+                                        stringResource(R.string.aa_lib_radio_empty)
+                                    },
                                     ctaLabel = stringResource(R.string.aa_lib_radio_open_directory),
                                     accent = LibraryHubColors.Radio,
                                     onCta = { navController.navigate(Routes.LiveRadio.route) },
@@ -1356,7 +1447,20 @@ internal fun MultiPageLibraryBody(
                                 items = radioFilterItems,
                                 selected = hub.expandedRadioCategory,
                                 accent = LibraryHubColors.Radio,
-                                onSelect = { hub.toggleRadioCategory(it) },
+                                onSelect = { cat ->
+                                    hub.toggleRadioCategory(cat)
+                                    if (cat == RadioFilterCategory.NEAR_ME &&
+                                        hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME &&
+                                        !com.music.spotui.radio.RadioLocationHelper.hasPermission(context)
+                                    ) {
+                                        nearPermissionLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            ),
+                                        )
+                                    }
+                                },
                             )
                             RadioTagGrid(
                                 visible = hub.expandedRadioCategory == RadioFilterCategory.GENRE,
@@ -1417,13 +1521,38 @@ internal fun MultiPageLibraryBody(
                             }
                         }
                         item(key = "detail:radio:items") {
-                            if (radioDirectoryLoading && radioItems.isEmpty()) {
+                            if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && radioNearNeedsPermission) {
+                                HubEmptyActionRow(
+                                    text = "Allow optional location access to find the closest radio stations near you.",
+                                    ctaLabel = "Enable Location",
+                                    accent = LibraryHubColors.Radio,
+                                    onCta = {
+                                        nearPermissionLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                                            ),
+                                        )
+                                    },
+                                )
+                            } else if (radioDirectoryLoading && radioItems.isEmpty()) {
                                 Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                                     CircularProgressIndicator(color = LibraryHubColors.Radio)
                                 }
+                            } else if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME && radioNearLocationUnavailable && radioItems.isEmpty()) {
+                                HubEmptyActionRow(
+                                    text = "Couldn't get your current location. Check that Location is turned on and try again.",
+                                    ctaLabel = "Retry",
+                                    accent = LibraryHubColors.Radio,
+                                    onCta = { radioNearRefreshTick++ },
+                                )
                             } else if (radioItems.isEmpty()) {
                                 HubEmptyActionRow(
-                                    text = stringResource(R.string.aa_lib_radio_empty),
+                                    text = if (hub.expandedRadioCategory == RadioFilterCategory.NEAR_ME) {
+                                        "No nearby live radio stations found."
+                                    } else {
+                                        stringResource(R.string.aa_lib_radio_empty)
+                                    },
                                     ctaLabel = stringResource(R.string.aa_lib_radio_open_directory),
                                     accent = LibraryHubColors.Radio,
                                     onCta = { navController.navigate(Routes.LiveRadio.route) },
@@ -1432,7 +1561,7 @@ internal fun MultiPageLibraryBody(
                                 HubItemsSection(
                                     items = radioItems,
                                     viewMode = viewMode,
-                                    hasMore = radioDirectoryHasMore,
+                                    hasMore = radioDirectoryHasMore && hub.expandedRadioCategory != RadioFilterCategory.NEAR_ME,
                                     isLoadingMore = radioDirectoryLoadingMore,
                                     onLoadMore = { loadMoreRadio() },
                                     onOpenEntry = onOpenEntry,
